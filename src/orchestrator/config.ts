@@ -1,0 +1,50 @@
+import { z } from "zod";
+
+export const Labels = z.object({
+  ready: z.string().default("ai:ready"), // 人が付ける: 着手してよい
+  running: z.string().default("ai:running"),
+  blocked: z.string().default("ai:blocked"), // 解消提案の承認待ち
+  approved: z.string().default("ai:approved"), // 人が付ける: 提案を承認
+  review: z.string().default("ai:review"), // PR完了・人のレビュー待ち
+  loopExceeded: z.string().default("ai:loop-exceeded"), // 人判断待ち
+  failed: z.string().default("ai:failed"),
+  needsHuman: z.string().default("ai:needs-human"), // 自動処理の対象外
+});
+export type Labels = z.infer<typeof Labels>;
+
+export const Config = z.object({
+  repo: z.object({
+    owner: z.string(),
+    name: z.string(),
+    /** clone 元（URL またはローカルパス） */
+    cloneUrl: z.string(),
+    apiBase: z.string().default("https://api.github.com"),
+  }),
+  runsRoot: z.string(),
+  sandbox: z.object({
+    /** 例: ["agent-sandbox","run","--request","{request}"]。{request} は request.json のパスに置換。 */
+    command: z.array(z.string()).min(1),
+    stallTimeoutMs: z.number().int().positive().default(5 * 60_000),
+    killGraceMs: z.number().int().positive().default(10_000),
+    monitorIntervalMs: z.number().int().positive().default(1_000),
+  }),
+  /** ブロッカー解消案を作る AI。stdin に JSON、stdout に JSON 配列。 */
+  proposer: z.object({ command: z.array(z.string()).min(1), timeoutMs: z.number().int().default(5 * 60_000) }).optional(),
+  labels: Labels.prefault({}),
+  concurrency: z.number().int().min(1).default(3),
+  pollIntervalMs: z.number().int().positive().default(30_000),
+  defaultStack: z.string().optional(),
+  maxLoops: z.number().int().min(1).default(5),
+  maxRetries: z.number().int().min(0).default(2),
+  retryBackoffMs: z.number().int().min(0).default(60_000),
+  maxProposalRounds: z.number().int().min(1).default(3),
+  /** 承認できる GitHub ユーザー。空なら制限なし。 */
+  approvers: z.array(z.string()).default([]),
+  git: z
+    .object({
+      userName: z.string().default("agent-orchestrator"),
+      userEmail: z.string().default("agent-orchestrator@localhost"),
+    })
+    .prefault({}),
+});
+export type Config = z.infer<typeof Config>;

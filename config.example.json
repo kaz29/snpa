@@ -1,0 +1,15 @@
+{
+  "repo": { "owner": "your-org", "name": "your-repo", "cloneUrl": "https://github.com/your-org/your-repo.git" },
+  "runsRoot": "./runs",
+  "sandbox": {
+    "command": ["agent-sandbox", "run", "--request", "{request}"],
+    "stallTimeoutMs": 300000
+  },
+  "proposer": { "command": ["node", "./proposer/claude-proposer.js"] },
+  "defaultStack": "node-nestjs",
+  "concurrency": 3,
+  "maxLoops": 5,
+  "maxRetries": 2,
+  "maxProposalRounds": 3,
+  "approvers": ["kaz29"]
+}

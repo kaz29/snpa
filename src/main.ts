@@ -1,0 +1,60 @@
+import { readFileSync } from "node:fs";
+import { CommandProposer } from "./adapters/command-proposer.js";
+import { GitHubTracker } from "./adapters/github.js";
+import { Config } from "./orchestrator/config.js";
+import { GitOps } from "./orchestrator/git.js";
+import { Orchestrator } from "./orchestrator/orchestrator.js";
+import type { Logger } from "./orchestrator/ports.js";
+import { ProcessRunner } from "./orchestrator/runner.js";
+
+const configPath = process.argv[2];
+if (!configPath) {
+  console.error("usage: tsx src/main.ts <config.json>   (環境変数 GITHUB_TOKEN が必要)");
+  process.exit(2);
+}
+const token = process.env.GITHUB_TOKEN;
+if (!token) {
+  console.error("GITHUB_TOKEN が未設定です");
+  process.exit(2);
+}
+
+const config = Config.parse(JSON.parse(readFileSync(configPath, "utf8")));
+if (!config.proposer) {
+  console.error("config.proposer が未設定です（ブロッカー解消案を作るコマンド）");
+  process.exit(2);
+}
+
+const log: Logger = (level, message, meta) =>
+  console.log(JSON.stringify({ ts: new Date().toISOString(), level, message, ...meta }));
+
+const orchestrator = new Orchestrator({
+  config,
+  tracker: new GitHubTracker({ owner: config.repo.owner, repo: config.repo.name, token, apiBase: config.repo.apiBase }),
+  proposer: new CommandProposer({ command: config.proposer.command, timeoutMs: config.proposer.timeoutMs }),
+  git: new GitOps(config.git),
+  runner: new ProcessRunner(config.sandbox),
+  log,
+});
+
+orchestrator.recover();
+
+let stopping = false;
+const loop = async () => {
+  while (!stopping) {
+    try {
+      await orchestrator.tick();
+    } catch (e) {
+      log("error", "tick failed", { error: (e as Error).message });
+    }
+    await new Promise((r) => setTimeout(r, config.pollIntervalMs));
+  }
+};
+for (const sig of ["SIGINT", "SIGTERM"] as const) {
+  process.on(sig, () => {
+    stopping = true;
+    log("info", `received ${sig}; stopping children`);
+    orchestrator.shutdown();
+    setTimeout(() => process.exit(0), 3_000);
+  });
+}
+void loop();

@@ -1,0 +1,55 @@
+import { readFileSync } from "node:fs";
+import assert from "node:assert/strict";
+import {
+  RunRequest, Status, OrchestratorEvent, parseEventsJsonl, stateFromExitCode, isRetryable, EXIT_CODES,
+} from "../src/schema.js";
+
+const read = (p: string) => readFileSync(p, "utf8");
+
+// request（new / resume）
+const req = RunRequest.parse(JSON.parse(read("fixtures/request.json")));
+assert.equal(req.git.draftPr, true); // default 適用
+assert.deepEqual(req.resolutions, []);
+const resume = RunRequest.parse(JSON.parse(read("fixtures/request.resume.json")));
+assert.equal(resume.resolutions[0]?.blockerId, "b1");
+
+// status
+Status.parse(JSON.parse(read("fixtures/status.succeeded.json")));
+const exceeded = Status.parse(JSON.parse(read("fixtures/status.loop_exceeded.json")));
+assert.equal(exceeded.exitCode, EXIT_CODES.loop_exceeded);
+const blocked = Status.parse(JSON.parse(read("fixtures/status.blocked.json")));
+assert.equal(blocked.state, "blocked");
+assert.equal(blocked.exitCode, EXIT_CODES.blocked);
+assert.equal(blocked.blockers.length, 1);
+
+// events（sandbox側）
+const ok = parseEventsJsonl(read("fixtures/events.jsonl"));
+assert.equal(ok.errors.length, 0, JSON.stringify(ok.errors));
+assert.equal(ok.events.length, 11);
+assert.deepEqual(ok.events.map((e) => e.seq), [...ok.events.keys()], "seq は 0 始まりの連番");
+const bad = parseEventsJsonl('{"type":"nope"}\nnot json\n');
+assert.equal(bad.errors.length, 2);
+
+// events（オーケストレーター側）
+const orch = read("fixtures/orchestrator-events.jsonl").split("\n").filter(Boolean).map((l) => OrchestratorEvent.parse(JSON.parse(l)));
+assert.equal(orch.length, 4);
+
+// 不正入力は弾く
+assert.throws(() => RunRequest.parse({ ...req, runId: "a b/c" }));
+assert.throws(() => RunRequest.parse({ ...req, maxLoops: 0 }));
+assert.throws(() => RunRequest.parse({ ...req, schemaVersion: 2 }));
+assert.throws(() => RunRequest.parse({ ...req, git: { ...req.git, branch: "" } }), "branch は必須");
+assert.throws(() => RunRequest.parse({ ...req, git: { ...req.git, baseSha: "zzz" } }), "SHA 形式");
+assert.throws(() => Status.parse({ ...blocked, blockers: [{ id: "", kind: "other", question: "?" }] }));
+
+// 終了コード対応
+assert.equal(stateFromExitCode(0), "succeeded");
+assert.equal(stateFromExitCode(20), "loop_exceeded");
+assert.equal(stateFromExitCode(40), "blocked");
+assert.equal(stateFromExitCode(130), "cancelled");
+assert.equal(stateFromExitCode(10), "failed");
+assert.equal(isRetryable(10), true);
+assert.equal(isRetryable(30), false);
+assert.equal(isRetryable(40), false);
+
+console.log("all fixtures OK");

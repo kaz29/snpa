@@ -1,0 +1,138 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "type": "number",
+      "const": 1
+    },
+    "runId": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9._-]+$"
+    },
+    "mode": {
+      "default": "new",
+      "type": "string",
+      "enum": [
+        "new",
+        "resume"
+      ]
+    },
+    "issue": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string",
+          "format": "uri"
+        }
+      },
+      "required": [
+        "id",
+        "title"
+      ],
+      "additionalProperties": false
+    },
+    "specPath": {
+      "type": "string",
+      "minLength": 1
+    },
+    "stack": {
+      "type": "string",
+      "minLength": 1
+    },
+    "maxLoops": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 50
+    },
+    "outputDir": {
+      "type": "string",
+      "minLength": 1
+    },
+    "workdir": {
+      "type": "string",
+      "minLength": 1
+    },
+    "git": {
+      "type": "object",
+      "properties": {
+        "baseBranch": {
+          "default": "main",
+          "type": "string"
+        },
+        "branch": {
+          "type": "string",
+          "minLength": 1
+        },
+        "baseSha": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{7,40}$"
+        },
+        "draftPr": {
+          "default": true,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "baseBranch",
+        "branch",
+        "baseSha",
+        "draftPr"
+      ],
+      "additionalProperties": false
+    },
+    "resolutions": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "blockerId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._-]+$"
+          },
+          "answer": {
+            "type": "string",
+            "minLength": 1
+          },
+          "approvedBy": {
+            "type": "string",
+            "minLength": 1
+          },
+          "specCommit": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{7,40}$"
+          }
+        },
+        "required": [
+          "blockerId",
+          "answer",
+          "approvedBy"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "runId",
+    "mode",
+    "issue",
+    "specPath",
+    "stack",
+    "maxLoops",
+    "outputDir",
+    "workdir",
+    "git",
+    "resolutions"
+  ],
+  "additionalProperties": false
+}

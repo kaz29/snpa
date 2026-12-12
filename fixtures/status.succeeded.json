@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "runId": "gh-123-20261212T0900",
+  "state": "succeeded",
+  "phase": "finalize",
+  "loop": { "current": 2, "max": 5 },
+  "branch": "ai/issue-123",
+  "headSha": "0123456789abcdef0123456789abcdef01234567",
+  "pushedSha": "0123456789abcdef0123456789abcdef01234567",
+  "pr": { "url": "https://github.com/example/repo/pull/456", "number": 456 },
+  "blockers": [],
+  "lastReview": { "verdict": "approve", "openFindings": 0, "summary": "指摘事項なし" },
+  "startedAt": "2026-12-12T09:00:00+09:00",
+  "updatedAt": "2026-12-12T09:42:10+09:00",
+  "finishedAt": "2026-12-12T09:42:10+09:00",
+  "heartbeatAt": "2026-12-12T09:42:10+09:00",
+  "exitCode": 0,
+  "error": null,
+  "artifacts": { "eventsLog": "events.jsonl", "reportMd": "report.md" }
+}

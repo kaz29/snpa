@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "runId": "gh-125-20261212T1300",
+  "state": "blocked",
+  "phase": "spec_analysis",
+  "loop": { "current": 0, "max": 5 },
+  "branch": "ai/issue-125",
+  "headSha": "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2",
+  "pushedSha": null,
+  "pr": null,
+  "blockers": [
+    {
+      "id": "b1",
+      "kind": "spec_ambiguity",
+      "question": "ページサイズの上限と既定値が指示書に無い。どうするか。",
+      "evidence": "docs/spec/paging.md 「取得件数」節に数値の記載なし",
+      "impact": "テストの境界値が決められない",
+      "options": [
+        { "label": "最大100/既定20", "description": "既存の一覧APIと揃える" },
+        { "label": "最大50/既定10", "description": "負荷を抑える" }
+      ]
+    }
+  ],
+  "lastReview": null,
+  "startedAt": "2026-12-12T13:00:00+09:00",
+  "updatedAt": "2026-12-12T13:06:00+09:00",
+  "finishedAt": "2026-12-12T13:06:00+09:00",
+  "heartbeatAt": "2026-12-12T13:06:00+09:00",
+  "exitCode": 40,
+  "error": null,
+  "artifacts": { "eventsLog": "events.jsonl" }
+}

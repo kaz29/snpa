@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "runId": "gh-124-20261212T1000",
+  "state": "loop_exceeded",
+  "phase": "review",
+  "loop": { "current": 5, "max": 5 },
+  "branch": "ai/issue-124",
+  "headSha": "fedcba9876543210fedcba9876543210fedcba98",
+  "pushedSha": "fedcba9876543210fedcba9876543210fedcba98",
+  "pr": null,
+  "blockers": [],
+  "lastReview": { "verdict": "changes_requested", "openFindings": 3, "summary": "エラーハンドリングの指摘が解消されない" },
+  "startedAt": "2026-12-12T10:00:00+09:00",
+  "updatedAt": "2026-12-12T11:05:00+09:00",
+  "finishedAt": "2026-12-12T11:05:00+09:00",
+  "heartbeatAt": "2026-12-12T11:05:00+09:00",
+  "exitCode": 20,
+  "error": null,
+  "artifacts": { "eventsLog": "events.jsonl" }
+}

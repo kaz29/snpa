@@ -1,0 +1,141 @@
+/**
+ * テスト用の偽 agent.sandbox CLI。契約（request.json → status.json / events.jsonl / 終了コード）だけを実装する。
+ * issue タイトルの [scenario] で挙動を切り替える: ok | loop | blocked | flaky | stall
+ */
+import { execFileSync } from "node:child_process";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { EXIT_CODES, RunEvent, RunRequest, SCHEMA_VERSION, Status } from "../src/schema.js";
+
+const req = RunRequest.parse(JSON.parse(readFileSync(process.argv[2]!, "utf8")));
+const scenario = /\[(\w+)\]/.exec(req.issue.title)?.[1] ?? "ok";
+const out = req.outputDir;
+mkdirSync(out, { recursive: true });
+
+const git = (...a: string[]) =>
+  execFileSync("git", ["-c", "user.name=fake-sandbox", "-c", "user.email=fake@localhost", ...a], { cwd: req.workdir, encoding: "utf8" }).trim();
+
+const now = () => new Date().toISOString();
+const eventsPath = join(out, "events.jsonl");
+let seq = existsSync(eventsPath) ? readFileSync(eventsPath, "utf8").split("\n").filter(Boolean).length : 0;
+const emit = (e: Record<string, unknown>) => {
+  const ev = RunEvent.parse({ schemaVersion: SCHEMA_VERSION, runId: req.runId, seq: seq++, ts: now(), ...e });
+  appendFileSync(eventsPath, JSON.stringify(ev) + "\n");
+};
+
+const attemptFile = join(out, "attempt.txt");
+const attempt = (existsSync(attemptFile) ? Number(readFileSync(attemptFile, "utf8")) : 0) + 1;
+writeFileSync(attemptFile, String(attempt));
+
+const startedAt = now();
+const writeStatus = (p: Partial<Status> & Pick<Status, "state" | "exitCode">) => {
+  const finished = p.state !== "running";
+  const head = git("rev-parse", "HEAD");
+  const s = Status.parse({
+    schemaVersion: SCHEMA_VERSION,
+    runId: req.runId,
+    phase: null,
+    loop: { current: 0, max: req.maxLoops },
+    branch: req.git.branch,
+    headSha: head,
+    pushedSha: null,
+    pr: null,
+    blockers: [],
+    lastReview: null,
+    startedAt,
+    updatedAt: now(),
+    finishedAt: finished ? now() : null,
+    heartbeatAt: now(),
+    error: null,
+    artifacts: { eventsLog: "events.jsonl" },
+    ...p,
+  });
+  const tmp = join(out, "status.json.tmp");
+  writeFileSync(tmp, JSON.stringify(s, null, 2));
+  renameSync(tmp, join(out, "status.json"));
+};
+
+emit({ type: "run_started", stack: req.stack, maxLoops: req.maxLoops });
+writeStatus({ state: "running", exitCode: null, phase: "spec_analysis" });
+
+switch (scenario) {
+  case "stall":
+    // 無応答を再現: 以降 status/events を更新せず居座る（SIGTERM で終了する）
+    setInterval(() => {}, 1_000_000);
+    setTimeout(() => process.exit(1), 20_000); // 取り残し防止
+    break;
+
+  case "flaky":
+    if (attempt === 1) {
+      writeStatus({ state: "failed", exitCode: EXIT_CODES.failed_retryable, error: { code: "SANDBOX_START_FAILED", message: "一時的な失敗", retryable: true } });
+      process.exit(EXIT_CODES.failed_retryable);
+    }
+    finishOk();
+    break;
+
+  case "loop":
+    writeStatus({
+      state: "loop_exceeded",
+      exitCode: EXIT_CODES.loop_exceeded,
+      phase: "review",
+      loop: { current: req.maxLoops, max: req.maxLoops },
+      lastReview: { verdict: "changes_requested", openFindings: 2, summary: "指摘が解消しない" },
+    });
+    process.exit(EXIT_CODES.loop_exceeded);
+    break;
+
+  case "blocked":
+    if (req.resolutions.length === 0) {
+      emit({ type: "blocked", blockerIds: ["b1"] });
+      writeStatus({
+        state: "blocked",
+        exitCode: EXIT_CODES.blocked,
+        phase: "spec_analysis",
+        blockers: [
+          {
+            id: "b1",
+            kind: "spec_ambiguity",
+            question: "ページサイズの上限と既定値が指示書に無い。",
+            evidence: "指示書に数値の記載なし",
+            impact: "境界値テストが書けない",
+            options: [{ label: "最大100/既定20", description: "既存APIと揃える" }],
+          },
+        ],
+      });
+      process.exit(EXIT_CODES.blocked);
+    }
+    finishOk();
+    break;
+
+  default:
+    finishOk();
+}
+
+function finishOk(): never {
+  // 解消内容が仕様に反映されていること（= 承認済みコミットから作業していること）を検証する
+  for (const r of req.resolutions) {
+    const spec = readFileSync(join(req.workdir, req.specPath), "utf8");
+    if (!spec.includes(r.answer)) {
+      writeStatus({ state: "failed", exitCode: EXIT_CODES.failed_fatal, error: { code: "SPEC_NOT_APPLIED", message: "解消内容が仕様に無い", retryable: false } });
+      process.exit(EXIT_CODES.failed_fatal);
+    }
+  }
+  mkdirSync(join(req.workdir, "impl"), { recursive: true });
+  writeFileSync(join(req.workdir, "impl", `${req.issue.id}.txt`), `implemented issue ${req.issue.id} (attempt ${attempt})\n`);
+  git("add", "impl");
+  git("commit", "-m", `feat: implement issue ${req.issue.id}`);
+  git("push", "origin", req.git.branch);
+  const sha = git("rev-parse", "HEAD");
+  emit({ type: "pushed", branch: req.git.branch, sha });
+  emit({ type: "pr_created", url: `https://example.test/pull/${req.issue.id}`, number: Number(req.issue.id) });
+  writeStatus({
+    state: "succeeded",
+    exitCode: EXIT_CODES.succeeded,
+    phase: "finalize",
+    pushedSha: sha,
+    pr: { url: `https://example.test/pull/${req.issue.id}`, number: Number(req.issue.id) },
+    lastReview: { verdict: "approve", openFindings: 0, summary: "指摘事項なし" },
+  });
+  emit({ type: "run_finished", state: "succeeded", exitCode: 0 });
+  process.exit(0);
+}

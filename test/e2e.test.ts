@@ -1,0 +1,201 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+import { Config } from "../src/orchestrator/config.js";
+import { GitOps } from "../src/orchestrator/git.js";
+import { Orchestrator } from "../src/orchestrator/orchestrator.js";
+import { ProcessRunner } from "../src/orchestrator/runner.js";
+import { OrchestratorEvent } from "../src/schema.js";
+import { FakeProposer, FakeTracker } from "./fakes.js";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const TSX = resolve(here, "../node_modules/.bin/tsx");
+const FAKE = resolve(here, "../scripts/fake-sandbox.ts");
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const sh = (cwd: string, ...a: string[]) => execFileSync("git", a, { cwd, encoding: "utf8" }).trim();
+
+function setup(over: Record<string, unknown> = {}) {
+  const root = mkdtempSync(join(tmpdir(), "orch-"));
+  const remote = join(root, "remote.git");
+  sh(root, "init", "--bare", "-b", "main", remote);
+  const seed = join(root, "seed");
+  sh(root, "clone", remote, seed);
+  execFileSync("mkdir", ["-p", join(seed, "docs/spec")]);
+  writeFileSync(join(seed, "docs/spec/x.md"), "# 仕様\n\nページングを実装する。\n");
+  sh(seed, "add", ".");
+  sh(seed, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "init");
+  sh(seed, "push", "origin", "HEAD:main");
+
+  const config = Config.parse({
+    repo: { owner: "o", name: "r", cloneUrl: remote },
+    runsRoot: join(root, "runs"),
+    sandbox: { command: [TSX, FAKE, "{request}"], stallTimeoutMs: 120_000, killGraceMs: 500, monitorIntervalMs: 50 },
+    defaultStack: "node",
+    retryBackoffMs: 10,
+    maxRetries: 1,
+    approvers: ["kaz29"],
+    ...over,
+  });
+  const tracker = new FakeTracker();
+  const proposer = new FakeProposer();
+  const make = () =>
+    new Orchestrator({ config, tracker, proposer, git: new GitOps(config.git), runner: new ProcessRunner(config.sandbox) });
+  const remoteFile = (ref: string, path: string) => execFileSync("git", ["--git-dir", remote, "show", `${ref}:${path}`], { encoding: "utf8" });
+  const remoteLog = (ref: string) => execFileSync("git", ["--git-dir", remote, "log", "--format=%B", ref], { encoding: "utf8" });
+  return { root, config, tracker, proposer, orch: make(), make, remoteFile, remoteLog };
+}
+
+/** 静かになるまで tick を回す */
+async function settle(orch: Orchestrator, timeoutMs = 40_000) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const n = await orch.tick();
+    if (n === 0 && orch.runningCount === 0 && orch.pendingRetries === 0) return;
+    if (Date.now() > deadline) throw new Error("settle timeout");
+    if (n === 0) await sleep(40);
+  }
+}
+
+const body = "spec: docs/spec/x.md\n";
+const T = { timeout: 90_000 };
+
+describe("orchestrator e2e（実git・実プロセス・偽sandbox）", () => {
+  it("正常系: ready → 実行 → PR完了で ai:review", T, async () => {
+    const s = setup();
+    s.tracker.add({ number: 1, title: "[ok] 検索", body, labels: ["ai:ready"] });
+    await settle(s.orch);
+    assert.deepEqual(s.tracker.labelsOf("1"), ["ai:review"]);
+    assert.match(s.tracker.lastComment("1")!.body, /https:\/\/example\.test\/pull\/1/);
+    assert.match(s.remoteFile("ai/issue-1", "impl/1.txt"), /implemented issue 1/); // 作業ブランチにコミットが積まれる
+    // main は汚れない
+    assert.throws(() => s.remoteFile("main", "impl/1.txt"));
+  });
+
+  it("ループ上限超過: ai:loop-exceeded と要約コメント", T, async () => {
+    const s = setup();
+    s.tracker.add({ number: 2, title: "[loop]", body, labels: ["ai:ready"] });
+    await settle(s.orch);
+    assert.deepEqual(s.tracker.labelsOf("2"), ["ai:loop-exceeded"]);
+    assert.match(s.tracker.lastComment("2")!.body, /上限（5回）/);
+    assert.match(s.tracker.lastComment("2")!.body, /指摘が解消しない/);
+  });
+
+  it("ブロッカー: 提案→権限なし承認は却下→人が編集して承認→仕様コミット→再開→完了", T, async () => {
+    const s = setup();
+    s.tracker.add({ number: 3, title: "[blocked] paging", body, labels: ["ai:ready"] });
+    await settle(s.orch);
+
+    // 提案が投稿され、承認待ちで止まる
+    assert.deepEqual(s.tracker.labelsOf("3"), ["ai:blocked"]);
+    assert.match(s.tracker.lastComment("3")!.body, /### blocker:b1/);
+    assert.match(s.tracker.lastComment("3")!.body, /最大100、既定20（AI案）/);
+    await settle(s.orch);
+    assert.equal(s.proposer.calls, 1, "承認が無い間は再提案しない");
+
+    // 人が回答を編集。権限のない人の承認は却下される
+    s.tracker.humanEditsLastComment("3", (b) => b.replace("最大100、既定20（AI案）", "最大50、既定10"));
+    const proposalId = s.tracker.lastComment("3")!.id;
+    s.tracker.humanLabels("3", "ai:approved", "mallory");
+    await settle(s.orch);
+    assert.ok(!s.tracker.labelsOf("3").includes("ai:approved"));
+    assert.ok(s.tracker.labelsOf("3").includes("ai:blocked"));
+    assert.match(s.tracker.lastComment("3")!.body, /承認権限がありません/);
+
+    // 承認権限のある人が承認 → 仕様に反映されて再開・完了
+    s.tracker.humanLabels("3", "ai:approved", "kaz29");
+    await settle(s.orch);
+    assert.deepEqual(s.tracker.labelsOf("3"), ["ai:review"]);
+    assert.match(s.remoteFile("ai/issue-3", "docs/spec/x.md"), /最大50、既定10/);
+    const log = s.remoteLog("ai/issue-3");
+    assert.match(log, /docs\(spec\): resolve blockers for issue #3/);
+    assert.match(log, /Approved-by: kaz29/);
+    assert.match(s.remoteFile("ai/issue-3", "impl/3.txt"), /implemented issue 3/);
+    assert.notEqual(proposalId, "");
+
+    // オーケストレーターイベントが契約どおりに記録されている
+    const lines = readFileSync(join(s.config.runsRoot, "issue-3", "orchestrator-events.jsonl"), "utf8").split("\n").filter(Boolean);
+    const types = lines.map((l) => OrchestratorEvent.parse(JSON.parse(l)).type);
+    assert.deepEqual(types, ["branch_created", "proposal_posted", "proposal_approved", "resumed"]);
+  });
+
+  it("空の回答では承認できない", T, async () => {
+    const s = setup();
+    s.tracker.add({ number: 4, title: "[blocked]", body, labels: ["ai:ready"] });
+    await settle(s.orch);
+    s.tracker.humanEditsLastComment("4", (b) => b.replace("最大100、既定20（AI案）", ""));
+    s.tracker.humanLabels("4", "ai:approved", "kaz29");
+    await settle(s.orch);
+    assert.match(s.tracker.lastComment("4")!.body, /回答が空/);
+    assert.ok(s.tracker.labelsOf("4").includes("ai:blocked"));
+  });
+
+  it("一時的失敗は再試行して成功する", T, async () => {
+    const s = setup();
+    s.tracker.add({ number: 5, title: "[flaky]", body, labels: ["ai:ready"] });
+    await settle(s.orch);
+    assert.deepEqual(s.tracker.labelsOf("5"), ["ai:review"]);
+    assert.equal(readFileSync(join(s.config.runsRoot, "issue-5", "out", "attempt.txt"), "utf8"), "2");
+  });
+
+  it("無応答は強制終了され、再試行上限で ai:failed", T, async () => {
+    const s = setup({
+      maxRetries: 0,
+      sandbox: { command: [TSX, FAKE, "{request}"], stallTimeoutMs: 1_500, killGraceMs: 300, monitorIntervalMs: 50 },
+    });
+    s.tracker.add({ number: 6, title: "[stall]", body, labels: ["ai:ready"] });
+    await settle(s.orch);
+    assert.deepEqual(s.tracker.labelsOf("6"), ["ai:failed"]);
+    assert.match(s.tracker.lastComment("6")!.body, /無応答/);
+  });
+
+  it("依存issueが未完了なら着手せず、閉じたら着手する", T, async () => {
+    const s = setup();
+    s.tracker.add({ number: 8, title: "dep" });
+    s.tracker.add({ number: 7, title: "[ok]", body: body + "blocked by #8\n", labels: ["ai:ready"] });
+    await settle(s.orch);
+    assert.deepEqual(s.tracker.labelsOf("7"), ["ai:ready"]);
+    s.tracker.issues.get("8")!.state = "closed";
+    await settle(s.orch);
+    assert.deepEqual(s.tracker.labelsOf("7"), ["ai:review"]);
+  });
+
+  it("spec指定が無いissueは needs-human に回す", T, async () => {
+    const s = setup();
+    s.tracker.add({ number: 9, title: "[ok]", body: "説明だけ", labels: ["ai:ready"] });
+    await settle(s.orch);
+    assert.deepEqual(s.tracker.labelsOf("9"), ["ai:needs-human"]);
+    assert.match(s.tracker.lastComment("9")!.body, /spec:/);
+  });
+
+  it("同時実行数の上限を守る", T, async () => {
+    const s = setup({ concurrency: 1 });
+    for (const n of [11, 12, 13]) s.tracker.add({ number: n, title: "[ok]", body, labels: ["ai:ready"] });
+    await s.orch.tick();
+    assert.equal(s.orch.runningCount, 1);
+    await settle(s.orch);
+    for (const n of [11, 12, 13]) assert.deepEqual(s.tracker.labelsOf(String(n)), ["ai:review"]);
+  });
+
+  it("再起動復旧: 実行中に落ちても state.json から再開する", T, async () => {
+    const s = setup();
+    const issue = s.tracker.add({ number: 20, title: "[stall]", body, labels: ["ai:ready"] });
+    await s.orch.tick(); // stall で起動
+    while (!existsSync(join(s.config.runsRoot, "issue-20", "out", "status.json"))) await sleep(50);
+    s.orch.shutdown(); // 落ちた想定（子プロセスを止める）
+    while (s.orch.runningCount > 0) {
+      await s.orch.tick();
+      await sleep(40);
+    }
+    assert.deepEqual(s.tracker.labelsOf("20"), ["ai:running"]); // ラベルは running のまま残る
+
+    issue.title = "[ok]"; // 原因が直った想定
+    const orch2 = s.make(); // 新プロセス
+    orch2.recover();
+    await settle(orch2);
+    assert.deepEqual(s.tracker.labelsOf("20"), ["ai:review"]);
+  });
+});

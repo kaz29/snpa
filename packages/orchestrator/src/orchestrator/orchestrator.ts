@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, appendFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { EXIT_CODES, RunRequest, SCHEMA_VERSION, stateFromExitCode, type Blocker, type Resolution, type RunState } from "../schema.js";
+import { EXIT_CODES, RunRequest, SCHEMA_VERSION, readStatus, stateFromExitCode, type Blocker, type Resolution, type RunState } from "@agent-sandbox/common";
 import type { Config } from "./config.js";
 import { OrchestratorEvents } from "./events.js";
 import type { GitOps } from "./git.js";
@@ -12,7 +12,6 @@ import {
   listStates,
   loadState,
   outDir,
-  readSandboxStatus,
   saveState,
   workDir,
 } from "./state.js";
@@ -191,7 +190,7 @@ export class Orchestrator {
     const { tracker } = this.d;
     const L = this.cfg.labels;
     const state = loadState(this.cfg.runsRoot, exit.runId)!;
-    const status = readSandboxStatus(outDir(this.cfg.runsRoot, exit.runId));
+    const status = readStatus(outDir(this.cfg.runsRoot, exit.runId));
     const code = exit.exitCode ?? -1;
     // status.json が最終状態を示していればそれを正とし、無ければ終了コードで判定する
     const kind: RunState = exit.stalled

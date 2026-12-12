@@ -9,7 +9,7 @@ import { Config } from "../src/orchestrator/config.js";
 import { GitOps } from "../src/orchestrator/git.js";
 import { Orchestrator } from "../src/orchestrator/orchestrator.js";
 import { ProcessRunner } from "../src/orchestrator/runner.js";
-import { OrchestratorEvent } from "../src/schema.js";
+import { OrchestratorEvent } from "@agent-sandbox/common";
 import { FakeProposer, FakeTracker } from "./fakes.js";
 
 const here = dirname(fileURLToPath(import.meta.url));

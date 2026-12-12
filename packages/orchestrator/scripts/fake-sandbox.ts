@@ -3,9 +3,9 @@
  * issue タイトルの [scenario] で挙動を切り替える: ok | loop | blocked | flaky | stall
  */
 import { execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { EXIT_CODES, RunEvent, RunRequest, SCHEMA_VERSION, Status } from "../src/schema.js";
+import { EXIT_CODES, JsonlEventWriter, RunEvent, RunRequest, SCHEMA_VERSION, Status, writeStatusAtomic } from "@agent-sandbox/common";
 
 const req = RunRequest.parse(JSON.parse(readFileSync(process.argv[2]!, "utf8")));
 const scenario = /\[(\w+)\]/.exec(req.issue.title)?.[1] ?? "ok";
@@ -16,12 +16,8 @@ const git = (...a: string[]) =>
   execFileSync("git", ["-c", "user.name=fake-sandbox", "-c", "user.email=fake@localhost", ...a], { cwd: req.workdir, encoding: "utf8" }).trim();
 
 const now = () => new Date().toISOString();
-const eventsPath = join(out, "events.jsonl");
-let seq = existsSync(eventsPath) ? readFileSync(eventsPath, "utf8").split("\n").filter(Boolean).length : 0;
-const emit = (e: Record<string, unknown>) => {
-  const ev = RunEvent.parse({ schemaVersion: SCHEMA_VERSION, runId: req.runId, seq: seq++, ts: now(), ...e });
-  appendFileSync(eventsPath, JSON.stringify(ev) + "\n");
-};
+const events = new JsonlEventWriter({ path: join(out, "events.jsonl"), runId: req.runId, schema: RunEvent });
+const emit = (e: { type: string } & Record<string, unknown>) => events.emit(e);
 
 const attemptFile = join(out, "attempt.txt");
 const attempt = (existsSync(attemptFile) ? Number(readFileSync(attemptFile, "utf8")) : 0) + 1;
@@ -31,7 +27,7 @@ const startedAt = now();
 const writeStatus = (p: Partial<Status> & Pick<Status, "state" | "exitCode">) => {
   const finished = p.state !== "running";
   const head = git("rev-parse", "HEAD");
-  const s = Status.parse({
+  writeStatusAtomic(out, {
     schemaVersion: SCHEMA_VERSION,
     runId: req.runId,
     phase: null,
@@ -50,9 +46,6 @@ const writeStatus = (p: Partial<Status> & Pick<Status, "state" | "exitCode">) =>
     artifacts: { eventsLog: "events.jsonl" },
     ...p,
   });
-  const tmp = join(out, "status.json.tmp");
-  writeFileSync(tmp, JSON.stringify(s, null, 2));
-  renameSync(tmp, join(out, "status.json"));
 };
 
 emit({ type: "run_started", stack: req.stack, maxLoops: req.maxLoops });

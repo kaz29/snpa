@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { RunRequest } from "../schema.js";
+import type { RunRequest } from "@agent-sandbox/common";
 
 export interface RunExit {
   runId: string;

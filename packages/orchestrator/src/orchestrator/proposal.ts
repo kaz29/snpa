@@ -1,4 +1,4 @@
-import type { Blocker } from "../schema.js";
+import type { Blocker } from "@agent-sandbox/common";
 import type { BlockerProposal } from "./ports.js";
 
 export const PROPOSAL_MARKER = "<!-- ai-orchestrator:proposal";

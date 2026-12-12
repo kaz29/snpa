@@ -1,4 +1,4 @@
-import type { Blocker } from "../schema.js";
+import type { Blocker } from "@agent-sandbox/common";
 
 export interface Issue {
   id: string; // トラッカー内の一意ID（GitHub では issue 番号の文字列）

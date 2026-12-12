@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { Blocker, Resolution, Status } from "../schema.js";
+import { Blocker, Resolution } from "@agent-sandbox/common";
 
 /** オーケストレーターが run ごとに持つ最小の状態（DBなし。トラッカーのラベルとこのファイルで復旧する）。 */
 export const RunStateFile = z.object({
@@ -49,16 +49,4 @@ export function listStates(runsRoot: string): RunStateFile[] {
     .filter((d) => d.isDirectory())
     .map((d) => loadState(runsRoot, d.name))
     .filter((s): s is RunStateFile => s !== null);
-}
-
-/** sandbox が書いた status.json を安全に読む。無い・壊れている場合は null。 */
-export function readSandboxStatus(outputDir: string): Status | null {
-  const p = join(outputDir, "status.json");
-  if (!existsSync(p)) return null;
-  try {
-    const r = Status.safeParse(JSON.parse(readFileSync(p, "utf8")));
-    return r.success ? r.data : null;
-  } catch {
-    return null;
-  }
 }

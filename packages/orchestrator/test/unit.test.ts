@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import { GitHubTracker } from "../src/adapters/github.js";
 import { parseDependencies, parseSpecPath } from "../src/orchestrator/orchestrator.js";
 import { parseAnswers, renderProposal, renderSpecAddendum } from "../src/orchestrator/proposal.js";
-import type { Blocker } from "../src/schema.js";
+import type { Blocker } from "@agent-sandbox/common";
 
 const blockers: Blocker[] = [
   { id: "b1", kind: "spec_ambiguity", question: "上限は？", evidence: "節3", impact: "境界値", options: [{ label: "100", description: "既存と同じ" }] },

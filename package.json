@@ -1,13 +1,16 @@
 {
-  "name": "agent-orchestrator",
-  "version": "0.1.0",
+  "name": "agent-sandbox-monorepo",
   "private": true,
-  "type": "module",
+  "packageManager": "pnpm@10.28.0",
+  "engines": { "node": ">=22" },
   "scripts": {
-    "typecheck": "tsc --noEmit",
-    "gen:jsonschema": "tsx scripts/gen-jsonschema.ts",
-    "test": "tsx scripts/validate-fixtures.ts && node --import tsx --test test/*.test.ts"
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "gen:jsonschema": "pnpm --filter @agent-sandbox/common gen:jsonschema"
   },
-  "dependencies": { "zod": "^4.0.0" },
-  "devDependencies": { "tsx": "^4.19.0", "typescript": "^5.6.0", "@types/node": "^22.0.0" }
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0"
+  }
 }

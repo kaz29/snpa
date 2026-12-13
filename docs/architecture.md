@@ -1,0 +1,101 @@
+# アーキテクチャ
+
+## 目的
+GitHub Issue に書かれた指示（仕様ドキュメント）をもとに、AI（Claude CLI）が隔離環境で TDD → 実装 → レビューを回し、Draft PR を作って人のレビューへ引き渡す。
+AI が判断できない不明点は勝手に決めず、**回答案を提案し、人が承認してから進める**。
+
+設計は OpenAI の Symphony を参考にしている（ポーリング型、issue ごとに隔離した workspace、人レビュー待ちの状態への引き渡し）。takt は使わない（[decisions.md](decisions.md)）。
+
+## コンポーネント
+
+```mermaid
+flowchart LR
+  subgraph GitHub
+    I[Issues / ラベル / コメント]
+    R[(リポジトリ<br/>ai/issue-N ブランチ)]
+    PR[Draft PR]
+  end
+  subgraph Host["ホスト"]
+    O[orchestrator<br/>packages/orchestrator]
+    P[proposer<br/>claude -p ラッパー ※未実装]
+    S[sandbox CLI<br/>packages/sandbox ※未実装]
+    FS[(runs/&lt;runId&gt;/<br/>state.json / work / out)]
+  end
+  subgraph Container["Docker コンテナ"]
+    C[Claude CLI headless]
+  end
+
+  I -- ポーリング --> O
+  O -- ラベル・コメント --> I
+  O -- clone / ブランチ作成 / 仕様コミット push --> R
+  O -- request.json + spawn --> S
+  S -- status.json / events.jsonl / 終了コード --> O
+  O -- stdin JSON --> P
+  P -- 回答案 JSON --> O
+  S -- 実行 --> C
+  C -- コミット --> FS
+  S -- push / PR 作成（ホスト側） --> R
+  S --> PR
+```
+
+| コンポーネント | 場所 | 責務 | 状態 |
+|---|---|---|---|
+| common | `packages/common` | 契約スキーマ（zod）、JSON Schema、I/O ヘルパ、フィクスチャ | 実装済み |
+| orchestrator | `packages/orchestrator` | Issue のポーリング、workspace/ブランチ準備、sandbox 起動・監視、結果に応じたラベル遷移、ブロッカー提案→承認→再開 | 実装済み（実 GitHub 未検証） |
+| sandbox CLI | `packages/sandbox`（予定） | 1 issue 分の開発フロー実行（コンテナ内 Claude）、push・PR 作成 | 未実装（[cli-spec.md](cli-spec.md)） |
+| proposer | 未定（外部コマンド） | ブロッカーへの回答案生成（`claude -p`） | 未実装（I/F のみ） |
+
+## 境界（疎結合の原則）
+オーケストレーターと sandbox は **CLI 境界のみ**で繋がる。互いのコードを import しない。共有するのは `@agent-sandbox/common` の契約だけ。
+
+- 入力: `request.json`（オーケストレーターが書く）
+- 出力: `status.json`（現在状態・原子的上書き）、`events.jsonl`（追記ログ）、終了コード
+- 詳細は [contract.md](contract.md)
+
+これにより sandbox は単体でも（人が手で）実行でき、オーケストレーターはテストで偽 CLI（`packages/orchestrator/scripts/fake-sandbox.ts`）に差し替えられる。
+
+## 状態の持ち方
+DB は持たない。状態は次の 2 か所だけにある（Symphony 方式）。
+- **トラッカーのラベル**（`ai:ready` / `ai:running` / `ai:blocked` …）: 人とのインターフェース。人はラベルで指示する。
+- **`runs/<runId>/state.json`**: オーケストレーター内部の進行状態（再試行回数、提案の往復回数、承認済み解消内容など）。再起動時の復旧に使う。
+
+## ディレクトリ構成（実行時）
+
+```
+<runsRoot>/                    # config.runsRoot（.gitignore 済みの runs/ など）
+  issue-<N>/                   # runId = "issue-<N>"
+    state.json                 # オーケストレーターの run 状態（原子的書き込み）
+    orchestrator-events.jsonl  # オーケストレーター側イベント（単一ライター）
+    work/                      # リポジトリの clone（作業ブランチ ai/issue-<N> をチェックアウト）
+    out/                       # sandbox の outputDir
+      request.json             # 入力（起動ごとに上書き）
+      status.json              # sandbox の現在状態
+      status.prev.json         # 前回 attempt の status（再起動時に退避）
+      events.jsonl             # sandbox イベント（attempt をまたいで追記、seq 継続）
+      cli.log                  # sandbox の stdout/stderr
+```
+
+## Git の流れ
+1. オーケストレーターが issue 着手時に `work/` へ clone し、`ai/issue-<N>` を base から作って push する（既にリモートにあれば再利用）。
+2. sandbox はその HEAD からコミットを積む（ブランチは切らない）。
+3. ブロッカー解消時は、オーケストレーターが仕様ドキュメントへの追記を **同じブランチ** にコミット（`docs(spec): ...` + `Approved-by:` トレーラー）して push する。別 PR にはしない。
+4. 最終的な push と Draft PR 作成は sandbox CLI がホスト側で行う（GitHub 認証情報をコンテナに入れない）。
+5. 人が作業ブランチに push した変更は、再開前に `fetch` + `merge --ff-only` で取り込む（force は使わない）。
+
+## リポジトリ構成
+
+```
+packages/
+  common/
+    src/schema.ts            契約（zod）とヘルパ
+    src/io.ts                readStatus / writeStatusAtomic / JsonlEventWriter
+    jsonschema/              生成された JSON Schema（他言語実装向け）
+    fixtures/                契約のサンプル（テストで検証）
+  orchestrator/
+    src/main.ts              エントリポイント（ポーリングループ・シグナル処理）
+    src/orchestrator/        本体（orchestrator / runner / git / state / proposal / config / ports / events）
+    src/adapters/            GitHubTracker（REST）、CommandProposer
+    scripts/fake-sandbox.ts  契約だけ実装した偽 CLI（e2e 用）
+    test/                    unit / e2e（実 git・実プロセス）
+docs/                        本設計書
+```

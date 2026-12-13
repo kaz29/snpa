@@ -1,0 +1,20 @@
+# 設計ドキュメント
+
+agent-sandbox（GitHub Issues を起点に、Docker サンドボックス内の Claude に実装させ、人のレビューへ引き渡す仕組み）の設計書。
+**実装コードを正**とし、コードと食い違ったらコードに合わせて直すこと。
+
+| 文書 | 内容 | 状態 |
+|---|---|---|
+| [architecture.md](architecture.md) | 全体像・コンポーネント・境界・ディレクトリ構成 | 実装に追従 |
+| [contract.md](contract.md) | オーケストレーター ⇔ sandbox の契約（request / status / events / 終了コード） | 実装済み（`packages/common`） |
+| [orchestrator.md](orchestrator.md) | オーケストレーターの処理・状態遷移・ブロッカー解消フロー・設定 | 実装済み（`packages/orchestrator`） |
+| [cli-spec.md](cli-spec.md) | sandbox CLI（agent.sandbox）の仕様 | **ドラフト**（未実装） |
+| [decisions.md](decisions.md) | 決定済みの方針とその理由 | — |
+| [roadmap.md](roadmap.md) | 未決事項・既知の課題・残作業 | 作業の起点 |
+
+読む順: architecture → contract → orchestrator → cli-spec。作業を始めるときは roadmap から。
+
+## 開発の前提
+- Node.js ≥ 22 + TypeScript、pnpm monorepo。Python は使わない。
+- 変更後は `pnpm typecheck && pnpm test` を通す。
+- 契約（`packages/common/src/schema.ts`）を変えたら `pnpm gen:jsonschema` で `packages/common/jsonschema/` を再生成し、[contract.md](contract.md) を更新する。

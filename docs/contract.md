@@ -91,14 +91,16 @@ CLI が追記する 1 行 1 JSON。共通項目 `schemaVersion, runId, seq, ts`�
 | 終了コード | 定数 | state | オーケストレーターの扱い |
 |---|---|---|---|
 | 0 | `succeeded` | succeeded | `ai:review` |
-| 10 | `failed_retryable` | failed | 再試行（上限まで） |
+| 10 | `failed_retryable` | failed | 再試行（上限まで）。ただし `status.error.retryable: false` なら再試行しない |
 | 20 | `loop_exceeded` | loop_exceeded | `ai:loop-exceeded`（人判断） |
 | 30 | `failed_fatal` | failed | 再試行しない → `ai:failed` |
 | 40 | `blocked` | blocked | 回答案を提案 → `ai:blocked` |
 | 130 | `cancelled` | cancelled | `ai:needs-human` |
-| その他 | — | failed | `status.error.retryable` に従う |
+| その他 | — | failed | 再試行（上限まで）。`status.error.retryable: false` のときだけ再試行しない（status.json が無い・不正でも再試行する） |
 
-**判定規則**: 終了コードはプロセス監視用の一次判定。`status.json` が最終状態（`running` 以外）を示していれば **status.json を正**とする（`stateFromExitCode`, `isRetryable`）。
+**判定規則**: 終了コードはプロセス監視用の一次判定。`status.json` が最終状態（`running` 以外）を示していれば **status.json を正**とし、そうでなければ `stateFromExitCode` で決める。
+
+**再試行可否**（オーケストレーターの現行実装、`orchestrator.ts` handleExit）: 無応答で止めた場合、または「終了コードが 30 でなく、`status.error.retryable` が `false` でない」場合に再試行する。common の `isRetryable`（不明なら不可）はオーケストレーターでは使っておらず、判定が食い違っている（[roadmap.md](roadmap.md) K4 で統一予定）。
 
 ## 6. CLI 側の義務（契約上）
 - `status.json` は原子的に書く。running 中は `heartbeatAt` を約 30 秒ごとに更新する（オーケストレーターは status.json / events.jsonl の mtime で無応答を検知する。既定 5 分）。

@@ -31,8 +31,8 @@ stateDiagram-v2
   ready --> needs_human: spec/stack 不足・workspace準備失敗
   running --> review: succeeded
   running --> loop_exceeded: loop_exceeded
-  running --> failed: failed（再試行上限）/ 無応答
-  running --> running: failed（再試行可）
+  running --> failed: failed（再試行不可、または再試行上限。無応答も含む）
+  running --> running: failed（再試行可。無応答も含む）
   running --> blocked: blocked（回答案を投稿）
   running --> needs_human: cancelled / 提案失敗 / 提案往復上限
   blocked --> running: 人が回答を編集し approved（承認者チェックOK）

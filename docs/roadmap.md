@@ -21,7 +21,8 @@
 | K5 | 提案コメント ID を `state.json` からしか復旧できない（`PROPOSAL_MARKER` は出力しているが未使用） | `proposal.ts` | issue コメントからマーカーで探す復旧処理 |
 | K6 | フィクスチャの runId（`gh-123-...`）とオーケストレーターの runId（`issue-123`）の形式が違う | `packages/common/fixtures` | 形式を決めてフィクスチャを揃える |
 | K7 | `preflight_blocked` イベントが未使用 | `schema.ts` | AI による事前点検（M3）で使う。不要なら削除 |
-| K8 | `GitHubTracker.listByLabel` / `getLabelActor` がページングしない（100 件まで） | `adapters/github.ts` | Link ヘッダーを辿る |
+| K8 | `GitHubTracker.listByLabel` / `getLabelActor` がページングしない（100 件まで）。**セキュリティ上の問題あり**: イベントは古い順に返るため、101 件以上の issue では `getLabelActor` が最新ではなく古い `ai:approved` の付与者を返す。承認者でない人が付けた approved が、過去の承認者の名前で通り、`Approved-by:` も偽られる | `adapters/github.ts` | Link ヘッダーを辿って最終ページまで取得し、最新の付与者を使う。101 件以上のケースのテストを追加 |
+| K9 | **セキュリティ**: issue 本文の `spec:` パスを検証せずに workDir と結合している。`../` で workDir の外を指せるため、ホスト上のファイルが提案 AI のプロンプトと公開の提案コメントに載り、承認時には `appendFileSync` でそのファイルに追記される | `orchestrator.ts`（spec 読み込み / 承認時の追記） | パスを解決して workDir 配下でなければ needs-human にする。[orchestrator.md](orchestrator.md) に制約を明記し、e2e を追加 |
 
 ## マイルストーン
 
@@ -30,6 +31,7 @@
 - [ ] K1: baseBranch の設定化
 - [ ] K3: escalate 時の state 更新 + e2e
 - [ ] K4: 再試行判定の統一
+- [ ] K8 / K9: 承認者チェックの回避と spec パス外参照の修正（セキュリティ）
 - [ ] K6: runId 形式の統一
 - [ ] GitHub Actions（`pnpm install --frozen-lockfile && pnpm typecheck && pnpm test`）
 
@@ -47,7 +49,7 @@
 
 ### M3: オーケストレーターの実運用化
 - [ ] `proposer` の実体（`claude -p` を呼ぶ Node ラッパー。入出力は `src/adapters/command-proposer.ts`）
-- [ ] GitHub アダプタを実 API で検証（GHES は `repo.apiBase`）、K8 ページング
+- [ ] GitHub アダプタを実 API で検証（GHES は `repo.apiBase`）
 - [ ] 早期 Draft PR（ブランチ作成時に開く）
 - [ ] 事前点検の AI 化（現状は `spec:` 行・`stack:` ラベル・`blocked by #N` の規則ベース）。K7
 - [ ] K5: 提案コメント ID のマーカーからの復旧

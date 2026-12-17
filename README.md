@@ -23,10 +23,7 @@ pnpm gen:jsonschema       # packages/common/jsonschema を再生成
 GITHUB_TOKEN=... pnpm --filter @agent-sandbox/orchestrator start packages/orchestrator/config.example.json
 ```
 
-各パッケージの詳細は `packages/*/README.md`（orchestrator）を参照。
+各パッケージの詳細は `packages/*/README.md` と [docs/](docs/README.md) を参照。
 
-## 未実装・要確認
-- GitHub アダプタは実 API で未検証（モック fetch の単体テストのみ）
-- `proposer`（ブロッカー解消案を作る AI）の実体は未作成
-- 早期 Draft PR、事前の AI 点検（現状は規則ベース）、複数リポジトリ対応
-- パッケージは TS ソースを直接参照（`exports` が `src/index.ts`）。配布が必要になったらビルドを追加する
+## ドキュメント
+設計書は [docs/](docs/README.md)。未決事項・既知の課題・残作業は [docs/roadmap.md](docs/roadmap.md)。

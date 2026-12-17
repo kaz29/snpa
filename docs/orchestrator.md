@@ -1,0 +1,147 @@
+# オーケストレーター設計
+
+実装: `packages/orchestrator`。エントリは `src/main.ts`、本体は `src/orchestrator/orchestrator.ts` の `Orchestrator`。
+
+## 起動
+```bash
+GITHUB_TOKEN=... pnpm --filter @agent-sandbox/orchestrator start <config.json>
+```
+`main.ts` は config を検証し、依存（`GitHubTracker` / `CommandProposer` / `GitOps` / `ProcessRunner`）を組み立てて `recover()` → `tick()` を `pollIntervalMs` ごとに回す。SIGINT/SIGTERM で子プロセスを止め 3 秒後に終了（止めた run は次回起動時の `recover()` で再開）。
+
+## Issue の書き方（人の入力）
+- 本文に `spec: <指示書のパス>` の行（`parseSpecPath`）
+- ラベル `stack:<名前>`（無ければ `config.defaultStack`）
+- `blocked by #N`（N が open の間は着手しない。`parseDependencies`）
+- 着手させるときに `ai:ready` を付ける
+
+## tick の処理順
+1 回の `tick()` は次を順に実行し、何か処理した件数を返す（0 なら静か）。
+
+1. **drainFinished**: 終了した子プロセスの結果を振り分ける（`handleExit`）。shutdown で止めたもの（`cancelledByUs`）は何もしない。
+2. **startDueRetries**: 再試行待ちのうち時刻が来たものを `resume` で再起動（同時実行数の範囲内）。
+3. **processApprovals**: `ai:blocked` かつ `ai:approved` の issue を承認処理する。
+4. **dispatchReady**: `ai:ready` の issue を事前点検し、空きがあれば起動する。
+
+## ラベル遷移
+
+```mermaid
+stateDiagram-v2
+  [*] --> ready: 人が付ける
+  ready --> running: 事前点検OK・起動
+  ready --> needs_human: spec/stack 不足・workspace準備失敗
+  running --> review: succeeded
+  running --> loop_exceeded: loop_exceeded
+  running --> failed: failed（再試行不可、または再試行上限。無応答も含む）
+  running --> running: failed（再試行可。無応答も含む）
+  running --> blocked: blocked（回答案を投稿）
+  running --> needs_human: cancelled / 提案失敗 / 提案往復上限
+  blocked --> running: 人が回答を編集し approved（承認者チェックOK）
+  blocked --> blocked: 権限なし・回答空 → approved を外す
+  loop_exceeded --> ready: 人が付け直す
+  failed --> ready: 人が付け直す
+  needs_human --> ready: 人が付け直す
+  review --> [*]
+```
+
+`moveTo` は状態ラベルを常に 1 つに揃える（他の状態ラベルは外す）。ラベル名は `config.labels` で変更可能（既定は `ai:*`）。
+
+## run の内部状態（`state.json` / `RunStateFile`）
+
+| 項目 | 説明 |
+|---|---|
+| `status` | `running` / `retry_wait` / `awaiting_approval` / `done` |
+| `retries`, `retryAt` | 再試行回数と次回時刻 |
+| `round` | ブロッカー提案の往復回数 |
+| `proposalCommentId` | 承認待ちの提案コメント |
+| `blockers` | 承認待ちのブロッカー |
+| `resolutions` | 承認済み解消内容（累積し、再開のたびに request に入れる） |
+| `branch`, `baseSha`, `specPath`, `stack`, `issueId`, `issueNumber` | |
+
+## 着手（dispatchReady）
+1. `running` / 再試行待ちにある run、`ai:blocked` 併記の issue は除外
+2. 事前点検（規則ベース）: spec 行・stack が無ければ needs-human。`blocked by #N` が open ならスキップ（ラベルは ready のまま）
+3. `GitOps.prepareWorkspace`: clone → fetch → 作業ブランチをリモートから再利用 or base から作って push
+4. 既存 state があれば（= 人が付け直した）`syncBranch` で人の push を取り込み、`retries` と `round` を 0 に戻して **resume**。無ければ `branch_created` を記録して **new**
+5. `startRun`: `RunRequest` を組み立て、state を `running` にし、ラベルを `ai:running` にして `ProcessRunner.start`
+
+## 終了時の振り分け（handleExit）
+状態の決定: 無応答で止めた → `failed`。`status.json` が `running` 以外 → その state。それ以外 → `stateFromExitCode`。
+
+| state | 処理 |
+|---|---|
+| succeeded | state `done`、`ai:review`、PR URL をコメント |
+| loop_exceeded | state `done`、`ai:loop-exceeded`、`lastReview` の要約とブランチをコメント |
+| blocked | 回答案の提案（下記） |
+| cancelled | needs-human |
+| failed | 再試行可能なら `retry_wait`（バックオフ `retryBackoffMs × 2^(retries-1)`、上限 `maxRetries`）。不可なら `done` + `ai:failed` + 理由と `cli.log` の場所をコメント |
+
+再試行可否: 無応答、または「終了コードが 30 でなく、`status.error.retryable` が `false` でない」。
+
+## 無応答検知（ProcessRunner）
+- `monitorIntervalMs`（既定 1 秒）ごとに `out/status.json` と `out/events.jsonl` の mtime を見て、最終更新から `stallTimeoutMs`（既定 5 分）経過で SIGTERM、`killGraceMs`（既定 10 秒）後に SIGKILL。
+- 起動前に前回の `status.json` を `status.prev.json` へ退避する（前回の最終状態を誤読しないため）。
+- 子プロセスの stdout/stderr は `out/cli.log` に追記。環境変数 `AGENT_SANDBOX_RUN_ID` を渡す。
+
+## ブロッカー解消フロー
+
+```mermaid
+sequenceDiagram
+  participant S as sandbox
+  participant O as orchestrator
+  participant P as proposer
+  participant H as 人
+  participant G as GitHub
+  S->>O: exit 40 + status.blockers[]
+  O->>P: { issue, blockers, specText }
+  P-->>O: [{ blockerId, answer, rationale }]
+  O->>G: 提案コメント投稿・ai:blocked
+  H->>G: コメントの ~~~answer を編集し ai:approved
+  O->>G: ラベル付与者を確認（approvers）
+  O->>O: 回答を読み戻し（空があれば差し戻し）
+  O->>G: 仕様に「確定事項」追記 → commit (docs(spec), Approved-by) → push
+  O->>S: resume（resolutions 付き）
+```
+
+- **提案**（`proposeBlockers`）: `round + 1 > maxProposalRounds` なら `proposal_round_limit` を記録し needs-human。proposer に指示書本文を渡して回答案を作り、`renderProposal` でコメントを投稿、state を `awaiting_approval` に。
+- **提案コメントの形式**: 先頭に `<!-- ai-orchestrator:proposal run=<runId> round=<n> -->`。ブロッカーごとに `### blocker:<id>`、質問・根拠・影響・選択肢・AI の見立て、`~~~answer` ブロック（人が編集する欄）。
+- **承認**（`processApprovals`）:
+  1. `approvers` が空でなければ、`ai:approved` を最後に付けたユーザー（`getLabelActor`）が含まれるか確認。含まれなければラベルを外してコメント
+  2. `parseAnswers` でコメントの最新本文から回答を読む。空の回答があればラベルを外して差し戻し
+  3. `syncBranch` → 仕様ファイル末尾に `renderSpecAddendum`（`## 確定事項（Issue #N / 承認: X）`）を追記 → `docs(spec): resolve blockers for issue #N` + `Approved-by:` / `AI-Proposed: true` でコミット → push
+  4. `resolutions` に追加し、`proposal_approved` / `resumed` を記録して **resume** で再起動
+
+## 再起動復旧（recover）
+`listStates` で全 `state.json` を読み、`running`（プロセスは失われている）は即時、`retry_wait` は `retryAt` で再試行キューに積む。`awaiting_approval` はラベルで拾われるので何もしない。
+
+## 設定（`Config`）
+
+| キー | 既定 | 説明 |
+|---|---|---|
+| `repo.owner` / `repo.name` | 必須 | |
+| `repo.cloneUrl` | 必須 | URL またはローカルパス |
+| `repo.apiBase` | `https://api.github.com` | GHES 用 |
+| `runsRoot` | 必須 | |
+| `sandbox.command` | 必須 | `{request}` を request.json のパスに置換 |
+| `sandbox.stallTimeoutMs` / `killGraceMs` / `monitorIntervalMs` | 300000 / 10000 / 1000 | |
+| `proposer.command` / `timeoutMs` | （main では必須）/ 300000 | stdin JSON → stdout JSON 配列 |
+| `labels.*` | `ai:ready` 等 | |
+| `concurrency` | 3 | 同時実行数 |
+| `pollIntervalMs` | 30000 | |
+| `defaultStack` | なし | |
+| `maxLoops` | 5 | request.maxLoops |
+| `maxRetries` / `retryBackoffMs` | 2 / 60000 | |
+| `maxProposalRounds` | 3 | |
+| `approvers` | `[]`（制限なし） | |
+| `git.userName` / `userEmail` | `agent-orchestrator` / `agent-orchestrator@localhost` | 仕様コミットの作者 |
+
+例: `packages/orchestrator/config.example.json`
+
+## 差し替え可能なポート（`ports.ts`）
+- `Tracker`: `listByLabel` / `getIssue` / `addComment` / `getComment` / `setLabels` / `getLabelActor`。実装は `GitHubTracker`（REST、モック fetch でのみ検証）。
+- `Proposer`: `propose({ issue, blockers, specText }) → BlockerProposal[]`。実装は `CommandProposer`（外部コマンド）。
+- `SandboxRunner`: `start(req) → RunHandle`。実装は `ProcessRunner`。
+
+## テスト
+- `test/unit.test.ts`: 提案コメントの render/parse、issue 本文の解釈、GitHubTracker（モック fetch）
+- `test/e2e.test.ts`: 実 git（bare リポジトリ）・実プロセス・`fake-sandbox.ts`・`FakeTracker`/`FakeProposer` で、正常系、ループ超過、ブロッカー承認（権限なし却下含む）、空回答、再試行、無応答、依存、spec 不足、同時実行数、再起動復旧を検証
+- 偽 CLI は issue タイトルの `[ok|loop|blocked|flaky|stall]` で挙動を切り替える

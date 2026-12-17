@@ -1,0 +1,116 @@
+# 契約: オーケストレーター ⇔ sandbox CLI
+
+正: `packages/common/src/schema.ts`（zod）。他言語向けに `packages/common/jsonschema/*.schema.json` を生成している。サンプルは `packages/common/fixtures/`。
+
+- 契約バージョン: `schemaVersion: 1`（`SCHEMA_VERSION`）。破壊的変更時に上げる。全ファイル・全イベントに入る。
+- 日時はすべてオフセット付き ISO 8601。SHA は 7〜40 桁の小文字 16 進。
+- `runId` は `[A-Za-z0-9._-]+`。オーケストレーターは `issue-<N>` を使う。
+
+## 1. 入力: `request.json`（`RunRequest`）
+オーケストレーターが `<outputDir>/request.json` に書き、CLI に `run --request <path>` で渡す。起動のたびに上書きされる。
+
+| 項目 | 型 | 説明 |
+|---|---|---|
+| `schemaVersion` | `1` | |
+| `runId` | string | run の識別子。resume でも同じ値 |
+| `mode` | `"new"` \| `"resume"`（既定 `new`） | resume は status.json / 作業ツリーを引き継ぐ |
+| `issue` | `{ id, title, url? }` | |
+| `specPath` | string | 指示書のパス（workdir からの相対 or 絶対） |
+| `stack` | string | 技術スタック名（例 `node-nestjs`）。イメージ・フローの切替キー |
+| `maxLoops` | int 1〜50 | 実装→レビューのループ上限 |
+| `outputDir` | string | status / events 等の出力先 |
+| `workdir` | string | リポジトリのチェックアウト先 |
+| `git.baseBranch` | string（既定 `main`） | |
+| `git.branch` | string | 作業ブランチ（例 `ai/issue-123`）。オーケストレーターが作成済み |
+| `git.baseSha` | SHA | 作成時点の base。resume 時のずれ検知用 |
+| `git.draftPr` | bool（既定 `true`） | |
+| `resolutions[]` | `Resolution` | 承認済みのブロッカー解消（累積）。`{ blockerId, answer, approvedBy, specCommit? }` |
+
+## 2. 出力: `status.json`（`Status`）
+CLI が書く現在状態。**常に原子的に上書き**（tmp に書いて rename。`writeStatusAtomic`）。読み手は `readStatus`（壊れている・契約違反なら `null`）。
+
+| 項目 | 説明 |
+|---|---|
+| `state` | `running` / `succeeded` / `failed` / `loop_exceeded` / `blocked` / `cancelled` |
+| `phase` | `spec_analysis` / `test_impl` / `prod_impl` / `review` / `finalize` / `null` |
+| `loop` | `{ current, max }` |
+| `branch`, `headSha`, `pushedSha` | HEAD と push 済み SHA を区別する |
+| `pr` | `{ url, number }` \| null |
+| `blockers[]` | `state=blocked` のときの確認事項（下記） |
+| `lastReview` | `{ verdict: approve\|changes_requested, openFindings, summary }` \| null。loop_exceeded 時に人が見る |
+| `startedAt` / `updatedAt` / `finishedAt` | |
+| `heartbeatAt` | running 中は定期更新（約 30 秒ごと） |
+| `exitCode` | 終了時の終了コード |
+| `error` | `{ code, message, retryable }` \| null |
+| `artifacts` | `{ eventsLog: "events.jsonl", reportMd? }`（outputDir 相対） |
+
+### Blocker
+| 項目 | 説明 |
+|---|---|
+| `id` | run 内で一意、`[A-Za-z0-9._-]+`（提案コメントの見出し `### blocker:<id>` に使う） |
+| `kind` | `spec_ambiguity` / `missing_dependency` / `missing_info` / `other` |
+| `question` | 人に確認したい内容 |
+| `evidence` | 根拠（指示書の該当箇所、コード位置） |
+| `impact` | 未解決のまま進めた場合の影響 |
+| `options[]` | `{ label, description }` AI が置いた仮定の選択肢（確定ではない） |
+
+## 3. 出力: `events.jsonl`（`RunEvent`）
+CLI が追記する 1 行 1 JSON。共通項目 `schemaVersion, runId, seq, ts`。`seq` は run 内で 0 始まりの単調増加で、**attempt をまたいでも継続**する（`JsonlEventWriter` が既存行数から再開）。
+
+| type | 追加項目 |
+|---|---|
+| `run_started` | `stack`, `maxLoops` |
+| `phase_started` | `phase`, `loop` |
+| `phase_finished` | `phase`, `loop`, `ok`, `durationMs` |
+| `tests_ran` | `loop`, `passed`, `failed` |
+| `review_result` | `loop`, `verdict`, `openFindings`, `summary` |
+| `blocked` | `blockerIds[]` |
+| `spec_commit` | `sha`, `files[]`, `blockerIds[]`（仕様修正コミット。実装コミットとは分ける） |
+| `pushed` | `branch`, `sha` |
+| `pr_created` | `url`, `number` |
+| `log` | `level`, `message` |
+| `error` | `error: { code, message, retryable }` |
+| `run_finished` | `state`, `exitCode` |
+
+読み手は `parseEventsJsonl`（不正行は例外にせず `errors[]` に集める）。
+
+## 4. `orchestrator-events.jsonl`（`OrchestratorEvent`）
+オーケストレーターが `runs/<runId>/` に書く別ファイル。**単一ライター原則**のため sandbox の events.jsonl とは混ぜない。
+
+| type | 追加項目 | 発生タイミング |
+|---|---|---|
+| `branch_created` | `branch`, `baseSha` | 新規着手時 |
+| `preflight_blocked` | `blockerIds[]` | 事前点検で止めたとき（※現状未使用） |
+| `proposal_posted` | `blockerIds[]`, `url`, `round` | 提案コメント投稿 |
+| `proposal_approved` | `blockerIds[]`, `approvedBy`, `url?` | 承認を反映 |
+| `proposal_round_limit` | `round` | 提案往復の上限超過 |
+| `resumed` | `fromSha` | 仕様コミット後の再開 |
+
+## 5. 終了コードと状態
+
+| 終了コード | 定数 | state | オーケストレーターの扱い |
+|---|---|---|---|
+| 0 | `succeeded` | succeeded | `ai:review` |
+| 10 | `failed_retryable` | failed | 再試行（上限まで）。ただし `status.error.retryable: false` なら再試行しない |
+| 20 | `loop_exceeded` | loop_exceeded | `ai:loop-exceeded`（人判断） |
+| 30 | `failed_fatal` | failed | 再試行しない → `ai:failed` |
+| 40 | `blocked` | blocked | 回答案を提案 → `ai:blocked` |
+| 130 | `cancelled` | cancelled | `ai:needs-human` |
+| その他 | — | failed | 再試行（上限まで）。`status.error.retryable: false` のときだけ再試行しない（status.json が無い・不正でも再試行する） |
+
+**判定規則**: 終了コードはプロセス監視用の一次判定。`status.json` が最終状態（`running` 以外）を示していれば **status.json を正**とし、そうでなければ `stateFromExitCode` で決める。
+
+**再試行可否**（オーケストレーターの現行実装、`orchestrator.ts` handleExit）: 無応答で止めた場合、または「終了コードが 30 でなく、`status.error.retryable` が `false` でない」場合に再試行する。common の `isRetryable`（不明なら不可）はオーケストレーターでは使っておらず、判定が食い違っている（[roadmap.md](roadmap.md) K4 で統一予定）。
+
+## 6. CLI 側の義務（契約上）
+- `status.json` は原子的に書く。running 中は `heartbeatAt` を約 30 秒ごとに更新する（オーケストレーターは status.json / events.jsonl の mtime で無応答を検知する。既定 5 分）。
+- SIGTERM を受けたらコンテナを止め、`cancelled` を書いて 130 で終了する（猶予後 SIGKILL される。既定 10 秒）。
+- 秘密情報をログ・イベントに出さない。
+- `blocked` で止まるときは `blockers[]` を 1 件以上入れる（空だとオーケストレーターは needs-human に回す）。
+- `resume` では `resolutions` を反映した仕様（承認コミット済み）から作業を続ける。
+
+## 7. 変更手順
+1. `schema.ts` を変更（後方互換が無いなら `SCHEMA_VERSION` を上げる）
+2. `pnpm gen:jsonschema` → `fixtures/` と `scripts/validate-fixtures.ts` を更新
+3. `fake-sandbox.ts` と本ドキュメントを更新
+4. `pnpm typecheck && pnpm test`

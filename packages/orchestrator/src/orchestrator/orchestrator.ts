@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, appendFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, lstatSync, mkdirSync, readFileSync, appendFileSync, realpathSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { EXIT_CODES, RunRequest, SCHEMA_VERSION, readStatus, stateFromExitCode, type Blocker, type Resolution, type RunState } from "@agent-sandbox/common";
 import type { Config } from "./config.js";
 import { OrchestratorEvents } from "./events.js";
@@ -33,6 +33,46 @@ const branchFor = (issue: Pick<Issue, "number">) => `ai/issue-${issue.number}`;
 export function parseSpecPath(body: string): string | null {
   return /^\s*spec:\s*(\S+)\s*$/im.exec(body)?.[1] ?? null;
 }
+/**
+ * spec パスとして受け付けてよいかを字面だけで判定する。
+ * 絶対パス・workDir の外（`..`）・`.git` 配下（git の設定やフックを書き換えられる）は拒否する。
+ */
+export function isSafeSpecPath(rel: string): boolean {
+  if (!rel || rel.includes("\0") || isAbsolute(rel) || /^[a-zA-Z]:/.test(rel)) return false;
+  const norm = relative("/w", resolve("/w", rel));
+  if (!norm || norm === ".." || norm.startsWith(`..${sep}`) || isAbsolute(norm)) return false;
+  return !norm.split(/[\\/]/).some((seg) => seg.toLowerCase() === ".git");
+}
+
+/**
+ * workDir 配下の spec ファイルの絶対パスを返す。外を指す場合は null。
+ * シンボリックリンク経由で外に出るものも、実在する一番深い祖先を realpath で解決して拒否する。
+ */
+export function resolveSpecFile(root: string, rel: string): string | null {
+  if (!isSafeSpecPath(rel)) return null;
+  const target = resolve(root, rel);
+  // existsSync はリンク先を見るため、リンク切れのシンボリックリンクを「無い」と誤認して
+  // 書き込み時に外へファイルを作られる。lstat でリンク自体の有無を見る。
+  const present = (p: string) => lstatSync(p, { throwIfNoEntry: false }) !== undefined;
+  let probe = target;
+  while (!present(probe)) {
+    const parent = dirname(probe);
+    if (parent === probe) return null;
+    probe = parent;
+  }
+  let realRoot: string, realProbe: string;
+  try {
+    realRoot = realpathSync(root);
+    realProbe = realpathSync(probe); // リンク切れはここで失敗する → 拒否
+  } catch {
+    return null;
+  }
+  const r = relative(realRoot, realProbe);
+  if (r === ".." || r.startsWith(`..${sep}`) || isAbsolute(r)) return null;
+  if (r.split(sep).some((seg) => seg.toLowerCase() === ".git")) return null;
+  return target;
+}
+
 /** 本文中の `blocked by #N` を列挙する */
 export function parseDependencies(body: string): number[] {
   return [...body.matchAll(/blocked by #(\d+)/gi)].map((m) => Number(m[1]));
@@ -113,6 +153,10 @@ export class Orchestrator {
       const stack = issue.labels.find((l) => l.startsWith("stack:"))?.slice(6) ?? this.cfg.defaultStack;
       if (!specPath || !stack) {
         await this.escalate(issue, runId, `着手できません。本文に \`spec: <指示書のパス>\` の行と、\`stack:<名前>\` ラベル（または既定スタックの設定）が必要です。`);
+        continue;
+      }
+      if (!isSafeSpecPath(specPath)) {
+        await this.escalate(issue, runId, `着手できません。\`spec:\` にはリポジトリ内の相対パスを指定してください（絶対パス、\`..\` でリポジトリの外を指すもの、\`.git\` 配下は使えません）。`);
         continue;
       }
       let depOpen = false;
@@ -293,8 +337,14 @@ export class Orchestrator {
       await this.escalate(issue, state.runId, `ブロッカー解消の提案が${this.cfg.maxProposalRounds}回に達しました。直接ご対応ください。`);
       return;
     }
+    const specFile = resolveSpecFile(workDir(this.cfg.runsRoot, state.runId), state.specPath);
+    if (!specFile) {
+      state.status = "done";
+      saveState(this.cfg.runsRoot, state);
+      await this.escalate(issue, state.runId, `\`spec:\` のパスがリポジトリの外（またはシンボリックリンク経由で外）を指しているため、仕様を読み込めません。`);
+      return;
+    }
     try {
-      const specFile = join(workDir(this.cfg.runsRoot, state.runId), state.specPath);
       const specText = existsSync(specFile) ? readFileSync(specFile, "utf8") : null;
       const proposals = await this.d.proposer.propose({ issue, blockers, specText });
       const comment = await this.d.tracker.addComment(
@@ -345,7 +395,8 @@ export class Orchestrator {
         const wd = workDir(this.cfg.runsRoot, runId);
         await this.d.git.syncBranch(wd, state.branch); // 人が push した変更を取り込む
         const items = state.blockers.map((blocker) => ({ blocker, answer: answers.get(blocker.id)! }));
-        const specFile = join(wd, state.specPath);
+        const specFile = resolveSpecFile(wd, state.specPath);
+        if (!specFile) throw new Error("`spec:` のパスがリポジトリの外を指しています");
         mkdirSync(dirname(specFile), { recursive: true });
         appendFileSync(specFile, renderSpecAddendum({ issueNumber: issue.number, approvedBy, items }));
         const sha = await this.d.git.commit(

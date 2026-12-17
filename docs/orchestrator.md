@@ -9,7 +9,7 @@ GITHUB_TOKEN=... pnpm --filter @agent-sandbox/orchestrator start <config.json>
 `main.ts` は config を検証し、依存（`GitHubTracker` / `CommandProposer` / `GitOps` / `ProcessRunner`）を組み立てて `recover()` → `tick()` を `pollIntervalMs` ごとに回す。SIGINT/SIGTERM で子プロセスを止め 3 秒後に終了（止めた run は次回起動時の `recover()` で再開）。
 
 ## Issue の書き方（人の入力）
-- 本文に `spec: <指示書のパス>` の行（`parseSpecPath`）
+- 本文に `spec: <指示書のパス>` の行（`parseSpecPath`）。リポジトリ内の相対パスに限る。絶対パス、`..` でリポジトリの外に出るもの、`.git` 配下は needs-human（`isSafeSpecPath`）。読み書きの直前にも、シンボリックリンク（リンク切れを含む）経由で外を指していないかを realpath で確認する（`resolveSpecFile`）。外を指していれば提案 AI に渡さず needs-human
 - ラベル `stack:<名前>`（無ければ `config.defaultStack`）
 - `blocked by #N`（N が open の間は着手しない。`parseDependencies`）
 - 着手させるときに `ai:ready` を付ける
@@ -59,7 +59,7 @@ stateDiagram-v2
 
 ## 着手（dispatchReady）
 1. `running` / 再試行待ちにある run、`ai:blocked` 併記の issue は除外
-2. 事前点検（規則ベース）: spec 行・stack が無ければ needs-human。`blocked by #N` が open ならスキップ（ラベルは ready のまま）
+2. 事前点検（規則ベース）: spec 行・stack が無い、または spec パスが不正（上記）なら needs-human。`blocked by #N` が open ならスキップ（ラベルは ready のまま）
 3. `GitOps.prepareWorkspace`: clone → fetch → 作業ブランチをリモートから再利用 or base から作って push
 4. 既存 state があれば（= 人が付け直した）`syncBranch` で人の push を取り込み、`retries` と `round` を 0 に戻して **resume**。無ければ `branch_created` を記録して **new**
 5. `startRun`: `RunRequest` を組み立て、state を `running` にし、ラベルを `ai:running` にして `ProcessRunner.start`
@@ -137,11 +137,11 @@ sequenceDiagram
 例: `packages/orchestrator/config.example.json`
 
 ## 差し替え可能なポート（`ports.ts`）
-- `Tracker`: `listByLabel` / `getIssue` / `addComment` / `getComment` / `setLabels` / `getLabelActor`。実装は `GitHubTracker`（REST、モック fetch でのみ検証）。
+- `Tracker`: `listByLabel` / `getIssue` / `addComment` / `getComment` / `setLabels` / `getLabelActor`。実装は `GitHubTracker`（REST、モック fetch でのみ検証）。一覧系（`listByLabel` / `getLabelActor` のイベント）は Link ヘッダーの `rel="next"` を辿って全ページ取得する。イベントは古い順なので、1 ページ目だけでは最新の付与者を取れない。100 ページを超えたとき、または API と別オリジンの URL を指されたときは例外にする（トークンを外に送らない）
 - `Proposer`: `propose({ issue, blockers, specText }) → BlockerProposal[]`。実装は `CommandProposer`（外部コマンド）。
 - `SandboxRunner`: `start(req) → RunHandle`。実装は `ProcessRunner`。
 
 ## テスト
-- `test/unit.test.ts`: 提案コメントの render/parse、issue 本文の解釈、GitHubTracker（モック fetch）
-- `test/e2e.test.ts`: 実 git（bare リポジトリ）・実プロセス・`fake-sandbox.ts`・`FakeTracker`/`FakeProposer` で、正常系、ループ超過、ブロッカー承認（権限なし却下含む）、空回答、再試行、無応答、依存、spec 不足、同時実行数、再起動復旧を検証
+- `test/unit.test.ts`: 提案コメントの render/parse、issue 本文の解釈、spec パスの検証、GitHubTracker（モック fetch、ページング含む）
+- `test/e2e.test.ts`: 実 git（bare リポジトリ）・実プロセス・`fake-sandbox.ts`・`FakeTracker`/`FakeProposer` で、正常系、ループ超過、ブロッカー承認（権限なし却下含む）、空回答、再試行、無応答、依存、spec 不足、spec パスの外部参照（`..` / `.git` / シンボリックリンク）、同時実行数、再起動復旧を検証
 - 偽 CLI は issue タイトルの `[ok|loop|blocked|flaky|stall]` で挙動を切り替える

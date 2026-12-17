@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it } from "node:test";
-import { GitHubTracker } from "../src/adapters/github.js";
-import { parseDependencies, parseSpecPath } from "../src/orchestrator/orchestrator.js";
+import { GitHubTracker, nextLink } from "../src/adapters/github.js";
+import { isSafeSpecPath, parseDependencies, parseSpecPath, resolveSpecFile } from "../src/orchestrator/orchestrator.js";
 import { parseAnswers, renderProposal, renderSpecAddendum } from "../src/orchestrator/proposal.js";
 import type { Blocker } from "@agent-sandbox/common";
 
@@ -47,6 +50,37 @@ describe("issue本文の解釈", () => {
     assert.equal(parseSpecPath("説明\nspec: docs/a.md\n"), "docs/a.md");
     assert.equal(parseSpecPath("なし"), null);
     assert.deepEqual(parseDependencies("Blocked by #3\nblocked by #12"), [3, 12]);
+  });
+});
+
+describe("spec パスの検証（K9）", () => {
+  it("リポジトリ内の相対パスだけを受け付ける", () => {
+    for (const ok of ["docs/a.md", "./docs/a.md", "docs/../a.md", "a.md", "docs/.github/x.md"]) assert.ok(isSafeSpecPath(ok), ok);
+    for (const ng of ["", "../a.md", "docs/../../a.md", "/etc/passwd", "C:/x.md", ".git/config", "docs/../.git/hooks/pre-commit", ".GIT/config", "a\0b"])
+      assert.ok(!isSafeSpecPath(ng), ng);
+  });
+
+  it("シンボリックリンクで外に出るものは拒否する", () => {
+    const root = mkdtempSync(join(tmpdir(), "spec-"));
+    const wd = join(root, "work");
+    const outside = join(root, "outside");
+    mkdirSync(join(wd, "docs"), { recursive: true });
+    mkdirSync(outside);
+    writeFileSync(join(wd, "docs/a.md"), "x");
+    writeFileSync(join(outside, "secret"), "s");
+    symlinkSync(join(outside, "secret"), join(wd, "docs/link.md"));
+    symlinkSync(join(outside, "missing"), join(wd, "docs/dangling.md")); // リンク切れ（書き込むと外に作られる）
+    symlinkSync(outside, join(wd, "linkdir"));
+    symlinkSync(join(wd, "docs/a.md"), join(wd, "docs/inner.md")); // 中を指すリンクは可
+
+    assert.equal(resolveSpecFile(wd, "docs/a.md"), join(wd, "docs/a.md"));
+    assert.equal(resolveSpecFile(wd, "docs/new/b.md"), join(wd, "docs/new/b.md")); // 未作成でも中なら可
+    assert.equal(resolveSpecFile(wd, "docs/inner.md"), join(wd, "docs/inner.md"));
+    assert.equal(resolveSpecFile(wd, "docs/link.md"), null);
+    assert.equal(resolveSpecFile(wd, "docs/dangling.md"), null);
+    assert.equal(resolveSpecFile(wd, "linkdir/secret"), null);
+    assert.equal(resolveSpecFile(wd, "linkdir/new.md"), null);
+    assert.equal(resolveSpecFile(wd, "../outside/secret"), null);
   });
 });
 
@@ -96,5 +130,61 @@ describe("GitHubTracker（fetchをモック）", () => {
       ],
     });
     assert.equal(await t.getLabelActor("1", "ai:approved"), "kaz29");
+  });
+
+  /** Link ヘッダー付きのページングを返す fetch */
+  const paged = (pages: Record<string, { items: unknown[]; next?: string }>) => {
+    const seen: string[] = [];
+    const f = (async (url: string) => {
+      seen.push(url);
+      const p = pages[url];
+      if (!p) return new Response("nf", { status: 404 });
+      const headers: Record<string, string> = {};
+      if (p.next) headers.link = `<${p.next}>; rel="next", <https://api.github.com/x?page=9>; rel="last"`;
+      return new Response(JSON.stringify(p.items), { status: 200, headers });
+    }) as typeof fetch;
+    return { f, seen };
+  };
+
+  it("getLabelActor は 100 件を超えるイベントでも最新の付与者を返す（K8）", async () => {
+    const base = "https://api.github.com/repos/o/r/issues/1/events";
+    const filler = (n: number) => Array.from({ length: n }, () => ({ event: "commented", actor: { login: "x" } }));
+    const { f, seen } = paged({
+      [`${base}?per_page=100`]: {
+        items: [{ event: "labeled", label: { name: "ai:approved" }, actor: { login: "kaz29" } }, ...filler(99)],
+        next: `${base}?per_page=100&page=2`,
+      },
+      [`${base}?per_page=100&page=2`]: {
+        items: [...filler(49), { event: "labeled", label: { name: "ai:approved" }, actor: { login: "mallory" } }],
+      },
+    });
+    const t = new GitHubTracker({ owner: "o", repo: "r", token: "t", fetch: f });
+    assert.equal(await t.getLabelActor("1", "ai:approved"), "mallory");
+    assert.equal(seen.length, 2);
+  });
+
+  it("listByLabel も全ページを取得する", async () => {
+    const base = "https://api.github.com/repos/o/r/issues?labels=ai%3Aready&state=open&per_page=100&sort=created&direction=asc";
+    const issue = (n: number) => ({ number: n, title: "", body: "", html_url: "", state: "open", labels: [] });
+    const { f } = paged({
+      [base]: { items: [issue(1)], next: `${base}&page=2` },
+      [`${base}&page=2`]: { items: [issue(2)] },
+    });
+    const t = new GitHubTracker({ owner: "o", repo: "r", token: "t", fetch: f });
+    assert.deepEqual((await t.listByLabel("ai:ready")).map((i) => i.number), [1, 2]);
+  });
+
+  it("別オリジンの next にはトークンを送らない", async () => {
+    const base = "https://api.github.com/repos/o/r/issues/1/events?per_page=100";
+    const { f, seen } = paged({ [base]: { items: [], next: "https://evil.example/steal" } });
+    const t = new GitHubTracker({ owner: "o", repo: "r", token: "t", fetch: f });
+    await assert.rejects(t.getLabelActor("1", "ai:approved"), /想定外のページURL/);
+    assert.deepEqual(seen, [base]);
+  });
+
+  it("nextLink は rel=next だけを拾う", () => {
+    assert.equal(nextLink('<https://a/x?page=2>; rel="next", <https://a/x?page=5>; rel="last"'), "https://a/x?page=2");
+    assert.equal(nextLink('<https://a/x?page=1>; rel="prev"'), null);
+    assert.equal(nextLink(null), null);
   });
 });

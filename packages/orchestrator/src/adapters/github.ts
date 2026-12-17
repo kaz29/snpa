@@ -39,8 +39,8 @@ export class GitHubTracker implements Tracker {
     this.f = o.fetch ?? fetch;
   }
 
-  private async req<T>(method: string, path: string, body?: unknown, okStatuses: number[] = []): Promise<T | null> {
-    const res = await this.f(`${this.base}${path}`, {
+  private async send(method: string, url: string, body?: unknown): Promise<Response> {
+    return this.f(url, {
       method,
       headers: {
         Authorization: `Bearer ${this.o.token}`,
@@ -50,9 +50,32 @@ export class GitHubTracker implements Tracker {
       },
       body: body ? JSON.stringify(body) : undefined,
     });
+  }
+
+  private async req<T>(method: string, path: string, body?: unknown, okStatuses: number[] = []): Promise<T | null> {
+    const res = await this.send(method, `${this.base}${path}`, body);
     if (okStatuses.includes(res.status)) return null;
     if (!res.ok) throw new Error(`GitHub ${method} ${path} -> ${res.status} ${await res.text()}`);
     return res.status === 204 ? null : ((await res.json()) as T);
+  }
+
+  /**
+   * GET の一覧を Link ヘッダー（rel="next"）を辿って全ページ取得する。
+   * 途中で打ち切ると古い順の一覧では最新の要素を取りこぼすため、上限を超えたら例外にする（黙って一部を返さない）。
+   */
+  private async getAll<T>(path: string, maxPages = 100): Promise<T[]> {
+    const out: T[] = [];
+    let url: string | null = `${this.base}${path}`;
+    for (let page = 0; url; page++) {
+      if (page >= maxPages) throw new Error(`GitHub GET ${path} -> ${maxPages} ページを超えました`);
+      const res = await this.send("GET", url);
+      if (!res.ok) throw new Error(`GitHub GET ${url} -> ${res.status} ${await res.text()}`);
+      out.push(...((await res.json()) as T[]));
+      url = nextLink(res.headers.get("link"));
+      // トークンを付けて送るため、API と同じオリジン以外には辿らない
+      if (url && new URL(url).origin !== new URL(this.base).origin) throw new Error(`GitHub GET ${path} -> 想定外のページURL: ${url}`);
+    }
+    return out;
   }
 
   private toIssue(i: GhIssue): Issue {
@@ -72,11 +95,10 @@ export class GitHubTracker implements Tracker {
   }
 
   async listByLabel(label: string): Promise<Issue[]> {
-    const items = await this.req<GhIssue[]>(
-      "GET",
+    const items = await this.getAll<GhIssue>(
       `/issues?labels=${encodeURIComponent(label)}&state=open&per_page=100&sort=created&direction=asc`,
     );
-    return (items ?? []).filter((i) => !i.pull_request).map((i) => this.toIssue(i));
+    return items.filter((i) => !i.pull_request).map((i) => this.toIssue(i));
   }
 
   async getIssue(id: string): Promise<Issue> {
@@ -99,8 +121,19 @@ export class GitHubTracker implements Tracker {
   }
 
   async getLabelActor(id: string, label: string): Promise<string | null> {
-    const events = (await this.req<GhEvent[]>("GET", `/issues/${id}/events?per_page=100`)) ?? [];
+    // イベントは古い順。最新の付与者を得るには全ページが必要（1 ページ目だけだと古い付与者を返してしまう）
+    const events = await this.getAll<GhEvent>(`/issues/${id}/events?per_page=100`);
     const last = events.filter((e) => e.event === "labeled" && e.label?.name === label).at(-1);
     return last?.actor?.login ?? null;
   }
+}
+
+/** Link ヘッダーから rel="next" の URL を取り出す */
+export function nextLink(header: string | null): string | null {
+  if (!header) return null;
+  for (const part of header.split(",")) {
+    const m = /<([^>]+)>\s*;\s*rel="([^"]+)"/.exec(part);
+    if (m && m[2]!.split(/\s+/).includes("next")) return m[1]!;
+  }
+  return null;
 }

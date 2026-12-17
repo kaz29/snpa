@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { describe, it } from "node:test";
@@ -169,6 +169,42 @@ describe("orchestrator e2e（実git・実プロセス・偽sandbox）", () => {
     await settle(s.orch);
     assert.deepEqual(s.tracker.labelsOf("9"), ["ai:needs-human"]);
     assert.match(s.tracker.lastComment("9")!.body, /spec:/);
+  });
+
+  it("spec がリポジトリの外を指す issue は needs-human に回し、外のファイルに触れない（K9）", T, async () => {
+    const s = setup();
+    const secret = join(s.root, "secret.txt");
+    writeFileSync(secret, "TOP SECRET\n");
+    s.tracker.add({ number: 20, title: "[blocked]", body: "spec: ../../../secret.txt\n", labels: ["ai:ready"] });
+    s.tracker.add({ number: 21, title: "[blocked]", body: "spec: .git/config\n", labels: ["ai:ready"] });
+    await settle(s.orch);
+    for (const id of ["20", "21"]) {
+      assert.deepEqual(s.tracker.labelsOf(id), ["ai:needs-human"]);
+      assert.match(s.tracker.lastComment(id)!.body, /相対パス/);
+    }
+    assert.equal(s.proposer.calls, 0);
+    assert.equal(readFileSync(secret, "utf8"), "TOP SECRET\n");
+  });
+
+  it("spec がシンボリックリンク経由で外を指す場合は、読まずに needs-human に回す（K9）", T, async () => {
+    const s = setup();
+    const secret = join(s.root, "secret.txt");
+    writeFileSync(secret, "TOP SECRET\n");
+    // リポジトリに外を指すシンボリックリンクを置く（sandbox 側がコミットしうる）
+    const remote = s.config.repo.cloneUrl;
+    const w = join(s.root, "evil");
+    sh(s.root, "clone", remote, w);
+    symlinkSync(secret, join(w, "docs/spec/link.md"));
+    sh(w, "add", ".");
+    sh(w, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "link");
+    sh(w, "push", "origin", "HEAD:main");
+
+    s.tracker.add({ number: 22, title: "[blocked]", body: "spec: docs/spec/link.md\n", labels: ["ai:ready"] });
+    await settle(s.orch);
+    assert.deepEqual(s.tracker.labelsOf("22"), ["ai:needs-human"]);
+    assert.equal(s.proposer.calls, 0, "外のファイルを提案 AI に渡さない");
+    for (const c of s.tracker.comments.get("22") ?? []) assert.doesNotMatch(c.body, /TOP SECRET/);
+    assert.equal(readFileSync(secret, "utf8"), "TOP SECRET\n");
   });
 
   it("同時実行数の上限を守る", T, async () => {

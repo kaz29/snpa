@@ -18,7 +18,7 @@ flowchart LR
   subgraph Host["ホスト"]
     O[orchestrator<br/>packages/orchestrator]
     P[proposer<br/>claude -p ラッパー]
-    S[sandbox CLI<br/>packages/sandbox ※未実装]
+    S[sandbox CLI<br/>packages/sandbox ※基盤のみ]
     FS[(runs/&lt;runId&gt;/<br/>state.json / work / out)]
   end
   subgraph Container["Docker コンテナ"]
@@ -41,8 +41,8 @@ flowchart LR
 | コンポーネント | 場所 | 責務 | 状態 |
 |---|---|---|---|
 | common | `packages/common` | 契約スキーマ（zod）、JSON Schema、I/O ヘルパ、フィクスチャ | 実装済み |
-| orchestrator | `packages/orchestrator` | Issue のポーリング、workspace/ブランチ準備、sandbox 起動・監視、結果に応じたラベル遷移、停止の記録と回答による再開 | 実装済み（実 GitHub 未検証） |
-| sandbox CLI | `packages/sandbox`（予定） | 1 issue 分の開発フロー実行（コンテナ内 Claude）、push・PR 作成 | 未実装（[cli-spec.md](cli-spec.md)） |
+| orchestrator | `packages/orchestrator` | Issue のポーリング、workspace/ブランチ準備、sandbox 起動・監視、結果に応じたラベル遷移、停止の記録と回答による再開 | 実装済み |
+| sandbox CLI | `packages/sandbox` | 1 issue 分の開発フロー実行（コンテナ内 Claude）、push・PR 作成 | `run --request` の基盤だけ実装済み（[cli-spec.md](cli-spec.md)） |
 | proposer | `packages/orchestrator/src/claude-proposer.ts`（外部コマンド） | ブロッカーへの回答案生成（`claude -p`） | 実装済み |
 
 ## 境界（疎結合の原則）
@@ -99,5 +99,9 @@ packages/
     src/adapters/            GitHubTracker（REST）、CommandProposer
     scripts/fake-sandbox.ts  契約だけ実装した偽 CLI（e2e 用）
     test/                    unit / e2e（実 git・実プロセス）
+  sandbox/
+    bin/agent-sandbox.mjs    入口
+    src/                     cli（引数）/ run（実行の枠）/ flow（フローの型）/ redact
+    test/                    unit / 実プロセス（シグナル）
 docs/                        本設計書
 ```

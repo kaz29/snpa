@@ -33,7 +33,7 @@ export function containerFlow(opts: ContainerFlowOptions): Flow {
     const specText = readSpec(req);
     checkResolutions(req, specText, warn);
 
-    const sandbox = await Sandbox.start({ req, stack, signal, onLine: opts.onLine, log, prepareImage: opts.prepareImage });
+    const sandbox = await Sandbox.start({ req, stack, auth, signal, onLine: opts.onLine, log, prepareImage: opts.prepareImage });
     try {
       log("コンテナの準備ができました");
       if (req.loopStart === 0) {

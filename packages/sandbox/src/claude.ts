@@ -2,8 +2,9 @@ import { z } from "zod";
 import type { AuthEnv } from "./auth.js";
 import type { Sandbox } from "./container.js";
 import { RunFailure } from "./flow.js";
+import { claudeEnv } from "./proxy.js";
 
-/** 実体の絶対パス。PATH で探すと、setup が HOME に置いた偽物にトークンを渡しうる */
+/** 実体の絶対パス。PATH で探すと、setup が HOME に置いた偽物が動きうる */
 const CLAUDE_BIN = "/usr/local/bin/claude";
 /** 毎回、空の設定ディレクトリで動かす。HOME の設定は、setup で動く依存パッケージのスクリプトも書き換えられる */
 const LAUNCH = `CLAUDE_CONFIG_DIR=$(mktemp -d) && export CLAUDE_CONFIG_DIR && exec ${CLAUDE_BIN} "$@"`;
@@ -58,7 +59,7 @@ export async function askClaude<T>(sandbox: Sandbox, req: ClaudeRequest<T>): Pro
   let r;
   try {
     r = await sandbox.execFile(["sh", "-c", LAUNCH, "claude", ...args], {
-      passEnv: [req.auth],
+      env: claudeEnv(req.auth),
       input: req.input,
       signal: AbortSignal.any([req.signal, timeout]),
     });

@@ -43,19 +43,19 @@ const imageId = async (ref: string, signal: AbortSignal) => {
   return r.code === 0 ? r.stdout : null;
 };
 
-/** 元のイメージが手元に無ければ取得し、その ID を返す。あれば更新は確かめない。 */
-export async function ensureBase({ base, signal, onLine }: ImageRequest): Promise<string> {
-  const id = await imageId(base, signal);
+/** イメージが手元に無ければ取得し、その ID を返す。あれば更新は確かめない。 */
+export async function ensureImage(ref: string, { signal, onLine }: Pick<ImageRequest, "signal" | "onLine">): Promise<string> {
+  const id = await imageId(ref, signal);
   if (id) return id;
-  await dockerOk(`イメージの取得（${base}）`, ["pull", base], { signal, onLine });
-  const pulled = await imageId(base, signal);
-  if (!pulled) throw new RunFailure("DOCKER_FAILED", `取得したイメージが見つかりません: ${base}`, true);
+  await dockerOk(`イメージの取得（${ref}）`, ["pull", ref], { signal, onLine });
+  const pulled = await imageId(ref, signal);
+  if (!pulled) throw new RunFailure("DOCKER_FAILED", `取得したイメージが見つかりません: ${ref}`, true);
   return pulled;
 }
 
 /** スタックのイメージに Claude CLI を足した派生イメージを用意する。中身を決めるものが同じなら使い回す。 */
 export const prepareClaudeImage: PrepareImage = async (req) => {
-  const baseId = await ensureBase(req);
+  const baseId = await ensureImage(req.base, req);
   const hash = createHash("sha256").update(JSON.stringify([baseId, CLAUDE_VERSION, req.uid, req.gid, DOCKERFILE])).digest("hex");
   const tag = `agent-sandbox/${req.stack.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/-$/, "")}:${hash.slice(0, 16)}`;
   if (await imageId(tag, req.signal)) return tag;

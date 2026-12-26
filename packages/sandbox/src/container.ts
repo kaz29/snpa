@@ -2,9 +2,11 @@ import { createHash } from "node:crypto";
 import { readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { RunRequest } from "@agent-sandbox/common";
+import type { AuthEnv } from "./auth.js";
 import { docker, dockerOk, type DockerResult } from "./docker.js";
 import { RunFailure } from "./flow.js";
 import { prepareClaudeImage, type PrepareImage } from "./image.js";
+import { startProxy } from "./proxy.js";
 import type { Stack } from "./stack.js";
 import { createMountPoints, expandDepDirs, inspectClone, setupHash } from "./workspace.js";
 
@@ -24,10 +26,12 @@ export const runKey = (outputDir: string) => short(realpathSync(outputDir));
 /** 共通キャッシュの volume 名。リポジトリとスタックの組ごとに 1 つ（D17） */
 export const cacheVolume = (repo: string, stack: string) => `asbx-cache-${stack.slice(0, 40)}-${short(JSON.stringify([repo, stack]))}`;
 
-/** run のコンテナをすべて消す。中のプロセスも止まる。 */
+/** run のコンテナとネットワークをすべて消す。中のプロセスも止まる。 */
 export async function removeRunContainers(key: string): Promise<void> {
   const ids = await dockerOk("コンテナの確認", ["ps", "-aq", "--filter", `label=${RUN_LABEL}=${key}`]);
   if (ids) await dockerOk("コンテナの削除", ["rm", "-f", ...ids.split("\n")]);
+  const networks = await dockerOk("ネットワークの確認", ["network", "ls", "-q", "--filter", `label=${RUN_LABEL}=${key}`]);
+  if (networks) await dockerOk("ネットワークの削除", ["network", "rm", ...networks.split("\n")]);
 }
 
 interface Volume {
@@ -47,6 +51,8 @@ export function mountArg(fields: Record<string, string | true>): string {
 export interface SandboxOptions {
   req: RunRequest;
   stack: Stack;
+  /** Claude の認証に使う環境変数。値は中継用コンテナにだけ渡す（D25） */
+  auth: AuthEnv;
   signal: AbortSignal;
   /** コンテナや docker の出力 */
   onLine: (line: string) => void;
@@ -56,8 +62,8 @@ export interface SandboxOptions {
 }
 
 export interface ExecOptions {
-  /** ホストの環境変数のうち、このコマンドにだけ渡すものの名前 */
-  passEnv?: string[];
+  /** このコマンドにだけ渡す環境変数。ホストのプロセス一覧から見え、コンテナ内の AI も読めるので、秘密情報を入れない */
+  env?: Record<string, string>;
 }
 export interface ExecFileOptions extends ExecOptions {
   /** 標準入力に渡す内容 */
@@ -66,11 +72,12 @@ export interface ExecFileOptions extends ExecOptions {
   signal?: AbortSignal;
 }
 
-/** 値を引数に書くと、ホストのプロセス一覧から見えるので、名前だけを渡す（D16） */
-const envArgs = (names: string[] = []) => names.flatMap((name) => ["-e", name]);
+const envArgs = (env: Record<string, string> = {}) => Object.entries(env).flatMap(([k, v]) => ["-e", `${k}=${v}`]);
 
 /** 1 回の run で使うコンテナ。start したら、必ず remove する。 */
 export class Sandbox {
+  private stopProxy?: () => void;
+
   private constructor(
     private readonly opts: SandboxOptions,
     private readonly key: string,
@@ -107,17 +114,20 @@ export class Sandbox {
       ...volumes.map((v) => ({ type: "volume", source: v.name, target: v.target })),
     ];
     const env = { ...stack.env, HOME, DISABLE_AUTOUPDATER: "1" };
+    const network = `asbx-net-${key}`;
     try {
       signal.throwIfAborted();
+      await dockerOk("ネットワークの作成", ["network", "create", ...sandbox.labels("network"), network]);
       // 途中で docker コマンドだけを止めると、後からコンテナができて残るので、signal は渡さない
       await dockerOk("コンテナの起動", [
-        "run", "-d", "--init", "--name", sandbox.name, ...sandbox.labels("container"),
+        "run", "-d", "--init", "--name", sandbox.name, "--network", network, ...sandbox.labels("container"),
         "--user", `${uid}:${gid}`, "--workdir", WORK, "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
         ...mounts.flatMap((m) => ["--mount", mountArg(m)]),
-        ...Object.entries(env).flatMap(([k, v]) => ["-e", `${k}=${v}`]),
+        ...envArgs(env),
         "--entrypoint", "sleep", image, "infinity",
       ]);
       await sandbox.setup(image, depDirs, volumes.some((v) => v.kind !== "cache" && created.has(v.name)));
+      sandbox.stopProxy = await startProxy({ auth: opts.auth, name: `asbx-proxy-${key}`, network, labels: sandbox.labels("proxy"), signal, onLine: opts.onLine });
     } catch (e) {
       await sandbox.remove().catch((err: Error) => opts.log(err.message)); // 元の失敗を隠さない
       throw e;
@@ -127,16 +137,17 @@ export class Sandbox {
 
   /** シェルのコマンドを実行し、終了コードと出力の末尾を返す。 */
   async exec(command: string, opts: ExecOptions = {}): Promise<{ code: number; tail: string }> {
-    return docker(["exec", ...envArgs(opts.passEnv), this.name, "sh", "-c", command], { signal: this.opts.signal, onLine: this.opts.onLine });
+    return docker(["exec", ...envArgs(opts.env), this.name, "sh", "-c", command], { signal: this.opts.signal, onLine: this.opts.onLine });
   }
 
   /** シェルを通さずにコマンドを実行し、標準出力の全体も返す。出力は onLine に流さない。 */
   async execFile(argv: string[], opts: ExecFileOptions): Promise<DockerResult> {
-    return docker(["exec", "-i", ...envArgs(opts.passEnv), this.name, ...argv], { signal: opts.signal ?? this.opts.signal, input: opts.input });
+    return docker(["exec", "-i", ...envArgs(opts.env), this.name, ...argv], { signal: opts.signal ?? this.opts.signal, input: opts.input });
   }
 
-  /** この run のコンテナをすべて消す。中のプロセスも止まる。中断の後始末で使うので、中断されていても実行する。 */
+  /** この run のコンテナとネットワークをすべて消す。中のプロセスも止まる。中断の後始末で使うので、中断されていても実行する。 */
   async remove(): Promise<void> {
+    this.stopProxy?.();
     await removeRunContainers(this.key);
   }
 

@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, mkdirSync, readFileSync, appendFileSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { EXIT_CODES, RunRequest, SCHEMA_VERSION, readStatus, stateFromExitCode, type Blocker, type Resolution, type RunState } from "@agent-sandbox/common";
+import { RunRequest, SCHEMA_VERSION, isRetryable, readStatus, stateFromExitCode, type Blocker, type Resolution, type RunState } from "@agent-sandbox/common";
 import type { Config } from "./config.js";
 import { OrchestratorEvents } from "./events.js";
 import type { GitOps } from "./git.js";
@@ -290,7 +290,7 @@ export class Orchestrator {
       }
       default: {
         // failed
-        const retryable = exit.stalled || (code !== EXIT_CODES.failed_fatal && status?.error?.retryable !== false);
+        const retryable = exit.stalled || isRetryable(code, status);
         if (!retryable || !this.scheduleRetry(state, "run failed")) {
           state.status = "done";
           saveState(this.cfg.runsRoot, state);

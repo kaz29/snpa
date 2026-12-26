@@ -276,11 +276,14 @@ export function stateFromExitCode(code: number): RunState {
   }
 }
 
-/** failed のうち再試行してよいか */
-export function isRetryable(code: number, status?: Pick<Status, "error"> | null): boolean {
-  if (code === EXIT_CODES.failed_retryable) return true;
-  if (code === EXIT_CODES.failed_fatal) return false;
-  return status?.error?.retryable ?? false;
+/**
+ * failed のうち再試行してよいか。終了コードが 30 でなく、status.error.retryable が false でなければ可（不明なら可）。
+ * failed 以外の状態は常に不可。状態は status.json が最終状態を示していればそれを、無ければ終了コードを見る。
+ */
+export function isRetryable(code: number, status?: Pick<Status, "state" | "error"> | null): boolean {
+  const state = status && status.state !== "running" ? status.state : stateFromExitCode(code);
+  if (state !== "failed") return false;
+  return code !== EXIT_CODES.failed_fatal && status?.error?.retryable !== false;
 }
 
 /** events.jsonl を読み、不正行は例外にせず errors に集める */

@@ -159,6 +159,22 @@ describe("orchestrator e2e（実git・実プロセス・偽sandbox）", () => {
     assert.equal(readFileSync(join(s.config.runsRoot, "issue-5", "out", "attempt.txt"), "utf8"), "2");
   });
 
+  it("再試行可否が不明な失敗（最終状態を書かずに終了）は再試行する（K4）", T, async () => {
+    const s = setup();
+    s.tracker.add({ number: 50, title: "[crash]", body, labels: ["ai:ready"] });
+    await settle(s.orch);
+    assert.deepEqual(s.tracker.labelsOf("50"), ["ai:review"]);
+    assert.equal(readFileSync(join(s.config.runsRoot, "issue-50", "out", "attempt.txt"), "utf8"), "2");
+  });
+
+  it("終了コード 10 でも retryable: false なら再試行しない（K4）", T, async () => {
+    const s = setup();
+    s.tracker.add({ number: 51, title: "[fatal10]", body, labels: ["ai:ready"] });
+    await settle(s.orch);
+    assert.deepEqual(s.tracker.labelsOf("51"), ["ai:failed"]);
+    assert.equal(readFileSync(join(s.config.runsRoot, "issue-51", "out", "attempt.txt"), "utf8"), "1");
+  });
+
   it("無応答は強制終了され、再試行上限で ai:failed", T, async () => {
     const s = setup({
       maxRetries: 0,

@@ -100,7 +100,7 @@ CLI が追記する 1 行 1 JSON。共通項目 `schemaVersion, runId, seq, ts`�
 
 **判定規則**: 終了コードはプロセス監視用の一次判定。`status.json` が最終状態（`running` 以外）を示していれば **status.json を正**とし、そうでなければ `stateFromExitCode` で決める。
 
-**再試行可否**（オーケストレーターの現行実装、`orchestrator.ts` handleExit）: 無応答で止めた場合、または「終了コードが 30 でなく、`status.error.retryable` が `false` でない」場合に再試行する。common の `isRetryable`（不明なら不可）はオーケストレーターでは使っておらず、判定が食い違っている（[roadmap.md](roadmap.md) K4 で統一予定）。
+**再試行可否**: common の `isRetryable` で判定する。failed のうち、終了コードが 30 でなく、`status.error.retryable` が `false` でなければ再試行する（不明なら再試行する）。無応答で止めた場合は、この判定によらず再試行する。
 
 ## 6. CLI 側の義務（契約上）
 - `status.json` は原子的に書く。running 中は `heartbeatAt` を約 30 秒ごとに更新する（オーケストレーターは status.json / events.jsonl の mtime で無応答を検知する。既定 5 分）。

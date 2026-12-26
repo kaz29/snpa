@@ -51,5 +51,16 @@ assert.equal(stateFromExitCode(10), "failed");
 assert.equal(isRetryable(10), true);
 assert.equal(isRetryable(30), false);
 assert.equal(isRetryable(40), false);
+const failed = (retryable: boolean) => ({ state: "failed" as const, error: { code: "X", message: "x", retryable } });
+assert.equal(isRetryable(1), true, "status が無く不明なら再試行する");
+assert.equal(isRetryable(-1, null), true);
+assert.equal(isRetryable(1, { state: "running", error: null }), true, "最終状態を書かずに落ちた");
+assert.equal(isRetryable(1, { state: "failed", error: null }), true);
+assert.equal(isRetryable(1, failed(false)), false);
+assert.equal(isRetryable(10, failed(true)), true);
+assert.equal(isRetryable(10, failed(false)), false, "コード 10 でも retryable: false なら再試行しない");
+assert.equal(isRetryable(30, failed(true)), false);
+assert.equal(isRetryable(40, failed(true)), true, "状態は status.json を正とする");
+assert.equal(isRetryable(10, { state: "succeeded", error: null }), false);
 
 console.log("all fixtures OK");

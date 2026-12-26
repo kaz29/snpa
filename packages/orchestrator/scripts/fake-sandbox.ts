@@ -1,6 +1,6 @@
 /**
  * テスト用の偽 agent.sandbox CLI。契約（request.json → status.json / events.jsonl / 終了コード）だけを実装する。
- * issue タイトルの [scenario] で挙動を切り替える: ok | loop | blocked | flaky | stall
+ * issue タイトルの [scenario] で挙動を切り替える: ok | loop | blocked | blocked_empty | cancelled | flaky | crash | fatal10 | stall
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -66,6 +66,16 @@ switch (scenario) {
     finishOk();
     break;
 
+  case "crash": // 1 回目は最終状態を書かずに落ちる（再試行可否は不明）
+    if (attempt === 1) process.exit(1);
+    finishOk();
+    break;
+
+  case "fatal10": // 終了コードは 10 だが、status は再試行不可
+    writeStatus({ state: "failed", exitCode: EXIT_CODES.failed_retryable, error: { code: "BAD_CONFIG", message: "設定が不正", retryable: false } });
+    process.exit(EXIT_CODES.failed_retryable);
+    break;
+
   case "loop":
     writeStatus({
       state: "loop_exceeded",
@@ -75,6 +85,16 @@ switch (scenario) {
       lastReview: { verdict: "changes_requested", openFindings: 2, summary: "指摘が解消しない" },
     });
     process.exit(EXIT_CODES.loop_exceeded);
+    break;
+
+  case "cancelled":
+    writeStatus({ state: "cancelled", exitCode: EXIT_CODES.cancelled });
+    process.exit(EXIT_CODES.cancelled);
+    break;
+
+  case "blocked_empty": // 契約違反: blockers が空
+    writeStatus({ state: "blocked", exitCode: EXIT_CODES.blocked });
+    process.exit(EXIT_CODES.blocked);
     break;
 
   case "blocked":

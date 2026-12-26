@@ -17,10 +17,11 @@ GITHUB_TOKEN=... pnpm --filter @agent-sandbox/orchestrator start <config.json>
 ## tick の処理順
 1 回の `tick()` は次を順に実行し、何か処理した件数を返す（0 なら静か）。
 
-1. **drainFinished**: 終了した子プロセスの結果を振り分ける（`handleExit`）。shutdown で止めたもの（`cancelledByUs`）は何もしない。
-2. **startDueRetries**: 再試行待ちのうち時刻が来たものを `resume` で再起動（同時実行数の範囲内）。
-3. **processApprovals**: `ai:blocked` かつ `ai:approved` の issue を承認処理する。
-4. **dispatchReady**: `ai:ready` の issue を事前点検し、空きがあれば起動する。
+1. **flushEscalations**: 前回までに伝えられなかった needs-human を伝え直す（下記）。
+2. **drainFinished**: 終了した子プロセスの結果を振り分ける（`handleExit`）。shutdown で止めたもの（`cancelledByUs`）は何もしない。
+3. **startDueRetries**: 再試行待ちのうち時刻が来たものを `resume` で再起動（同時実行数の範囲内）。`ai:needs-human` が付いている issue は再開せず、state を `done` にする。起動の失敗も再試行として数える（下記）。
+4. **processApprovals**: `ai:blocked` かつ `ai:approved` の issue を承認処理する。
+5. **dispatchReady**: `ai:ready` の issue を事前点検し、空きがあれば起動する。
 
 ## ラベル遷移
 
@@ -35,6 +36,8 @@ stateDiagram-v2
   running --> running: failed（再試行可。無応答も含む）
   running --> blocked: blocked（回答案を投稿）
   running --> needs_human: cancelled / 提案失敗 / 提案往復上限
+  running --> needs_human: 再試行の起動失敗が上限に到達
+  blocked --> needs_human: 承認内容の反映に失敗
   blocked --> running: 人が回答を編集し approved（承認者チェックOK）
   blocked --> blocked: 権限なし・回答空 → approved を外す
   loop_exceeded --> ready: 人が付け直す
@@ -44,6 +47,13 @@ stateDiagram-v2
 ```
 
 `moveTo` は状態ラベルを常に 1 つに揃える（他の状態ラベルは外す）。ラベル名は `config.labels` で変更可能（既定は `ai:*`）。
+
+### needs-human への引き渡し（escalate）
+1. 既存の `state.json` があれば `status` を `done` にし、理由を `pendingEscalation` に書く。先に行うので、この後のラベル変更に失敗しても再起動時に run は再開されない
+2. ラベルを `ai:needs-human` にし、理由をコメントする。終わったら `pendingEscalation` を消す
+3. 2 に失敗したら、次の tick の `flushEscalations` でやり直す（再起動後は `recover()` が `pendingEscalation` を拾う。state がまだ無い run はメモリ上だけで持つ）。その間に人が `ai:ready` を付けていれば取りやめ、`dispatchReady` に任せる
+
+人が `ai:ready` を付け直すと、残っている state から **resume** する。
 
 ## run の内部状態（`state.json` / `RunStateFile`）
 
@@ -55,6 +65,7 @@ stateDiagram-v2
 | `proposalCommentId` | 承認待ちの提案コメント |
 | `blockers` | 承認待ちのブロッカー |
 | `resolutions` | 承認済み解消内容（累積し、再開のたびに request に入れる） |
+| `pendingEscalation` | トラッカーにまだ伝えられていない needs-human の理由 |
 | `branch`, `baseSha`, `specPath`, `stack`, `issueId`, `issueNumber` | |
 
 ## 着手（dispatchReady）
@@ -72,10 +83,13 @@ stateDiagram-v2
 | succeeded | state `done`、`ai:review`、PR URL をコメント |
 | loop_exceeded | state `done`、`ai:loop-exceeded`、`lastReview` の要約とブランチをコメント |
 | blocked | 回答案の提案（下記） |
-| cancelled | needs-human |
+| cancelled | state `done`、needs-human |
 | failed | 再試行可能なら `retry_wait`（バックオフ `retryBackoffMs × 2^(retries-1)`、上限 `maxRetries`）。不可なら `done` + `ai:failed` + 理由と `cli.log` の場所をコメント |
 
-再試行可否: 無応答、または「終了コードが 30 でなく、`status.error.retryable` が `false` でない」。
+再試行可否: 無応答なら常に可。それ以外は common の `isRetryable`（終了コードが 30 でなく、`status.error.retryable` が `false` でなければ可。不明なら可）。
+
+### 再試行の起動に失敗したとき（startDueRetries）
+issue の取得、`syncBranch`、起動（`startRun`）のどれかに失敗したら、これも 1 回の再試行として `retries` に数え、同じバックオフで `retry_wait` に戻す。`retries` が `maxRetries` に達していれば needs-human に引き渡す。`recover()` で拾った run も同じ。1 件の失敗で他の run の処理は止めない。
 
 ## 無応答検知（ProcessRunner）
 - `monitorIntervalMs`（既定 1 秒）ごとに `out/status.json` と `out/events.jsonl` の mtime を見て、最終更新から `stallTimeoutMs`（既定 5 分）経過で SIGTERM、`killGraceMs`（既定 10 秒）後に SIGKILL。
@@ -109,9 +123,10 @@ sequenceDiagram
   2. `parseAnswers` でコメントの最新本文から回答を読む。空の回答があればラベルを外して差し戻し
   3. `syncBranch` → 仕様ファイル末尾に `renderSpecAddendum`（`## 確定事項（Issue #N / 承認: X）`）を追記 → `docs(spec): resolve blockers for issue #N` + `Approved-by:` / `AI-Proposed: true` でコミット → push
   4. `resolutions` に追加し、`proposal_approved` / `resumed` を記録して **resume** で再起動
+  5. 3〜4 の途中で失敗したら state を `done` にして needs-human
 
 ## 再起動復旧（recover）
-`listStates` で全 `state.json` を読み、`running`（プロセスは失われている）は即時、`retry_wait` は `retryAt` で再試行キューに積む。`awaiting_approval` はラベルで拾われるので何もしない。
+`listStates` で全 `state.json` を読み、`running`（プロセスは失われている）は即時、`retry_wait` は `retryAt` で再試行キューに積む。`awaiting_approval` はラベルで拾われるので何もしない。`done` は再開しない（`pendingEscalation` が残っていれば needs-human を伝え直すだけ）。
 
 ## 設定（`Config`）
 
@@ -144,5 +159,5 @@ sequenceDiagram
 
 ## テスト
 - `test/unit.test.ts`: 提案コメントの render/parse、issue 本文の解釈、spec パスの検証、GitHubTracker（モック fetch、ページング含む）
-- `test/e2e.test.ts`: 実 git（bare リポジトリ）・実プロセス・`fake-sandbox.ts`・`FakeTracker`/`FakeProposer` で、正常系、main 以外の baseBranch、ループ超過、ブロッカー承認（権限なし却下含む）、空回答、再試行、無応答、依存、spec 不足、spec パスの外部参照（`..` / `.git` / シンボリックリンク）、同時実行数、再起動復旧を検証
-- 偽 CLI は issue タイトルの `[ok|loop|blocked|flaky|stall]` で挙動を切り替える
+- `test/e2e.test.ts`: 実 git（bare リポジトリ）・実プロセス・`fake-sandbox.ts`・`FakeTracker`/`FakeProposer` で、正常系、main 以外の baseBranch、ループ超過、ブロッカー承認（権限なし却下含む）、空回答、再試行、無応答、依存、spec 不足、spec パスの外部参照（`..` / `.git` / シンボリックリンク）、同時実行数、再起動復旧、needs-human にした run が再起動で再開しないこと、再試行の起動失敗を検証
+- 偽 CLI は issue タイトルの `[ok|loop|blocked|blocked_empty|cancelled|flaky|crash|fatal10|stall]` で挙動を切り替える

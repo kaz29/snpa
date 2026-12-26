@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, mkdirSync, readFileSync, appendFileSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { EXIT_CODES, RunRequest, SCHEMA_VERSION, readStatus, stateFromExitCode, type Blocker, type Resolution, type RunState } from "@agent-sandbox/common";
+import { RunRequest, SCHEMA_VERSION, isRetryable, readStatus, stateFromExitCode, type Blocker, type Resolution, type RunState } from "@agent-sandbox/common";
 import type { Config } from "./config.js";
 import { OrchestratorEvents } from "./events.js";
 import type { GitOps } from "./git.js";
@@ -93,6 +93,8 @@ export class Orchestrator {
   private readonly finished: RunExit[] = [];
   /** runId → 再開してよい時刻(epoch ms) */
   private readonly retryQueue = new Map<string, number>();
+  /** runId → トラッカーに伝えられていない needs-human（次の tick で伝え直す） */
+  private readonly pendingEscalations = new Map<string, { issueId: string; message: string }>();
   private readonly events: OrchestratorEvents;
   private readonly log: Logger;
   private readonly now: () => Date;
@@ -117,6 +119,7 @@ export class Orchestrator {
     for (const s of listStates(this.cfg.runsRoot)) {
       if (s.status === "running") this.retryQueue.set(s.runId, 0); // プロセスは失われている → 即再開
       else if (s.status === "retry_wait") this.retryQueue.set(s.runId, s.retryAt ? Date.parse(s.retryAt) : 0);
+      else if (s.status === "done" && s.pendingEscalation) this.pendingEscalations.set(s.runId, { issueId: s.issueId, message: s.pendingEscalation });
     }
     if (this.retryQueue.size) this.log("info", "recovered runs", { runs: [...this.retryQueue.keys()] });
   }
@@ -124,6 +127,7 @@ export class Orchestrator {
   /** 1回分のポーリング。何か処理したら件数を返す（0 なら静か）。 */
   async tick(): Promise<number> {
     this.actions = 0;
+    await this.flushEscalations();
     await this.drainFinished();
     await this.startDueRetries();
     await this.processApprovals();
@@ -207,6 +211,8 @@ export class Orchestrator {
       resolutions: state.resolutions,
     });
     state.status = "running";
+    state.pendingEscalation = undefined;
+    this.pendingEscalations.delete(state.runId);
     saveState(this.cfg.runsRoot, state);
     await this.moveTo(issue.id, this.cfg.labels.running);
     const handle = this.d.runner.start(req);
@@ -284,16 +290,8 @@ export class Orchestrator {
       }
       default: {
         // failed
-        const retryable = exit.stalled || (code !== EXIT_CODES.failed_fatal && status?.error?.retryable !== false);
-        if (retryable && state.retries < this.cfg.maxRetries) {
-          state.retries++;
-          const wait = this.cfg.retryBackoffMs * 2 ** (state.retries - 1);
-          state.status = "retry_wait";
-          state.retryAt = new Date(this.now().getTime() + wait).toISOString();
-          saveState(this.cfg.runsRoot, state);
-          this.retryQueue.set(state.runId, this.now().getTime() + wait);
-          this.log("warn", "run failed; retry scheduled", { runId: state.runId, retries: state.retries, wait });
-        } else {
+        const retryable = exit.stalled || isRetryable(code, status);
+        if (!retryable || !this.scheduleRetry(state, "run failed")) {
           state.status = "done";
           saveState(this.cfg.runsRoot, state);
           await this.moveTo(issue.id, L.failed);
@@ -304,20 +302,59 @@ export class Orchestrator {
     }
   }
 
+  /** 次の再試行を予約する（retryBackoffMs × 2^(retries-1) 後）。上限に達していれば何もせず false を返す。 */
+  private scheduleRetry(state: RunStateFile, reason: string): boolean {
+    if (state.retries >= this.cfg.maxRetries) return false;
+    state.retries++;
+    const wait = this.cfg.retryBackoffMs * 2 ** (state.retries - 1);
+    const at = this.now().getTime() + wait;
+    state.status = "retry_wait";
+    state.retryAt = new Date(at).toISOString();
+    this.retryQueue.set(state.runId, at); // 保存に失敗しても見失わないよう先に積む
+    saveState(this.cfg.runsRoot, state);
+    this.log("warn", `${reason}; retry scheduled`, { runId: state.runId, retries: state.retries, wait });
+    return true;
+  }
+
   private async startDueRetries(): Promise<void> {
     for (const [runId, at] of [...this.retryQueue]) {
       if (this.running.size >= this.cfg.concurrency) return;
       if (at > this.now().getTime()) continue;
-      this.retryQueue.delete(runId);
-      const state = loadState(this.cfg.runsRoot, runId);
-      if (!state) continue;
+      // 1 件の失敗で他の run を止めない。キューから外すのは、起動・終了・引き渡しのいずれかが済んでから
       try {
-        const issue = await this.d.tracker.getIssue(state.issueId);
-        await this.d.git.syncBranch(workDir(this.cfg.runsRoot, runId), state.branch);
-        await this.startRun(issue, state, "resume");
+        await this.startRetry(runId);
       } catch (e) {
-        this.log("error", "retry failed to start", { runId, error: (e as Error).message });
+        this.retryQueue.set(runId, this.now().getTime() + this.cfg.retryBackoffMs);
+        this.log("error", "retry could not be processed; will try again", { runId, error: (e as Error).message });
       }
+    }
+  }
+
+  private async startRetry(runId: string): Promise<void> {
+    const state = loadState(this.cfg.runsRoot, runId);
+    if (!state) {
+      this.retryQueue.delete(runId);
+      return;
+    }
+    try {
+      const issue = await this.d.tracker.getIssue(state.issueId);
+      if (issue.labels.includes(this.cfg.labels.needsHuman)) {
+        // 人の対応待ち（state の更新に失敗した場合など）。ready が付け直されるまで動かさない
+        state.status = "done";
+        saveState(this.cfg.runsRoot, state);
+        this.retryQueue.delete(runId);
+        this.log("info", "issue needs human; not resuming", { runId });
+        return;
+      }
+      await this.d.git.syncBranch(workDir(this.cfg.runsRoot, runId), state.branch);
+      await this.startRun(issue, state, "resume");
+      this.retryQueue.delete(runId);
+    } catch (e) {
+      // 起動の失敗も 1 回の再試行として数える
+      const error = (e as Error).message;
+      this.log("error", "retry failed to start", { runId, error });
+      if (this.scheduleRetry(state, "retry failed to start")) return;
+      await this.escalate({ id: state.issueId }, runId, `再試行を起動できませんでした（再試行 ${state.retries}回後）: ${error}`);
     }
   }
 
@@ -429,11 +466,70 @@ export class Orchestrator {
     await this.d.tracker.setLabels(issueId, { add: [target], remove: all });
   }
 
-  /** 自動処理の対象外にして、理由を人に伝える */
-  private async escalate(issue: Issue, runId: string, message: string): Promise<void> {
-    await this.moveTo(issue.id, this.cfg.labels.needsHuman);
-    await this.d.tracker.addComment(issue.id, `${message}\n（\`${this.cfg.labels.needsHuman}\` を付けました。対応後に \`${this.cfg.labels.ready}\` を付け直すと再開します）`);
+  /**
+   * 自動処理の対象外にして、理由を人に伝える。例外は投げない。
+   * トラッカーの更新に失敗しても再起動時に run が再開されないよう、先に state を done にする。
+   * 伝えられなかった分は pendingEscalation に残し、次の tick（再起動後も含む）で伝え直す。
+   */
+  private async escalate(issue: Pick<Issue, "id">, runId: string, message: string): Promise<void> {
     this.actions++;
+    this.retryQueue.delete(runId);
+    this.pendingEscalations.set(runId, { issueId: issue.id, message });
+    this.updateState(runId, (s) => {
+      s.status = "done";
+      s.pendingEscalation = message;
+    });
+    await this.deliverEscalation(runId);
+  }
+
+  private async deliverEscalation(runId: string): Promise<void> {
+    const { issueId, message } = this.pendingEscalations.get(runId)!;
+    const L = this.cfg.labels;
+    try {
+      await this.moveTo(issueId, L.needsHuman);
+      await this.d.tracker.addComment(issueId, `${message}\n（\`${L.needsHuman}\` を付けました。対応後に \`${L.ready}\` を付け直すと再開します）`);
+    } catch (e) {
+      this.log("error", "failed to escalate; will try again", { runId, message, error: (e as Error).message });
+      return;
+    }
+    this.clearEscalation(runId);
     this.log("warn", "escalated to human", { runId, message });
+  }
+
+  /** 前回までに伝えられなかった needs-human を伝え直す */
+  private async flushEscalations(): Promise<void> {
+    for (const [runId, { issueId }] of [...this.pendingEscalations]) {
+      try {
+        const issue = await this.d.tracker.getIssue(issueId);
+        if (issue.labels.includes(this.cfg.labels.ready)) {
+          this.clearEscalation(runId); // ready が付いている → dispatchReady が点検からやり直す
+          continue;
+        }
+      } catch (e) {
+        this.log("error", "failed to escalate; will try again", { runId, error: (e as Error).message });
+        continue;
+      }
+      this.actions++;
+      await this.deliverEscalation(runId);
+    }
+  }
+
+  private clearEscalation(runId: string): void {
+    this.pendingEscalations.delete(runId);
+    this.updateState(runId, (s) => {
+      s.pendingEscalation = undefined;
+    });
+  }
+
+  /** 既存の state があれば更新する。無い・読めない・書けない場合も例外にしない。 */
+  private updateState(runId: string, update: (state: RunStateFile) => void): void {
+    try {
+      const state = loadState(this.cfg.runsRoot, runId);
+      if (!state) return;
+      update(state);
+      saveState(this.cfg.runsRoot, state);
+    } catch (e) {
+      this.log("error", "failed to update state", { runId, error: (e as Error).message });
+    }
   }
 }

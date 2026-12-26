@@ -1,13 +1,13 @@
 {
   "schemaVersion": 1,
-  "runId": "gh-125-20261212T1300",
+  "runId": "issue-125",
   "mode": "resume",
   "issue": { "id": "125", "title": "検索結果のページング" },
   "specPath": "docs/spec/paging.md",
   "stack": "node-nestjs",
   "maxLoops": 5,
-  "outputDir": "/runs/gh-125-20261212T1300/out",
-  "workdir": "/runs/gh-125-20261212T1300/work",
+  "outputDir": "/runs/issue-125/out",
+  "workdir": "/runs/issue-125/work",
   "git": { "baseBranch": "main", "branch": "ai/issue-125", "baseSha": "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2" },
   "resolutions": [
     { "blockerId": "b1", "answer": "ページサイズは最大100、既定20とする", "approvedBy": "kaz29", "specCommit": "9f8e7d6c5b4a" }

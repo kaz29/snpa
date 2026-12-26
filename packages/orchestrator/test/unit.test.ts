@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { GitHubTracker, nextLink } from "../src/adapters/github.js";
+import { Config } from "../src/orchestrator/config.js";
 import { isSafeSpecPath, parseDependencies, parseSpecPath, resolveSpecFile } from "../src/orchestrator/orchestrator.js";
 import { parseAnswers, renderProposal, renderSpecAddendum } from "../src/orchestrator/proposal.js";
 import type { Blocker } from "@agent-sandbox/common";
@@ -50,6 +51,17 @@ describe("issue本文の解釈", () => {
     assert.equal(parseSpecPath("説明\nspec: docs/a.md\n"), "docs/a.md");
     assert.equal(parseSpecPath("なし"), null);
     assert.deepEqual(parseDependencies("Blocked by #3\nblocked by #12"), [3, 12]);
+  });
+});
+
+describe("設定: repo.baseBranch（K1）", () => {
+  const parse = (repo: Record<string, unknown>) =>
+    Config.safeParse({ repo: { owner: "o", name: "r", cloneUrl: "/r.git", ...repo }, runsRoot: "runs", sandbox: { command: ["x"] } });
+
+  it("省略時は main、空文字は拒否する", () => {
+    assert.equal(parse({}).data?.repo.baseBranch, "main");
+    assert.equal(parse({ baseBranch: "develop" }).data?.repo.baseBranch, "develop");
+    assert.equal(parse({ baseBranch: "" }).success, false);
   });
 });
 

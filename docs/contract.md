@@ -4,7 +4,9 @@
 
 - 契約バージョン: `schemaVersion: 1`（`SCHEMA_VERSION`）。破壊的変更時に上げる。全ファイル・全イベントに入る。
 - 日時はすべてオフセット付き ISO 8601。SHA は 7〜40 桁の小文字 16 進。
-- `runId` は `[A-Za-z0-9._-]+`。オーケストレーターは `issue-<N>` を使う。
+- `runId` の許容文字は `[A-Za-z0-9._-]+`。オーケストレーターは `issue-<N>`（N は issue 番号。例 `issue-123`）を使う。
+  - issue ごとに固定で、再開・再試行でも変わらない。issue 番号から `runs/<runId>/state.json` を引いて進行状態を復元するため、日時などの可変の値は含めない。
+  - 許容文字を `issue-<N>` に限定しないのは、人用の `run --spec` で別の runId を使えるようにするため。
 
 ## 1. 入力: `request.json`（`RunRequest`）
 オーケストレーターが `<outputDir>/request.json` に書き、CLI に `run --request <path>` で渡す。起動のたびに上書きされる。

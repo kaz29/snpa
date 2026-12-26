@@ -134,6 +134,7 @@ sequenceDiagram
 |---|---|---|
 | `repo.owner` / `repo.name` | 必須 | |
 | `repo.cloneUrl` | 必須 | URL またはローカルパス |
+| `repo.baseBranch` | `main` | 作業ブランチの起点（request.git.baseBranch）。空文字は不可 |
 | `repo.apiBase` | `https://api.github.com` | GHES 用 |
 | `runsRoot` | 必須 | |
 | `sandbox.command` | 必須 | `{request}` を request.json のパスに置換 |
@@ -158,5 +159,5 @@ sequenceDiagram
 
 ## テスト
 - `test/unit.test.ts`: 提案コメントの render/parse、issue 本文の解釈、spec パスの検証、GitHubTracker（モック fetch、ページング含む）
-- `test/e2e.test.ts`: 実 git（bare リポジトリ）・実プロセス・`fake-sandbox.ts`・`FakeTracker`/`FakeProposer` で、正常系、ループ超過、ブロッカー承認（権限なし却下含む）、空回答、再試行、無応答、依存、spec 不足、spec パスの外部参照（`..` / `.git` / シンボリックリンク）、同時実行数、再起動復旧、needs-human にした run が再起動で再開しないこと、再試行の起動失敗を検証
+- `test/e2e.test.ts`: 実 git（bare リポジトリ）・実プロセス・`fake-sandbox.ts`・`FakeTracker`/`FakeProposer` で、正常系、main 以外の baseBranch、ループ超過、ブロッカー承認（権限なし却下含む）、空回答、再試行、無応答、依存、spec 不足、spec パスの外部参照（`..` / `.git` / シンボリックリンク）、同時実行数、再起動復旧、needs-human にした run が再起動で再開しないこと、再試行の起動失敗を検証
 - 偽 CLI は issue タイトルの `[ok|loop|blocked|blocked_empty|cancelled|flaky|crash|fatal10|stall]` で挙動を切り替える

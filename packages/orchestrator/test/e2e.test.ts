@@ -36,7 +36,7 @@ class FlakyGit extends GitOps {
   }
 }
 
-function setup(over: Record<string, unknown> = {}, now?: () => Date) {
+function setup(over: Record<string, unknown> = {}, opts: { now?: () => Date; repo?: Record<string, unknown> } = {}) {
   const root = mkdtempSync(join(tmpdir(), "orch-"));
   const remote = join(root, "remote.git");
   sh(root, "init", "--bare", "-b", "main", remote);
@@ -49,7 +49,7 @@ function setup(over: Record<string, unknown> = {}, now?: () => Date) {
   sh(seed, "push", "origin", "HEAD:main");
 
   const config = Config.parse({
-    repo: { owner: "o", name: "r", cloneUrl: remote },
+    repo: { owner: "o", name: "r", cloneUrl: remote, ...opts.repo },
     runsRoot: join(root, "runs"),
     sandbox: { command: [TSX, FAKE, "{request}"], stallTimeoutMs: 120_000, killGraceMs: 500, monitorIntervalMs: 50 },
     defaultStack: "node",
@@ -61,7 +61,7 @@ function setup(over: Record<string, unknown> = {}, now?: () => Date) {
   const tracker = new FakeTracker();
   const proposer = new FakeProposer();
   const git = new FlakyGit(config.git);
-  const make = () => new Orchestrator({ config, tracker, proposer, git, runner: new ProcessRunner(config.sandbox), now });
+  const make = () => new Orchestrator({ config, tracker, proposer, git, runner: new ProcessRunner(config.sandbox), now: opts.now });
   const remoteFile = (ref: string, path: string) => execFileSync("git", ["--git-dir", remote, "show", `${ref}:${path}`], { encoding: "utf8" });
   const remoteLog = (ref: string) => execFileSync("git", ["--git-dir", remote, "log", "--format=%B", ref], { encoding: "utf8" });
   return { root, config, tracker, proposer, git, orch: make(), make, remoteFile, remoteLog };
@@ -91,6 +91,26 @@ describe("orchestrator e2e（実git・実プロセス・偽sandbox）", () => {
     assert.match(s.remoteFile("ai/issue-1", "impl/1.txt"), /implemented issue 1/); // 作業ブランチにコミットが積まれる
     // main は汚れない
     assert.throws(() => s.remoteFile("main", "impl/1.txt"));
+  });
+
+  it("repo.baseBranch が main 以外なら、そのブランチから作業ブランチを作り request.json に渡す（K1）", T, async () => {
+    const s = setup({}, { repo: { baseBranch: "develop" } });
+    // develop にだけあるコミットを積み、main と区別できるようにする
+    const seed = join(s.root, "seed");
+    writeFileSync(join(seed, "develop-only.txt"), "develop\n");
+    sh(seed, "add", ".");
+    sh(seed, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "develop only");
+    sh(seed, "push", "origin", "HEAD:develop");
+    const developSha = sh(seed, "rev-parse", "HEAD");
+
+    s.tracker.add({ number: 14, title: "[ok]", body, labels: ["ai:ready"] });
+    await settle(s.orch);
+    assert.deepEqual(s.tracker.labelsOf("14"), ["ai:review"]);
+    const req = JSON.parse(readFileSync(join(s.config.runsRoot, "issue-14", "out", "request.json"), "utf8"));
+    assert.equal(req.git.baseBranch, "develop");
+    assert.equal(req.git.baseSha, developSha);
+    assert.equal(s.remoteFile("ai/issue-14", "develop-only.txt"), "develop\n");
+    assert.throws(() => s.remoteFile("main", "develop-only.txt"));
   });
 
   it("ループ上限超過: ai:loop-exceeded と要約コメント", T, async () => {
@@ -382,7 +402,7 @@ describe("orchestrator e2e（実git・実プロセス・偽sandbox）", () => {
   ] as [string, (s: ReturnType<typeof setup>) => void][]) {
     it(`再試行の起動が一時的に失敗（${name}）したら、バックオフして再試行する（#9）`, T, async () => {
       const c = clock();
-      const s = setup({ maxRetries: 2, retryBackoffMs: 1_000 }, c.now);
+      const s = setup({ maxRetries: 2, retryBackoffMs: 1_000 }, { now: c.now });
       s.tracker.add({ number: 40, title: "[flaky]", body, labels: ["ai:ready"] });
       await untilRetryWait(s, 40);
 
@@ -407,7 +427,7 @@ describe("orchestrator e2e（実git・実プロセス・偽sandbox）", () => {
 
   it("再試行の起動失敗が上限に達したら needs-human に回す（#9）", T, async () => {
     const c = clock();
-    const s = setup({}, c.now);
+    const s = setup({}, { now: c.now });
     s.tracker.add({ number: 41, title: "[flaky]", body, labels: ["ai:ready"] });
     await untilRetryWait(s, 41); // retries = 1 = maxRetries
     s.git.failSync(1);
@@ -438,7 +458,7 @@ describe("orchestrator e2e（実git・実プロセス・偽sandbox）", () => {
 
   it("上限到達時の needs-human 自体が失敗しても、他の run を止めず、後で伝え直す（#9）", T, async () => {
     const c = clock();
-    const s = setup({}, c.now);
+    const s = setup({}, { now: c.now });
     for (const n of [44, 45]) s.tracker.add({ number: n, title: "[flaky]", body, labels: ["ai:ready"] });
     await untilRetryWait(s, 44);
     await untilRetryWait(s, 45);

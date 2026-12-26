@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "runId": "gh-123-20261212T0900",
+  "runId": "issue-123",
   "state": "succeeded",
   "phase": "finalize",
   "loop": { "current": 2, "max": 5 },

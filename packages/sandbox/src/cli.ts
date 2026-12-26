@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { EXIT_CODES, RunRequest } from "@agent-sandbox/common";
-import { unimplementedFlow } from "./flow.js";
+import { containerFlow } from "./container-flow.js";
 import { createRedactor } from "./redact.js";
 import { executeRun, type RunOptions } from "./run.js";
 import { DEFAULT_STACKS_DIR, listStacks, loadStack } from "./stack.js";
@@ -12,7 +12,7 @@ const USAGE = `usage:
   agent-sandbox stacks validate [name]         スタック定義を検証する（省略時はすべて）
 
 options:
-  --stacks-dir <dir>   スタック定義の場所（stacks のみ。既定: このリポジトリの stacks/）`;
+  --stacks-dir <dir>   スタック定義の場所（既定: このリポジトリの stacks/）`;
 
 /** CLI の本体。終了コードを返す。入力の誤りはやり直しても直らないので、再試行しない 30 にする。 */
 export async function main(argv: string[], opts: Partial<RunOptions> = {}): Promise<number> {
@@ -23,6 +23,7 @@ export async function main(argv: string[], opts: Partial<RunOptions> = {}): Prom
   };
 
   let requestPath: string;
+  let stacksDir: string;
   try {
     const { values, positionals } = parseArgs({
       args: argv,
@@ -33,11 +34,11 @@ export async function main(argv: string[], opts: Partial<RunOptions> = {}): Prom
       console.log(USAGE);
       return 0;
     }
-    const stacksDir = values["stacks-dir"];
+    stacksDir = values["stacks-dir"] ?? DEFAULT_STACKS_DIR;
     if (positionals[0] === "stacks" && values.request === undefined) {
-      return stacksCommand(positionals.slice(1), stacksDir ?? DEFAULT_STACKS_DIR, (m) => console.log(redact(m)), fail);
+      return stacksCommand(positionals.slice(1), stacksDir, (m) => console.log(redact(m)), fail);
     }
-    if (positionals.length !== 1 || positionals[0] !== "run" || !values.request || stacksDir !== undefined) return fail(USAGE);
+    if (positionals.length !== 1 || positionals[0] !== "run" || !values.request) return fail(USAGE);
     requestPath = values.request;
   } catch (e) {
     return fail(`${(e as Error).message}\n\n${USAGE}`);
@@ -59,8 +60,9 @@ export async function main(argv: string[], opts: Partial<RunOptions> = {}): Prom
   const stop = () => ac.abort(); // 2 回目以降は何も起きない。後始末の途中で落とさないため、外さずに残す
   process.on("SIGTERM", stop);
   process.on("SIGINT", stop);
+  const flow = containerFlow({ stacksDir, onLine: (line) => console.log(redact(line)) });
   try {
-    return await executeRun(req, { flow: unimplementedFlow, signal: ac.signal, ...opts, redact });
+    return await executeRun(req, { flow, signal: ac.signal, ...opts, redact });
   } catch (e) {
     // status.json を書けないなど、契約どおりに報告できない失敗
     console.error(redact(`実行に失敗しました: ${(e as Error).message}`));

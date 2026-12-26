@@ -1,0 +1,70 @@
+import { createHash } from "node:crypto";
+import { docker, dockerOk } from "./docker.js";
+import { RunFailure } from "./flow.js";
+
+/** 派生イメージに入れる Claude CLI の版。上げると、次の run でイメージを作り直す。 */
+export const CLAUDE_VERSION = "2.1.358";
+
+/** 公式のインストーラーで入れ、どの UID からも使える場所に実体を置く。UID の名前が無いと動かないツールのため、passwd にも足す。
+ * setup で入れたコマンドを使えるよう、HOME の中の .local/bin に PATH を通す。 */
+const DOCKERFILE = `ARG BASE=scratch
+FROM \${BASE}
+ARG CLAUDE_VERSION
+ARG AGENT_UID
+ARG AGENT_GID
+ENV PATH=/home/agent/.local/bin:\${PATH}
+USER root
+RUN set -eu; \\
+  export HOME=/tmp/claude-install; mkdir -p "$HOME"; \\
+  curl -fsSL https://claude.ai/install.sh -o "$HOME/install.sh"; \\
+  bash "$HOME/install.sh" "$CLAUDE_VERSION"; \\
+  cp -L "$HOME/.local/bin/claude" /usr/local/bin/claude; \\
+  chmod 755 /usr/local/bin/claude; \\
+  rm -rf "$HOME"; \\
+  if ! cut -d: -f3 /etc/passwd | grep -qx "$AGENT_UID"; then \\
+    echo "agent:x:$AGENT_UID:$AGENT_GID::/home/agent:/bin/sh" >> /etc/passwd; \\
+  fi
+`;
+
+export interface ImageRequest {
+  /** スタックの image */
+  base: string;
+  stack: string;
+  uid: number;
+  gid: number;
+  signal: AbortSignal;
+  onLine: (line: string) => void;
+}
+/** コンテナに使うイメージを用意し、その名前を返す */
+export type PrepareImage = (req: ImageRequest) => Promise<string>;
+
+const imageId = async (ref: string, signal: AbortSignal) => {
+  const r = await docker(["image", "inspect", "--format", "{{.Id}}", ref], { signal });
+  return r.code === 0 ? r.stdout : null;
+};
+
+/** 元のイメージが手元に無ければ取得し、その ID を返す。あれば更新は確かめない。 */
+export async function ensureBase({ base, signal, onLine }: ImageRequest): Promise<string> {
+  const id = await imageId(base, signal);
+  if (id) return id;
+  await dockerOk(`イメージの取得（${base}）`, ["pull", base], { signal, onLine });
+  const pulled = await imageId(base, signal);
+  if (!pulled) throw new RunFailure("DOCKER_FAILED", `取得したイメージが見つかりません: ${base}`, true);
+  return pulled;
+}
+
+/** スタックのイメージに Claude CLI を足した派生イメージを用意する。中身を決めるものが同じなら使い回す。 */
+export const prepareClaudeImage: PrepareImage = async (req) => {
+  const baseId = await ensureBase(req);
+  const hash = createHash("sha256").update(JSON.stringify([baseId, CLAUDE_VERSION, req.uid, req.gid, DOCKERFILE])).digest("hex");
+  const tag = `agent-sandbox/${req.stack.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/-$/, "")}:${hash.slice(0, 16)}`;
+  if (await imageId(tag, req.signal)) return tag;
+
+  const buildArgs = { BASE: req.base, CLAUDE_VERSION, AGENT_UID: req.uid, AGENT_GID: req.gid };
+  await dockerOk(
+    "派生イメージの作成（元のイメージに bash と curl が必要）",
+    ["build", "--progress", "plain", "--label", "agent-sandbox.kind=image", "-t", tag, ...Object.entries(buildArgs).flatMap(([k, v]) => ["--build-arg", `${k}=${v}`]), "-"],
+    { signal: req.signal, onLine: req.onLine, input: DOCKERFILE },
+  );
+  return tag;
+};

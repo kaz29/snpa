@@ -1,0 +1,208 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, describe, it } from "node:test";
+import { RunRequest, readStatus } from "@agent-sandbox/common";
+import { cacheVolume, mountArg, runKey, Sandbox } from "../src/container.js";
+import { containerFlow } from "../src/container-flow.js";
+import { ensureBase } from "../src/image.js";
+import { executeRun } from "../src/run.js";
+import { Stack } from "../src/stack.js";
+import { expandDepDirs, inspectClone, setupHash } from "../src/workspace.js";
+
+const IMAGE = "alpine:3.22";
+const sh = (cmd: string, args: string[], cwd?: string) => execFileSync(cmd, args, { cwd, encoding: "utf8" }).trim();
+const tmp = () => mkdtempSync(join(tmpdir(), "container-"));
+
+function clone(origin?: string) {
+  const root = tmp();
+  const workdir = join(root, "work");
+  sh("git", ["init", "-q", "-b", "ai/issue-1", workdir]);
+  sh("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init"], workdir);
+  if (origin) sh("git", ["remote", "add", "origin", origin], workdir);
+  mkdirSync(join(root, "out"));
+  const req = RunRequest.parse({
+    schemaVersion: 1, runId: "issue-1", issue: { id: "1", title: "t" }, specPath: "spec.md", stack: "s", maxLoops: 3,
+    outputDir: join(root, "out"), workdir, git: { branch: "ai/issue-1", baseSha: sh("git", ["rev-parse", "HEAD"], workdir) },
+  });
+  return { root, workdir, req };
+}
+const failsWith = (code: string) => (e: unknown) => (e as { code?: string }).code === code;
+
+describe("expandDepDirs", () => {
+  it("途中の * を展開し、末尾はまだ無くてもよい。リンクと隠しディレクトリは対象にしない", () => {
+    const d = tmp();
+    for (const p of ["packages/b", "packages/a/node_modules", "packages/.x"]) mkdirSync(join(d, p), { recursive: true });
+    writeFileSync(join(d, "packages/file"), "");
+    symlinkSync(tmpdir(), join(d, "packages/link"));
+    assert.deepEqual(expandDepDirs(d, ["node_modules", "packages/*/node_modules", "none/vendor", "packages/a/node_modules"]), [
+      "node_modules", "packages/a/node_modules", "packages/b/node_modules",
+    ]);
+  });
+  it("リンクやファイルには重ねない", () => {
+    const d = tmp();
+    symlinkSync(tmpdir(), join(d, "link"));
+    writeFileSync(join(d, "file"), "");
+    for (const p of ["link", "link/node_modules", "file"]) assert.throws(() => expandDepDirs(d, [p]), failsWith("DEP_DIR_INVALID"), p);
+  });
+});
+
+describe("setupHash", () => {
+  it("ロックファイルの内容と設定で変わり、リンク先の内容は読まない", () => {
+    const d = tmp();
+    const hash = (rest: unknown = 1) => setupHash(d, ["lock"], rest);
+    const none = hash();
+    writeFileSync(join(d, "lock"), "a");
+    const a = hash();
+    assert.notEqual(a, none);
+    assert.notEqual(hash(2), a);
+    writeFileSync(join(d, "lock"), "b");
+    assert.notEqual(hash(), a);
+    symlinkSync("/dev/zero", join(d, "zero"));
+    assert.equal(setupHash(d, ["zero"], 1).length, 64);
+  });
+});
+
+describe("inspectClone", () => {
+  it("認証情報を含む clone は使わず、メッセージにも出さない", () => {
+    for (const url of ["https://user:pw12345@example.com/r.git", "https://tok12345@example.com/r.git"]) {
+      assert.throws(() => inspectClone(clone(url).workdir), (e: Error) => failsWith("CREDENTIAL_IN_CLONE")(e) && !/12345/.test(e.message));
+    }
+    const c = clone("https://example.com/r.git");
+    sh("git", ["config", "http.https://example.com/.extraheader", "AUTHORIZATION: basic x"], c.workdir);
+    assert.throws(() => inspectClone(c.workdir), failsWith("CREDENTIAL_IN_CLONE"));
+  });
+  it("リポジトリを origin で見分ける", () => {
+    assert.equal(inspectClone(clone("https://example.com/r.git").workdir), "https://example.com/r");
+    assert.equal(inspectClone(clone("git@example.com:o/r.git").workdir), "git@example.com:o/r");
+  });
+});
+
+describe("名前とマウントの引数", () => {
+  it("runId が同じでも出力先が違えば別。キャッシュはリポジトリとスタックの組ごと", () => {
+    assert.notEqual(runKey(clone().req.outputDir), runKey(clone().req.outputDir));
+    assert.equal(new Set([cacheVolume("a", "x"), cacheVolume("b", "x"), cacheVolume("a", "y")]).size, 3);
+    assert.equal(cacheVolume("a", "x"), cacheVolume("a", "x"));
+  });
+  it("パスのカンマや引用符で、マウントの項目を足せない", () => {
+    assert.equal(mountArg({ type: "bind", source: '/a,readonly"b', target: "/w", readonly: true }), 'type=bind,"source=/a,readonly""b",target=/w,readonly');
+  });
+});
+
+const hasDocker = spawnSync("docker", ["version"], { stdio: "ignore" }).status === 0;
+// CI で気づかないうちに省かれないよう、CI では Docker が無ければ失敗させる
+describe("Sandbox（実際の Docker）", { skip: !hasDocker && !process.env.CI ? "Docker がありません" : false }, () => {
+  const keys: string[] = [];
+  const caches: string[] = [];
+  const ids = (key: string, what: "ps" | "volume") =>
+    sh("docker", what === "ps" ? ["ps", "-aq", "--filter", `label=agent-sandbox.run=${key}`] : ["volume", "ls", "-q", "--filter", `label=agent-sandbox.run=${key}`]).split("\n").filter(Boolean);
+
+  after(() => {
+    for (const key of keys) {
+      const c = ids(key, "ps");
+      if (c.length) sh("docker", ["rm", "-f", ...c]);
+      const v = ids(key, "volume");
+      if (v.length) sh("docker", ["volume", "rm", ...v]);
+    }
+    for (const c of caches) spawnSync("docker", ["volume", "rm", c], { stdio: "ignore" });
+  });
+
+  function prepare(over: Record<string, unknown> = {}) {
+    const c = clone();
+    const key = runKey(c.req.outputDir);
+    keys.push(key);
+    caches.push(cacheVolume(inspectClone(c.workdir), "s"));
+    writeFileSync(join(c.workdir, "lock"), "1");
+    const def = { image: IMAGE, test: "true", setup: ["echo run >> /cache/setups"], lockfiles: ["lock"], depDirs: ["node_modules"], ...over };
+    const logs: string[] = [];
+    // Claude CLI の追加は時間がかかるので、元のイメージのまま使う
+    const prepareImage = async (r: Parameters<typeof ensureBase>[0]) => (await ensureBase(r), r.base);
+    const start = (signal = new AbortController().signal) =>
+      Sandbox.start({ req: c.req, stack: Stack.parse(def), signal, onLine: () => {}, log: (m) => logs.push(m), prepareImage });
+    const stacksDir = join(c.root, "stacks");
+    mkdirSync(join(stacksDir, "s"), { recursive: true });
+    writeFileSync(join(stacksDir, "s", "stack.yaml"), JSON.stringify(def)); // JSON は YAML としても読める
+    const flow = containerFlow({ stacksDir, onLine: () => {}, prepareImage });
+    return { ...c, key, logs, start, flow };
+  }
+
+  it("ホストの UID で動き、作業ファイルと volume には書け、.git には書けない", async () => {
+    const p = prepare();
+    const s = await p.start();
+    const r = await s.exec("id -u; touch new node_modules/x /cache/x $HOME/x && echo ok; echo evil > .git/hooks/pre-commit; echo x >> .git/config; mv .git g; grep CapEff /proc/self/status");
+    assert.match(r.tail, new RegExp(`^${process.getuid!()}$`, "m"));
+    assert.match(r.tail, /^ok$/m);
+    assert.match(r.tail, /CapEff:\s+0+$/m);
+    assert.equal(existsSync(join(p.workdir, ".git/hooks/pre-commit")), false);
+    assert.ok(existsSync(join(p.workdir, ".git/HEAD")));
+    assert.ok(existsSync(join(p.workdir, "new")));
+    assert.equal(existsSync(join(p.workdir, "node_modules/x")), false, "依存は volume に置く");
+    await s.remove();
+    assert.deepEqual(ids(p.key, "ps"), []);
+  });
+
+  it("環境変数は指定したコマンドにだけ渡す", async () => {
+    const p = prepare();
+    const s = await p.start();
+    process.env.ASBX_TEST_VALUE = "v1";
+    try {
+      assert.equal((await s.exec("echo [$ASBX_TEST_VALUE]", { passEnv: ["ASBX_TEST_VALUE"] })).tail, "[v1]");
+      assert.equal((await s.exec("echo [$ASBX_TEST_VALUE]")).tail, "[]");
+    } finally {
+      delete process.env.ASBX_TEST_VALUE;
+    }
+    await s.remove();
+  });
+
+  it("setup はロックファイルが変わったときと volume が消えたときだけやり直す。残ったコンテナは次の起動で消す", async () => {
+    const p = prepare();
+    const setups = async (s: Sandbox) => (await s.exec("wc -l < /cache/setups")).tail.trim();
+    const first = await p.start();
+    await first.exec("touch node_modules/kept");
+    const second = await p.start(); // first を消さずに起動する
+    assert.equal(ids(p.key, "ps").length, 1);
+    assert.equal(await setups(second), "1");
+    assert.equal((await second.exec("test -e node_modules/kept")).code, 0, "依存を引き継ぐ");
+    writeFileSync(join(p.workdir, "lock"), "2");
+    const third = await p.start();
+    assert.equal(await setups(third), "2");
+    await third.remove();
+    const deps = ids(p.key, "volume").filter((v) => v.startsWith("asbx-deps-"));
+    assert.equal(deps.length, 1);
+    sh("docker", ["volume", "rm", ...deps]);
+    const fourth = await p.start();
+    assert.equal(await setups(fourth), "3");
+    await fourth.remove();
+  });
+
+  it("setup が失敗したらコンテナを消し、次回やり直す", async () => {
+    const p = prepare({ setup: ["echo boom; exit 3"] });
+    for (let i = 0; i < 2; i++) {
+      await assert.rejects(p.start(), (e: Error) => failsWith("SETUP_FAILED")(e) && /boom/.test(e.message));
+      assert.deepEqual(ids(p.key, "ps"), []);
+    }
+  });
+
+  it("run 全体: 準備ができたら、未実装の失敗で終わり、コンテナを残さない", async () => {
+    const p = prepare();
+    assert.equal(await executeRun(p.req, { flow: p.flow }), 30);
+    assert.equal(readStatus(p.req.outputDir)!.error!.code, "NOT_IMPLEMENTED");
+    assert.match(readFileSync(join(p.req.outputDir, "events.jsonl"), "utf8"), /コンテナの準備ができました/);
+    assert.deepEqual(ids(p.key, "ps"), []);
+  });
+
+  it("run 全体: setup の途中で中断すると、コンテナを消して 130 で終わる", async () => {
+    const p = prepare({ setup: ["touch started; sleep 300"] });
+    const ac = new AbortController();
+    const done = executeRun(p.req, { flow: p.flow, signal: ac.signal });
+    const deadline = Date.now() + 60_000;
+    while (!existsSync(join(p.workdir, "started")) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
+    const at = Date.now();
+    ac.abort();
+    assert.equal(await done, 130);
+    assert.ok(Date.now() - at < 8_000);
+    assert.deepEqual(ids(p.key, "ps"), []);
+  });
+});

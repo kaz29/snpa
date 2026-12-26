@@ -38,7 +38,7 @@ describe("loadStack", () => {
   it("省略した項目に既定値を入れる", () => {
     assert.deepEqual(loadStack(stacks({ a: MINIMAL }), "a"), {
       ok: true,
-      stack: { image: "node:22", test: "pnpm test", setup: [], depDirs: [], prompts: {}, reviewPoints: [] },
+      stack: { image: "node:22", test: "pnpm test", setup: [], depDirs: [], lockfiles: [], env: {}, prompts: {}, reviewPoints: [] },
     });
   });
 
@@ -51,6 +51,10 @@ describe("loadStack", () => {
     ["depDirs が親を指す", `${MINIMAL}depDirs: ["packages/../../x"]\n`, /^depDirs\.0: /],
     ["depDirs が clone 全体", `${MINIMAL}depDirs: ["."]\n`, /^depDirs\.0: /],
     ["depDirs が絶対パス", `${MINIMAL}depDirs: ["/etc"]\n`, /^depDirs\.0: /],
+    ["depDirs の末尾に *", `${MINIMAL}depDirs: ["packages/*"]\n`, /^depDirs\.0: /],
+    ["depDirs に **", `${MINIMAL}depDirs: ["**/node_modules"]\n`, /^depDirs\.0: /],
+    ["depDirs が .git", `${MINIMAL}depDirs: [".git/hooks"]\n`, /^depDirs\.0: /],
+    ["env で API キーを渡す", `${MINIMAL}env: { ANTHROPIC_API_KEY: x }\n`, /^env\.ANTHROPIC_API_KEY: /],
     ["参照先のファイルが無い", `${MINIMAL}prompts: { review: r.md }\nconventions: c.md\n`, /prompts\.review: ファイルがありません.*\nconventions: ファイルがありません/],
   ] as const) {
     it(`不正: ${name}`, () => assert.match(errorsOf(stacks({ a: yaml })), expected));
@@ -100,7 +104,7 @@ describe("agent-sandbox stacks（実プロセス）", () => {
   });
 
   it("使い方の誤りは usage を表示して 30", () => {
-    for (const args of [["stacks"], ["stacks", "list", "x"], ["stacks", "validate", "a", "b"], ["run", "--request", "r.json", "--stacks-dir", "x"]]) {
+    for (const args of [["stacks"], ["stacks", "list", "x"], ["stacks", "validate", "a", "b"], ["run", "--stacks-dir", "x"]]) {
       const r = cli(...args);
       assert.equal(r.code, 30, args.join(" "));
       assert.match(r.err, /usage:/);

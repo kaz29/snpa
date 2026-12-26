@@ -28,7 +28,3 @@ export interface FlowContext {
 
 export type Flow = (ctx: FlowContext) => Promise<Outcome>;
 
-/** フェーズの実装（#14〜#18）ができるまでの仮のフロー。成功と誤解されないよう、再試行しない失敗で終える。 */
-export const unimplementedFlow: Flow = async () => {
-  throw new RunFailure("NOT_IMPLEMENTED", "開発フローは未実装です（docs/cli-spec.md）", false);
-};

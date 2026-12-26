@@ -46,8 +46,16 @@ export class FakeTracker implements Tracker {
     return this.labelTimes.get(`${id} ${label}`) ?? null;
   }
 
+  /** listByLabel が返し続ける古い内容（GitHub の一覧の反映の遅れの再現） */
+  private stale = new Map<string, Issue>();
+  /** この issue の今の内容を、以後の listByLabel で返し続ける */
+  freezeInList(id: string) {
+    const i = this.issues.get(id)!;
+    this.stale.set(id, { ...i, labels: [...i.labels] });
+  }
+
   async listByLabel(label: string) {
-    return [...this.issues.values()].filter((i) => i.state === "open" && i.labels.includes(label)).map((i) => ({ ...i, labels: [...i.labels] }));
+    return [...this.issues.values()].map((i) => this.stale.get(i.id) ?? i).filter((i) => i.state === "open" && i.labels.includes(label)).map((i) => ({ ...i, labels: [...i.labels] }));
   }
   async getIssue(id: string) {
     this.maybeFail("getIssue");

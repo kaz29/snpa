@@ -293,11 +293,21 @@ export class Orchestrator {
   private async dispatchReady(): Promise<void> {
     const L = this.cfg.labels;
     if (this.running.size >= this.cfg.concurrency) return;
-    for (const issue of await this.d.tracker.listByLabel(L.ready)) {
+    for (const listed of await this.d.tracker.listByLabel(L.ready)) {
       if (this.running.size >= this.cfg.concurrency) break;
-      const runId = runIdFor(issue);
+      const runId = runIdFor(listed);
       if (this.running.has(runId) || this.retryQueue.has(runId)) continue;
       if (this.pendingLabels.has(runId)) continue; // 残っていた ready で再開しないよう、ラベルの反映を先に済ませる
+
+      // GitHub の一覧は数秒遅れることがある。外したはずの ready で二重に着手しないよう、最新の状態で確かめる
+      let issue: Issue;
+      try {
+        issue = await this.d.tracker.getIssue(listed.id);
+      } catch (e) {
+        this.log("error", "failed to get issue; will try again", { runId, error: (e as Error).message });
+        continue;
+      }
+      if (issue.state !== "open" || !issue.labels.includes(L.ready)) continue;
       if (issue.labels.includes(L.blocked)) continue; // 回答待ち。仕切り直すには先に abort する
 
       // 事前チェック（規則ベースの最小実装。AIによる点検は後続）

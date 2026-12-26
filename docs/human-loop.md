@@ -1,6 +1,6 @@
 # 人とのやり取り（stops / replies）
 
-> **状態: 実装済み（実際の GitHub では未確認）**。方針は [decisions.md](decisions.md) の D4・D8・D9。
+> **状態: 実装済み（試験用リポジトリで確認済み）**。方針は [decisions.md](decisions.md) の D4・D8・D9。
 >
 > 形式の正は `packages/common/src/human-loop.ts`（zod）、読み書きは `human-loop-io.ts`。JSON Schema は `packages/common/jsonschema/`、サンプルは `packages/common/fixtures/`。
 
@@ -9,7 +9,7 @@ run が止まったときの質問・回答案・回答を、issue ではなく�
 将来の `factory inbox`（停止中の run の一覧）と `factory assist`（回答の作成支援）は、このファイルを読み書きする。
 
 ## 実装状況
-この文書のとおり実装済み。確認は偽 sandbox とメモリ上のトラッカーで行っており、実際の GitHub では未確認（#37、#22）。確認が済むまでは、偽 sandbox か試験用リポジトリでだけ使う。
+この文書のとおり実装済み。偽 sandbox を使い、github.com の試験用リポジトリで停止 → 回答 → 再開を確認した（#37）。本物の sandbox との組み合わせと GHES（#22）は未確認。
 
 `factory` コマンドができるまでは `packages/orchestrator/scripts/reply.ts` で回答する（[README](../packages/orchestrator/README.md)）。
 
@@ -180,7 +180,7 @@ sequenceDiagram
   - `since` より後: 人の仕切り直しとみなし、他の状態ラベルだけを外して `pendingLabel` を消し、`dispatchReady` に任せる。ただし、反映するラベルが `ai:blocked` / `ai:running` なら、`ai:ready` も外してそのまま更新する
   - `since` 以前: 実行中や着手前に付いたものなので、`ai:ready` も外してそのまま更新する
   - 時刻を取得できない: 何も変えず、次の tick でやり直す
-- `since` はオーケストレーター、`ai:ready` の時刻は GitHub の時計による。応答の `Date` ヘッダーと 5 秒以上ずれていれば、その差で補正してから比べる。数秒の誤差は残り、停止とほぼ同時に付けた `ai:ready` は外れることがある（そのときは付け直す）。
+- `since` はオーケストレーター、`ai:ready` の時刻は GitHub の時計による。応答の `Date` ヘッダーと 5 秒以上ずれていれば、その差で補正してから比べる。GitHub の時刻は秒単位に切り捨てられ、数秒の誤差は残る。停止とほぼ同時に付けた `ai:ready` は外れることがある（そのときは付け直す）。
 - `pendingLabel` が残っている issue は `dispatchReady` の対象にしない。判定の前に、残っていた `ai:ready` で再開しないため。
 - 初回の更新では `ai:ready` を確認せずに外す。確認すると、実行中に付いた `ai:ready` で、終了した直後に再開してしまうため。
 - sandbox の起動は、ラベルの更新の成功を待たない。

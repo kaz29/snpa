@@ -527,9 +527,11 @@ describe("orchestrator e2e（実git・実プロセス・偽sandbox）", () => {
   it("上限到達時の needs-human 自体が失敗しても、他の run を止めず、後で伝え直す（#9）", T, async () => {
     const c = clock();
     const s = setup({}, { now: c.now });
-    for (const n of [44, 45]) s.tracker.add({ number: n, title: "[flaky]", body, labels: ["ai:ready"] });
-    await untilRetryWait(s, 44);
-    await untilRetryWait(s, 45);
+    // 再試行は待ちに入った順に処理される。同時に動かすと終わる順が決まらないので、44 が待ちに入ってから 45 を始める
+    for (const n of [44, 45]) {
+      s.tracker.add({ number: n, title: "[flaky]", body, labels: ["ai:ready"] });
+      await untilRetryWait(s, n);
+    }
     // 44 が先に処理される。起動もラベル変更も失敗させる
     s.git.failSync(1, "issue-44");
     s.tracker.failNext("setLabels", 1);

@@ -1,0 +1,150 @@
+import { execFileSync } from "node:child_process";
+import { statfsSync } from "node:fs";
+import { basename } from "node:path";
+import { selectAuth } from "./auth.js";
+import { docker } from "./docker.js";
+import { listStacks, loadStack } from "./stack.js";
+
+export interface Check {
+  /** ng があれば run は動かない。warn は動くが、確かめたほうがよい */
+  level: "ok" | "warn" | "ng";
+  name: string;
+  /** 状態と、ok でなければ直し方 */
+  detail: string;
+}
+
+export interface DoctorOptions {
+  stacksDir: string;
+  /** 省略時はすべてのスタック */
+  stack?: string;
+  env?: NodeJS.ProcessEnv;
+  fetch?: typeof fetch;
+}
+
+const MIN_NODE = 22;
+const MIN_FREE_GB = 10;
+const ok = (name: string, detail: string): Check => ({ level: "ok", name, detail });
+const warn = (name: string, detail: string): Check => ({ level: "warn", name, detail });
+const ng = (name: string, detail: string): Check => ({ level: "ng", name, detail });
+
+/** sandbox を動かすための前提を点検する。何も変更しない。 */
+export async function diagnose(opts: DoctorOptions): Promise<Check[]> {
+  const [dockerCheck, auth] = await Promise.all([checkDocker(), checkAuth(opts.env ?? process.env, opts.fetch ?? fetch)]);
+  return [checkNode(), checkUser(), checkGit(), dockerCheck, auth, checkDisk(), ...(await checkStacks(opts, dockerCheck.level === "ok"))];
+}
+
+function checkNode(): Check {
+  const name = "Node.js";
+  if (Number(process.versions.node.split(".")[0]) < MIN_NODE) return ng(name, `${process.version} です。${MIN_NODE} 以上にしてください`);
+  if (launchedByShim()) {
+    return warn(name, `Volta などの shim を経由して起動しています。オーケストレーターの sandbox.cli に shim の node を書くと、終了の合図が届かず CLI が残ります。次のパスを書いてください: ${process.execPath}`);
+  }
+  return ok(name, `${process.version}（${process.execPath}）`);
+}
+
+const commandLine = (pid: number) => execFileSync("ps", ["-ww", "-o", "command=", "-p", String(pid)], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+
+/** shim は、自分と同じ引数で本物の node を子として起動する */
+function launchedByShim(): boolean {
+  try {
+    return isShim(commandLine(process.ppid), commandLine(process.pid), process.argv0);
+  } catch {
+    return false; // ps が無いなど。起動の妨げにはならない
+  }
+}
+
+export function isShim(parent: string, self: string, argv0: string): boolean {
+  if (!self.startsWith(`${argv0} `)) return false;
+  const args = self.slice(argv0.length);
+  if (!parent.endsWith(args)) return false;
+  const command = parent.slice(0, -args.length);
+  return basename(command) === "node" && !/\s-\w*c\s/.test(command); // `sh -c "node …"` は shim ではない
+}
+
+function checkUser(): Check {
+  const uid = process.getuid?.();
+  return uid === 0 ? ng("ユーザー", "root です。Claude CLI が自動実行を拒否するので、一般ユーザーで動かしてください") : ok("ユーザー", `UID ${uid}`);
+}
+
+function checkGit(): Check {
+  try {
+    return ok("git", execFileSync("git", ["--version"], { encoding: "utf8" }).trim());
+  } catch (e) {
+    return ng("git", `起動できません。インストールしてください: ${(e as Error).message}`);
+  }
+}
+
+async function checkDocker(): Promise<Check> {
+  const name = "Docker";
+  try {
+    const r = await docker(["version", "--format", "{{.Server.Version}} {{.Server.Os}}/{{.Server.Arch}}"], { signal: AbortSignal.timeout(15_000) });
+    return r.code === 0 ? ok(name, r.stdout) : ng(name, `接続できません。Docker を起動してください: ${r.tail.trim()}`);
+  } catch (e) {
+    return ng(name, (e as Error).name === "AbortError" ? "応答がありません。Docker を再起動してください" : (e as Error).message);
+  }
+}
+
+/** Claude の認証情報を点検する。値は表示しない。 */
+async function checkAuth(env: NodeJS.ProcessEnv, f: typeof fetch): Promise<Check> {
+  const name = "Claude の認証";
+  const selected = selectAuth(env);
+  if (!selected) {
+    return ng(name, "CLAUDE_CODE_OAUTH_TOKEN（サブスクリプション。`claude setup-token` で作る）か ANTHROPIC_API_KEY（従量課金）を、オーケストレーターを起動する環境に設定してください");
+  }
+  const key = env[selected]!;
+  if (!/^[\x21-\x7e]+$/.test(key)) return ng(name, `${selected} に空白・改行・全角文字が混ざっています`);
+  if (selected === "CLAUDE_CODE_OAUTH_TOKEN") {
+    // 有効かどうかを料金や利用枠を使わずに確かめる、公開された方法が無い
+    const both = env.ANTHROPIC_API_KEY ? "。ANTHROPIC_API_KEY もありますが、使いません" : "";
+    return ok(name, `サブスクリプションのトークンを使います（有効かは確かめていません。期限は作成から 1 年）${both}`);
+  }
+  return checkApiKey(name, key, f);
+}
+
+/** モデルの一覧で、キーが有効か確かめる（トークンを使わないので、料金はかからない）。 */
+async function checkApiKey(name: string, key: string, f: typeof fetch): Promise<Check> {
+  let status: number;
+  try {
+    const res = await f("https://api.anthropic.com/v1/models?limit=1", {
+      headers: { "x-api-key": key, "anthropic-version": "2023-06-01" },
+      redirect: "error", // キーを別の宛先に送らない
+      signal: AbortSignal.timeout(10_000),
+    });
+    status = res.status;
+    await res.body?.cancel();
+  } catch (e) {
+    return warn(name, `API キーは設定されていますが、有効か確かめられません（api.anthropic.com につながらない）: ${(e as Error).message}`);
+  }
+  if (status === 200) return ok(name, "API キーを使います（従量課金）。キーは有効です（残高と上限額は確かめていません）");
+  if (status === 401 || status === 403) return ng(name, `API キーが使えません（HTTP ${status}）。無効か、権限がありません。\`claude setup-token\` のトークンなら、CLAUDE_CODE_OAUTH_TOKEN に設定してください`);
+  return warn(name, `API キーは設定されていますが、有効か確かめられません（HTTP ${status}）`);
+}
+
+function checkDisk(): Check {
+  const name = "ディスク";
+  const { bavail, bsize } = statfsSync(process.cwd());
+  const gb = Math.floor((bavail * bsize) / 1024 ** 3);
+  const detail = `空き ${gb} GB（今のディレクトリ。Docker の中は別に上限があることがあります）`;
+  return gb < MIN_FREE_GB ? warn(name, `${detail}。イメージと依存に数 GB 使います`) : ok(name, detail);
+}
+
+async function checkStacks({ stacksDir, stack }: DoctorOptions, dockerOk: boolean): Promise<Check[]> {
+  let names: string[];
+  try {
+    names = stack === undefined ? listStacks(stacksDir) : [stack];
+  } catch (e) {
+    return [ng("スタック", `スタック定義の場所を読めません: ${stacksDir}: ${(e as Error).message}`)];
+  }
+  if (names.length === 0) return [ng("スタック", `スタック定義がありません: ${stacksDir}`)];
+  return Promise.all(
+    names.map(async (n) => {
+      const name = `スタック ${n}`;
+      const r = loadStack(stacksDir, n);
+      if (!r.ok) return ng(name, r.errors.join("\n"));
+      const { image } = r.stack;
+      if (!dockerOk) return warn(name, `定義は正しいです。イメージは、Docker につながらないため確かめていません: ${image}`);
+      const local = (await docker(["image", "inspect", "--format", "{{.Id}}", image])).code === 0;
+      return ok(name, local ? image : `${image}（手元に無いので、最初の run で取得します）`);
+    }),
+  );
+}

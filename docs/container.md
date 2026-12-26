@@ -142,9 +142,25 @@ flowchart LR
 | イメージ | スタックの `image` に、版を固定した Claude CLI を足した派生イメージを自動で作る（D19）。元のイメージには bash と curl が必要。元のイメージが手元にあれば、更新は確かめない。`~/.local/bin` に PATH を通すので、`setup` で入れたコマンドはそこに置く |
 | ユーザー | ホストの UID:GID（D20）。CLI を root で動かすとエラーにする |
 | 権限 | `--cap-drop ALL`、`--security-opt no-new-privileges`。Docker のソケットは渡さない |
-| API キー | Claude を動かす `docker exec` にだけ、名前で渡す（`-e ANTHROPIC_API_KEY`）。`setup` / `test` / `lint` には渡さない（渡す処理は #15 で使う） |
+| Claude の認証情報 | 選んだ 1 つだけを、Claude を動かす `docker exec` にだけ、変数名で渡す（下記「Claude の認証」）。`setup` / `test` / `lint` には渡さない（渡す処理は #15 で使う） |
 | 依存の volume | `depDirs` の 1 か所につき 1 つ。`*` は起動時にホスト側で展開する。末尾はまだ無くてもよいが、親が無いものは対象外。リンクには重ねない |
 | 実行中に増えたパッケージ | その依存は clone 側に置かれ、次の起動から volume になる |
+
+### Claude の認証（D16）
+オーケストレーターを起動する環境に、どちらかの環境変数を設定する。
+
+| | `CLAUDE_CODE_OAUTH_TOKEN` | `ANTHROPIC_API_KEY` |
+|---|---|---|
+| 作り方 | `claude setup-token`（ブラウザーで承認。表示されるだけで保存はされない） | Claude Console |
+| 料金 | サブスクリプションの範囲（Pro / Max / Ultra / Team / Enterprise） | 従量課金 |
+| 止まる条件 | 利用枠を使い切ると、回復するまで失敗する。普段の Claude の利用と枠を分け合う | 残高か上限額に達する |
+| 期限 | 1 年 | Console の設定による |
+| 漏れたとき | 上限額を付けられず、期限まで長い | 用途専用のキーなら、上限額で被害を抑えられ、そのキーだけを失効できる |
+
+- 両方あれば `CLAUDE_CODE_OAUTH_TOKEN` を使う。両方渡すと Claude CLI は API キーを使うので、コンテナには選んだものだけを渡す。回答案を作る `src/claude-proposer.ts` も同じ順で選ぶ
+- トークンは本人の契約の範囲で使う。他の人の依頼を肩代わりする使い方や、チームでの使い回しはしない（公式の利用条件を参照）。そのような運用には API キーを使う
+- `--bare` はトークンを読まないので使えない。リポジトリの hooks や設定を読ませないためには `--safe-mode` を使う（#15）
+- トークンが有効かどうかを、利用枠を使わずに確かめる公開された方法は無い。`asbx doctor` は有無だけを見る
 
 ### 名前の付け方
 runId（`issue-1`）はリポジトリが違うと重なる。1 台で複数のオーケストレーターを動かすと、依存が混ざったり、相手のコンテナを消したりするため、`outputDir` の絶対パスのハッシュを識別子にする。
@@ -197,7 +213,7 @@ sequenceDiagram
 | `SETUP_FAILED` | する | `setup` のコマンドが失敗した |
 
 ## 残るリスク
-- 外向きの通信を制限していない（#49）。コンテナ内の AI は、API キーや対象のコードを外に送れ、ホストや LAN のサービスにも届きうる。用途を限り上限を付けたキー（D16）が前提
+- 外向きの通信を制限していない（#49）。コンテナ内の AI は、Claude の認証情報や対象のコードを外に送れ、ホストや LAN のサービスにも届きうる。上の「Claude の認証」の違いを踏まえて選ぶ
 - 共通キャッシュは、同じリポジトリで同じスタックの別の issue から改ざんされうる
 - AI が書いたコード（テストや `package.json` のスクリプトなど）を、**ホスト側で実行してはいけない**
 - 使わなくなった共通キャッシュ・派生イメージと、`runs/` を先に消してしまった run の volume は、手で消す必要がある（`docker volume ls --filter label=agent-sandbox.kind`）
@@ -222,3 +238,5 @@ flowchart LR
 ## 参考
 - https://code.claude.com/docs/en/devcontainer （root での制約、自動更新の停止、資格情報の注意）
 - https://code.claude.com/docs/en/setup （インストール方法、対応 OS）
+- https://code.claude.com/docs/en/authentication （長期トークン、認証情報の優先順位）
+- https://code.claude.com/docs/en/legal-and-compliance （認証方法ごとの利用条件）

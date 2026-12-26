@@ -10,10 +10,19 @@ import { cacheVolume, mountArg, runKey, Sandbox } from "../src/container.js";
 import { containerFlow } from "../src/container-flow.js";
 import { ensureBase } from "../src/image.js";
 import { executeRun } from "../src/run.js";
+import { readSpec, specAnalysisPrompt } from "../src/spec-analysis.js";
 import { Stack } from "../src/stack.js";
 import { expandDepDirs, inspectClone, setupHash } from "../src/workspace.js";
 
 const IMAGE = "alpine:3.22";
+/** 受け取ったものを /work に記録し、fake.json の内容を返す偽の Claude */
+const FAKE_IMAGE = `asbx-test-claude:${process.pid}`;
+const FAKE_DOCKERFILE = `FROM ${IMAGE}
+RUN printf '%s\\n' '#!/bin/sh' 'cat > /work/got-input' 'printf "%s\\0" "$@" > /work/got-args' 'env > /work/got-env' 'ls -A "$CLAUDE_CONFIG_DIR" > /work/got-config' '[ -e /work/fake-hang ] && sleep 300' 'cat /work/fake.json' 'exit "$(cat /work/fake-code)"' > /usr/local/bin/claude && chmod 755 /usr/local/bin/claude
+`;
+// 本物の認証情報をテストのコンテナに渡さない
+delete process.env.ANTHROPIC_API_KEY;
+process.env.CLAUDE_CODE_OAUTH_TOKEN = "dummy-token-for-test";
 const sh = (cmd: string, args: string[], cwd?: string) => execFileSync(cmd, args, { cwd, encoding: "utf8" }).trim();
 const tmp = () => mkdtempSync(join(tmpdir(), "container-"));
 
@@ -92,6 +101,22 @@ describe("名前とマウントの引数", () => {
   });
 });
 
+describe("readSpec", () => {
+  it("workdir の中のファイルだけを読む", () => {
+    const { root, workdir, req } = clone();
+    writeFileSync(join(root, "outside.md"), "secret");
+    writeFileSync(join(workdir, "spec.md"), "仕様");
+    writeFileSync(join(workdir, "empty.md"), "\n");
+    symlinkSync(join(root, "outside.md"), join(workdir, "link.md"));
+    symlinkSync(root, join(workdir, "dir"));
+    assert.equal(readSpec(req), "仕様");
+    assert.equal(readSpec({ ...req, specPath: join(workdir, "spec.md") }), "仕様");
+    for (const specPath of ["../outside.md", join(root, "outside.md"), "link.md", "dir/outside.md", "none.md", "empty.md", "."]) {
+      assert.throws(() => readSpec({ ...req, specPath }), failsWith("SPEC_INVALID"), specPath);
+    }
+  });
+});
+
 const hasDocker = spawnSync("docker", ["version"], { stdio: "ignore" }).status === 0;
 // CI で気づかないうちに省かれないよう、CI では Docker が無ければ失敗させる
 describe("Sandbox（実際の Docker）", { skip: !hasDocker && !process.env.CI ? "Docker がありません" : false }, () => {
@@ -108,6 +133,7 @@ describe("Sandbox（実際の Docker）", { skip: !hasDocker && !process.env.CI 
       if (v.length) sh("docker", ["volume", "rm", ...v]);
     }
     for (const c of caches) spawnSync("docker", ["volume", "rm", c], { stdio: "ignore" });
+    spawnSync("docker", ["rmi", FAKE_IMAGE], { stdio: "ignore" });
   });
 
   function prepare(over: Record<string, unknown> = {}) {
@@ -204,16 +230,122 @@ describe("Sandbox（実際の Docker）", { skip: !hasDocker && !process.env.CI 
     assert.equal(await cleanRun(p.req.outputDir), 0, "何も無くても失敗しない");
   });
 
-  it("run 全体: 準備ができたら、未実装の失敗で終わり、コンテナを残さない", async () => {
+  /** 偽の Claude で run 全体を実行する */
+  function prepareAnalysis(result: unknown, { code = 0, stack = {}, timeoutMs = 60_000 }: { code?: number; stack?: Record<string, unknown>; timeoutMs?: number } = {}) {
+    const p = prepare(stack);
+    execFileSync("docker", ["build", "-q", "-t", FAKE_IMAGE, "-"], { input: FAKE_DOCKERFILE });
+    writeFileSync(join(p.workdir, "spec.md"), "上限を付ける");
+    writeFileSync(join(p.workdir, "fake.json"), typeof result === "string" ? result : JSON.stringify(result));
+    writeFileSync(join(p.workdir, "fake-code"), String(code));
+    const flow = containerFlow({ stacksDir: join(p.root, "stacks"), onLine: () => {}, prepareImage: async () => FAKE_IMAGE, claudeTimeoutMs: timeoutMs });
+    return {
+      ...p,
+      run: (signal?: AbortSignal) => executeRun(p.req, { flow, signal }),
+      status: () => readStatus(p.req.outputDir)!,
+      got: (name: string) => readFileSync(join(p.workdir, `got-${name}`), "utf8"),
+      events: () => readFileSync(join(p.req.outputDir, "events.jsonl"), "utf8"),
+    };
+  }
+  const ok = (blockers: unknown) => ({ is_error: false, subtype: "success", structured_output: { blockers }, num_turns: 3, total_cost_usd: 0.01, modelUsage: { "claude-x": {} } });
+  const blocker = { id: "max", kind: "spec_ambiguity", question: "上限は?", evidence: "spec.md", impact: "作り直し", options: [{ label: "10", description: "十件" }] };
+
+  it("spec_analysis: 不明点があれば blocked で終わる。Claude には読む権限と、選んだ認証情報だけを渡す", async () => {
+    const p = prepareAnalysis(ok([blocker]), {
+      stack: { conventions: "conv.md", prompts: { spec_analysis: "p.md" }, setup: ["mkdir -p ~/.claude ~/.local/bin && echo '{}' > ~/.claude/settings.json; env > /work/setup-env"] },
+    });
+    writeFileSync(join(p.root, "stacks/s/conv.md"), "規約の本文");
+    writeFileSync(join(p.root, "stacks/s/p.md"), "独自の観点");
+    process.env.ANTHROPIC_API_KEY = "dummy-key-for-test";
+    try {
+      assert.equal(await p.run(), 40);
+    } finally {
+      delete process.env.ANTHROPIC_API_KEY;
+    }
+    const st = p.status();
+    assert.deepEqual([st.state, st.phase, st.blockers], ["blocked", "spec_analysis", [blocker]]);
+    assert.match(p.events(), /"type":"blocked","blockerIds":\["max"\]/);
+    assert.match(p.events(), /claude-x、3 ターン/);
+    assert.deepEqual(ids(p.key, "ps"), []);
+
+    const input = JSON.parse(p.got("input"));
+    assert.deepEqual([input.specText, input.conventions], ["上限を付ける", "規約の本文"]);
+    const args = p.got("args").split("\0");
+    const value = (name: string) => args[args.indexOf(name) + 1];
+    assert.equal(value("--tools"), "Read,Grep,Glob");
+    assert.equal(value("--permission-mode"), "dontAsk");
+    assert.equal(value("--setting-sources"), "");
+    assert.ok(args.includes("--safe-mode"));
+    assert.equal(value("--system-prompt"), specAnalysisPrompt("独自の観点"));
+    assert.equal(p.got("config"), "", "HOME の設定を使わない");
+    assert.match(p.got("env"), /^CLAUDE_CODE_OAUTH_TOKEN=dummy-token-for-test$/m);
+    assert.doesNotMatch(p.got("env"), /ANTHROPIC_API_KEY/);
+    assert.doesNotMatch(readFileSync(join(p.workdir, "setup-env"), "utf8"), /dummy-/, "setup には渡さない");
+  });
+
+  it("spec_analysis: 不明点が無ければ、未実装の失敗で終わり、コンテナを残さない", async () => {
+    const p = prepareAnalysis(ok([]));
+    assert.equal(await p.run(), 30);
+    assert.equal(p.status().error!.code, "NOT_IMPLEMENTED");
+    assert.match(p.events(), /"type":"phase_finished","phase":"spec_analysis","loop":0,"ok":true/);
+    assert.deepEqual(ids(p.key, "ps"), []);
+  });
+
+  it("spec_analysis: Claude の失敗を、再試行するものとしないものに分ける", async () => {
+    const apiError = (status: number, api_error?: string) => ({ is_error: true, subtype: "success", result: "理由", api_error_status: status, api_error });
+    const cases: [name: string, result: unknown, code: number, error: string, exit: number][] = [
+      ["利用枠", apiError(429, "usage_limit_reached"), 1, "CLAUDE_USAGE_LIMIT", 30],
+      ["認証", apiError(401), 1, "CLAUDE_AUTH_FAILED", 30],
+      ["残高など", apiError(400), 1, "CLAUDE_REQUEST_REJECTED", 30],
+      ["一時的な制限", apiError(429), 1, "CLAUDE_FAILED", 10],
+      ["混雑", apiError(529), 1, "CLAUDE_FAILED", 10],
+      ["JSON でない", "Segmentation fault", 139, "CLAUDE_FAILED", 10],
+      ["結果が無い", { is_error: false }, 0, "CLAUDE_OUTPUT_INVALID", 10],
+      ["形が違う", ok([{ ...blocker, kind: "unknown" }]), 0, "CLAUDE_OUTPUT_INVALID", 10],
+      ["id の重複", ok([blocker, blocker]), 0, "CLAUDE_OUTPUT_INVALID", 10],
+    ];
+    for (const [name, result, code, error, exit] of cases) {
+      const p = prepareAnalysis(result, { code });
+      assert.equal(await p.run(), exit, name);
+      assert.equal(p.status().error!.code, error, name);
+    }
+  });
+
+  it("spec_analysis: 時間切れなら再試行できる失敗、中断なら 130。どちらもコンテナを消す", async () => {
+    const slow = prepareAnalysis(ok([]), { timeoutMs: 3_000 });
+    writeFileSync(join(slow.workdir, "fake-hang"), "");
+    assert.equal(await slow.run(), 10);
+    assert.equal(slow.status().error!.code, "CLAUDE_TIMEOUT");
+    assert.deepEqual(ids(slow.key, "ps"), []);
+
+    const p = prepareAnalysis(ok([]));
+    writeFileSync(join(p.workdir, "fake-hang"), "");
+    const ac = new AbortController();
+    const done = p.run(ac.signal);
+    const deadline = Date.now() + 60_000;
+    while (!existsSync(join(p.workdir, "got-config")) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
+    ac.abort();
+    assert.equal(await done, 130);
+    assert.deepEqual(ids(p.key, "ps"), []);
+  });
+
+  it("認証情報か指示書が無ければ、コンテナを用意せずに終わる", async () => {
     const p = prepare();
     assert.equal(await executeRun(p.req, { flow: p.flow }), 30);
-    assert.equal(readStatus(p.req.outputDir)!.error!.code, "NOT_IMPLEMENTED");
-    assert.match(readFileSync(join(p.req.outputDir, "events.jsonl"), "utf8"), /コンテナの準備ができました/);
-    assert.deepEqual(ids(p.key, "ps"), []);
+    assert.equal(readStatus(p.req.outputDir)!.error!.code, "SPEC_INVALID");
+    const token = process.env.CLAUDE_CODE_OAUTH_TOKEN;
+    delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
+    try {
+      assert.equal(await executeRun(p.req, { flow: p.flow }), 30);
+    } finally {
+      process.env.CLAUDE_CODE_OAUTH_TOKEN = token;
+    }
+    assert.equal(readStatus(p.req.outputDir)!.error!.code, "AUTH_MISSING");
+    assert.deepEqual(ids(p.key, "volume"), []);
   });
 
   it("run 全体: setup の途中で中断すると、コンテナを消して 130 で終わる", async () => {
     const p = prepare({ setup: ["touch started; sleep 300"] });
+    writeFileSync(join(p.workdir, "spec.md"), "仕様");
     const ac = new AbortController();
     const done = executeRun(p.req, { flow: p.flow, signal: ac.signal });
     const deadline = Date.now() + 60_000;

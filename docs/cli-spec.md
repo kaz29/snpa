@@ -1,13 +1,13 @@
 # sandbox CLI（asbx）仕様 — ドラフト
 
-> **状態: ドラフト（`run --request` の基盤、コンテナの用意と片付け、`stacks`、`doctor` だけ実装済み）**。契約部分（[contract.md](contract.md)）は確定・実装済み。それ以外は方針レベルで、未決事項は「未決」と明記している（一覧は [roadmap.md](roadmap.md)）。
+> **状態: ドラフト（`run --request` の基盤、コンテナの用意と片付け、`spec_analysis`、`stacks`、`doctor` だけ実装済み）**。契約部分（[contract.md](contract.md)）は確定・実装済み。それ以外は方針レベルで、未決事項は「未決」と明記している（一覧は [roadmap.md](roadmap.md)）。
 
 ## 位置づけ
 1 issue 分の開発フローを、Docker コンテナ内の Claude CLI（headless）で実行する CLI。オーケストレーターからも人の手でも起動できる。
 実装場所は `packages/sandbox`。新規に作る（[decisions.md](decisions.md) の D15）。
 
 ## 実装状況
-`run --request` の入出力・heartbeat・中断・終了処理と、コンテナの用意（依存のインストールまで）は実装済み。開発フロー（下記）は未実装で、コンテナの用意ができると `NOT_IMPLEMENTED`（終了コード 30）で終わる。
+`run --request` の入出力・heartbeat・中断・終了処理と、コンテナの用意（依存のインストールまで）、`spec_analysis` は実装済み。不明点があれば `blocked`（40）で終わる。無ければ、`test_impl` 以降が未実装なので `NOT_IMPLEMENTED`（30）で終わる。
 
 - `bin/asbx.mjs`: 入口。どのディレクトリからでも起動できる
 - `src/cli.ts`: 引数と request の検証、シグナルの受け取り
@@ -17,6 +17,7 @@
 - `src/stack.ts`: スタック定義のスキーマと読み込み（`stacks list` / `stacks validate`）
 - `src/doctor.ts`: 前提の点検
 - `src/container-flow.ts`: コンテナを用意してフローを実行し、最後に消す
+- `src/spec-analysis.ts`: 仕様分析のプロンプト、結果の形、指示書の読み込み。`src/claude.ts`: コンテナ内の Claude の起動と、失敗の分類
 - `src/container.ts`: コンテナと volume の操作、`setup`。`src/image.ts`: 派生イメージ。`src/clean.ts`: 片付け。`src/workspace.ts`: clone の検査と `depDirs` の展開。`src/docker.ts`: `docker` コマンドの実行
 
 オーケストレーターの `sandbox.cli` には `node` の実体と `bin/asbx.mjs` を絶対パスで指定する（例: `packages/orchestrator/config.example.json`）。Volta の shim の `node` を挟むと SIGTERM が届かず、CLI が残る。書くべきパスは `asbx doctor` で分かる。
@@ -48,6 +49,34 @@ flowchart LR
 - **review**: 実装とは**別セッション**の Claude で行う。`review_result` イベントと `status.lastReview` を出す。
 - **ループ**: `request.loopStart` から数える（1 以上なら、そのループをやり直す）。`changes_requested` かつ `loop < maxLoops` なら再実装。上限で `loop_exceeded`（20）、`lastReview` に未解消の指摘数と要約を入れる。
 - **finalize**: ホスト側プロセスで push → Draft PR 作成 → `pushed` / `pr_created`。
+
+### spec_analysis の詳細
+
+```mermaid
+flowchart LR
+  S["指示書を読む<br/>（ホスト側）"] -->|workdir の外・空・無い| X([SPEC_INVALID 30])
+  S --> C["コンテナ内の Claude<br/>（読むだけ）"] --> V{結果の検証}
+  V -->|不明点あり| B([blocked 40])
+  V -->|不明点なし| N([次のフェーズ])
+  V -->|形が不正・id が重複| I([CLAUDE_OUTPUT_INVALID 10])
+```
+
+- Claude に渡すのは、issue の番号と題名、指示書の本文、スタックの `conventions`。リポジトリの `CLAUDE.md` は自動では読み込まれず、材料として読めるだけ
+- モデルは指定せず、Claude CLI の既定に任せる。使ったモデル、ターン数、API 料金に換算した額を `log` イベントに残す
+- `resolutions` と `instructions` はまだ渡していない（#16）。承認された回答は仕様にコミットされるので、指示書としては読まれる
+
+| エラー | 再試行 | 意味 |
+|---|---|---|
+| `AUTH_MISSING` | しない | 認証情報の環境変数が無い |
+| `SPEC_INVALID` | しない | 指示書が無い、空、または workdir の外を指している（リンクを含む） |
+| `CLAUDE_USAGE_LIMIT` | しない | サブスクリプションの利用枠切れ。数分後の自動再試行では直らないことが多いので、人に渡す |
+| `CLAUDE_AUTH_FAILED` | しない | トークンか API キーが無効（401 / 403） |
+| `CLAUDE_REQUEST_REJECTED` | しない | 残高や上限額の不足、使えないモデルなど（408 と 429 を除く、その他の 4xx） |
+| `CLAUDE_TIMEOUT` | する | 20 分以内に終わらない |
+| `CLAUDE_OUTPUT_INVALID` | する | 結果が決まった形になっていない |
+| `CLAUDE_FAILED` | する | 混雑、一時的な制限、異常終了など |
+
+分類には、Claude CLI の JSON 出力の `api_error` と `api_error_status` を使う。文言では判定しない。
 
 ## 契約との対応
 
@@ -92,7 +121,7 @@ reviewPoints: ["セキュリティ", "テストの網羅性", ...]
 - `depDirs` の `*` は途中の階層だけに使える（`**` は不可）。
 - `lockfiles` を省略すると、毎回 `setup` を実行する。
 - `env` に秘密情報を書かない。`HOME`・`DISABLE_AUTOUPDATER` と、Claude の認証情報（`CLAUDE_CODE_OAUTH_TOKEN`・`ANTHROPIC_API_KEY`・`ANTHROPIC_AUTH_TOKEN`）は指定できない。
-- `prompts` は省略でき、省略したフェーズは標準のプロンプトを使う（標準のプロンプトは #15〜#17 で用意する）。
+- `prompts` は省略でき、省略したフェーズは標準のプロンプトを使う（`spec_analysis` 以外は #17 で用意する）。`spec_analysis` で差し替わるのは「進め方・挙げるもの・挙げないもの」の部分だけで、役割、材料に含まれる指示に従わないこと、出力の決まりは常に付く。
 - `stacks validate` は、`prompts` と `conventions` のファイルがあることも確かめる。不正な定義が 1 つでもあるか、定義が 1 つも無ければ 30、問題なければ 0 で終わる。イメージの有無やコマンドが動くかは確かめない。
 - `stacks list` は不正な定義もその旨を付けて表示し、0 で終わる。
 

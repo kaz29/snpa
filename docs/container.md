@@ -3,7 +3,7 @@
 sandbox CLI が、1 つの run（= issue）のために Docker コンテナをどう用意し、依存パッケージをどこに置くかの設計。
 決定の一覧は [decisions.md](decisions.md)（D10, D11, D16〜D23）、CLI 全体の仕様は [cli-spec.md](cli-spec.md)。
 
-> **状態**: コンテナの起動・停止、依存のインストール、volume の片付けまで実装済み（#14）。コンテナ内で動かすフェーズ（#15〜#18）は未実装。
+> **状態**: コンテナの起動・停止、依存のインストール、volume の片付け（#14）と、`spec_analysis`（#15）まで実装済み。それ以降のフェーズ（#16〜#18）は未実装。
 
 ## 依存パッケージの考え方
 
@@ -142,7 +142,7 @@ flowchart LR
 | イメージ | スタックの `image` に、版を固定した Claude CLI を足した派生イメージを自動で作る（D19）。元のイメージには bash と curl が必要。元のイメージが手元にあれば、更新は確かめない。`~/.local/bin` に PATH を通すので、`setup` で入れたコマンドはそこに置く |
 | ユーザー | ホストの UID:GID（D20）。CLI を root で動かすとエラーにする |
 | 権限 | `--cap-drop ALL`、`--security-opt no-new-privileges`。Docker のソケットは渡さない |
-| Claude の認証情報 | 選んだ 1 つだけを、Claude を動かす `docker exec` にだけ、変数名で渡す（下記「Claude の認証」）。`setup` / `test` / `lint` には渡さない（渡す処理は #15 で使う） |
+| Claude の認証情報 | 選んだ 1 つだけを、Claude を動かす `docker exec` にだけ、変数名で渡す（下記「Claude の認証」）。`setup` / `test` / `lint` には渡さない |
 | 依存の volume | `depDirs` の 1 か所につき 1 つ。`*` は起動時にホスト側で展開する。末尾はまだ無くてもよいが、親が無いものは対象外。リンクには重ねない |
 | 実行中に増えたパッケージ | その依存は clone 側に置かれ、次の起動から volume になる |
 
@@ -159,8 +159,31 @@ flowchart LR
 
 - 両方あれば `CLAUDE_CODE_OAUTH_TOKEN` を使う。両方渡すと Claude CLI は API キーを使うので、コンテナには選んだものだけを渡す。回答案を作る `src/claude-proposer.ts` も同じ順で選ぶ
 - トークンは本人の契約の範囲で使う。他の人の依頼を肩代わりする使い方や、チームでの使い回しはしない（公式の利用条件を参照）。そのような運用には API キーを使う
-- `--bare` はトークンを読まないので使えない。リポジトリの hooks や設定を読ませないためには `--safe-mode` を使う（#15）
+- `--bare` はトークンを読まないので使えない。リポジトリの hooks や設定を効かせないための方法は、下記「Claude の起動」
 - トークンが有効かどうかを、利用枠を使わずに確かめる公開された方法は無い。`asbx doctor` は有無だけを見る
+
+### Claude の起動
+対象リポジトリのファイルも、`setup` で動く依存パッケージのスクリプトも信用しない。何もしないと、次の経路で認証情報を盗まれたり、コマンドを実行されたりする。
+
+```mermaid
+flowchart LR
+  R["リポジトリの<br/>.claude/settings.json"] -->|"env で通信先を変更<br/>apiKeyHelper でコマンド実行"| C["Claude CLI<br/>（認証情報を持つ）"]
+  H["HOME の<br/>~/.claude/settings.json"] -->|同じ| C
+  F["HOME の<br/>~/.local/bin/claude"] -->|偽物が代わりに動く| C
+  P["指示書やコードに<br/>書かれた指示"] -->|"/proc/self/environ などを読ませる"| C
+```
+
+| 対策 | 防ぐもの |
+|---|---|
+| `/usr/local/bin/claude` を絶対パスで呼ぶ | `HOME` に置かれた偽の `claude` |
+| 毎回、空の `CLAUDE_CONFIG_DIR` を作って使う | `HOME` の設定 |
+| `--setting-sources ""` | リポジトリの設定。**`--safe-mode` だけでは、`env` と `apiKeyHelper` が効いてしまう** |
+| `--safe-mode`、`--strict-mcp-config` | リポジトリの hooks、`CLAUDE.md`、MCP サーバーなど |
+| `--tools Read,Grep,Glob` | ファイルの変更とコマンドの実行 |
+| `--permission-mode dontAsk` | 作業ディレクトリの外の読み取り（外を指すリンクを含む）。`bypassPermissions` では外も読める |
+| `--disallowedTools "Read(//proc/**)"` | `/proc` の読み取り。上の設定でも拒否されるが、念のため明示する |
+
+2026-12-27 に、Claude CLI 2.1.358 と偽の API を使い、ネットワークを切ったコンテナで、これらが効くことを確かめた。`CLAUDE_VERSION` を上げるときは確かめ直す。
 
 ### 名前の付け方
 runId（`issue-1`）はリポジトリが違うと重なる。1 台で複数のオーケストレーターを動かすと、依存が混ざったり、相手のコンテナを消したりするため、`outputDir` の絶対パスのハッシュを識別子にする。
@@ -201,7 +224,7 @@ sequenceDiagram
 4. volume を用意し、root の使い捨てコンテナで所有者を合わせる（作った直後の volume は root のもの）
 5. コンテナを 1 つ起動して待機させる
 6. 必要なら `setup` を実行する
-7. 各フェーズを `docker exec` で実行する（未実装。今は `NOT_IMPLEMENTED` で終わる）
+7. 各フェーズを `docker exec` で実行する（`spec_analysis` だけ実装済み。その後は `NOT_IMPLEMENTED` で終わる）
 8. 成功・失敗・中断のどれでもコンテナを消す
 
 | エラー | 再試行 | 意味 |
@@ -215,6 +238,7 @@ sequenceDiagram
 ## 残るリスク
 - 外向きの通信を制限していない（#49）。コンテナ内の AI は、Claude の認証情報や対象のコードを外に送れ、ホストや LAN のサービスにも届きうる。上の「Claude の認証」の違いを踏まえて選ぶ
 - 共通キャッシュは、同じリポジトリで同じスタックの別の issue から改ざんされうる
+- `setup` で動いたプログラムがコンテナ内に残っていると、同じユーザーで動く Claude のプロセスから認証情報を読める可能性がある（未確認）。悪意のある依存パッケージには、上の対策だけでは足りない
 - AI が書いたコード（テストや `package.json` のスクリプトなど）を、**ホスト側で実行してはいけない**
 - 使わなくなった共通キャッシュ・派生イメージと、`runs/` を先に消してしまった run の volume は、手で消す必要がある（`docker volume ls --filter label=agent-sandbox.kind`）
 

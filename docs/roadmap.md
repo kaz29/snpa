@@ -1,6 +1,6 @@
 # ロードマップ（未決事項・既知の課題・残作業）
 
-最終更新: 2026-12-26。旧 `TODO.md` をここに統合した。完了したらチェックを付け、関連する設計書も更新すること。
+最終更新: 2026-12-27。旧 `TODO.md` をここに統合した。完了したらチェックを付け、関連する設計書も更新すること。
 残作業は GitHub Issues に起票済み（各項目末尾の `#N`）。M4 は必要になったら起票する。
 
 ## 未決事項（先に決める）
@@ -44,7 +44,7 @@
 仕様: [cli-spec.md](cli-spec.md)
 - [x] `run --request` の基盤: `RunRequest` で入力を検証し、`writeStatusAtomic` / `JsonlEventWriter` で出力。heartbeat、SIGTERM→130、秘密情報の除去。フローは未実装で、`NOT_IMPLEMENTED`（30）で終わる。コンテナの停止は #14 で中断の合図につなぐ (#12)
 - [x] スタック定義 `stacks/<name>/stack.yaml` のスキーマと `stacks list|validate` (#13)
-- [ ] spec_analysis: 不明点を検出したら `blocked`（40）と `blockers[]` (#15)
+- [x] spec_analysis: 不明点を検出したら `blocked`（40）と `blockers[]` (#15)。詳細は [cli-spec.md](cli-spec.md)「spec_analysis の詳細」
 - [ ] `resume`: `resolutions` を spec_analysis に注入し、承認済み仕様コミットから継続 (#16)
 - [ ] test_impl → prod_impl → review（別セッション）のループ、`review_result` / `lastReview`、上限で `loop_exceeded`（20） (#17)
 - [x] コンテナ実行: clone マウント、depDirs への volume 重ね掛け（ロックファイルハッシュで再インストール判定）、キャッシュ volume（D17）、UID/権限、issue クローズ時の volume 削除 (#14)。詳細は [container.md](container.md)

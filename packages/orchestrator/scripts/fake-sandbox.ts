@@ -1,6 +1,6 @@
 /**
  * テスト用の偽 agent.sandbox CLI。契約（request.json → status.json / events.jsonl / 終了コード）だけを実装する。
- * issue タイトルの [scenario] で挙動を切り替える: ok | loop | blocked | flaky | stall
+ * issue タイトルの [scenario] で挙動を切り替える: ok | loop | blocked | blocked_empty | cancelled | flaky | stall
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -75,6 +75,16 @@ switch (scenario) {
       lastReview: { verdict: "changes_requested", openFindings: 2, summary: "指摘が解消しない" },
     });
     process.exit(EXIT_CODES.loop_exceeded);
+    break;
+
+  case "cancelled":
+    writeStatus({ state: "cancelled", exitCode: EXIT_CODES.cancelled });
+    process.exit(EXIT_CODES.cancelled);
+    break;
+
+  case "blocked_empty": // 契約違反: blockers が空
+    writeStatus({ state: "blocked", exitCode: EXIT_CODES.blocked });
+    process.exit(EXIT_CODES.blocked);
     break;
 
   case "blocked":

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { describe, it } from "node:test";
@@ -9,6 +9,7 @@ import { Config } from "../src/orchestrator/config.js";
 import { GitOps } from "../src/orchestrator/git.js";
 import { Orchestrator } from "../src/orchestrator/orchestrator.js";
 import { ProcessRunner } from "../src/orchestrator/runner.js";
+import { loadState, saveState } from "../src/orchestrator/state.js";
 import { OrchestratorEvent } from "@agent-sandbox/common";
 import { FakeProposer, FakeTracker } from "./fakes.js";
 
@@ -233,5 +234,109 @@ describe("orchestrator e2e（実git・実プロセス・偽sandbox）", () => {
     orch2.recover();
     await settle(orch2);
     assert.deepEqual(s.tracker.labelsOf("20"), ["ai:review"]);
+  });
+
+  /** needs-human になった run が、再起動しても動かず、ready の付け直しで再開することを確かめる */
+  async function assertParkedUntilReady(s: ReturnType<typeof setup>, n: number) {
+    const id = String(n);
+    const state = () => loadState(s.config.runsRoot, `issue-${n}`)!;
+    assert.deepEqual(s.tracker.labelsOf(id), ["ai:needs-human"]);
+    assert.equal(state().status, "done");
+    const comments = s.tracker.comments.get(id)!.length;
+
+    const orch2 = s.make();
+    orch2.recover();
+    assert.equal(orch2.pendingRetries, 0, "再起動しても再開対象にならない");
+    await settle(orch2);
+    assert.deepEqual(s.tracker.labelsOf(id), ["ai:needs-human"]);
+    assert.equal(s.tracker.comments.get(id)!.length, comments);
+
+    s.tracker.issues.get(id)!.title = "[ok]"; // 人が対応した想定
+    s.tracker.humanLabels(id, "ai:ready", "kaz29");
+    await settle(orch2);
+    assert.deepEqual(s.tracker.labelsOf(id), ["ai:review"]);
+  }
+
+  it("cancelled で needs-human にした run は再起動しても再開しない（K3）", T, async () => {
+    const s = setup();
+    s.tracker.add({ number: 30, title: "[cancelled]", body, labels: ["ai:ready"] });
+    await settle(s.orch);
+    assert.match(s.tracker.lastComment("30")!.body, /中断/);
+    await assertParkedUntilReady(s, 30);
+  });
+
+  it("ブロッカーの内容が空で needs-human にした run は再起動しても再開しない（K3）", T, async () => {
+    const s = setup();
+    s.tracker.add({ number: 31, title: "[blocked_empty]", body, labels: ["ai:ready"] });
+    await settle(s.orch);
+    assert.match(s.tracker.lastComment("31")!.body, /ブロッカーの内容がありません/);
+    await assertParkedUntilReady(s, 31);
+  });
+
+  it("提案の作成に失敗して needs-human にした run は再起動しても再開しない（K3）", T, async () => {
+    const s = setup();
+    s.proposer.propose = async () => {
+      throw new Error("proposer down");
+    };
+    s.tracker.add({ number: 32, title: "[blocked]", body, labels: ["ai:ready"] });
+    await settle(s.orch);
+    assert.match(s.tracker.lastComment("32")!.body, /proposer down/);
+    await assertParkedUntilReady(s, 32);
+  });
+
+  it("承認の反映後、起動に失敗して needs-human にした run は再起動しても再開しない（K3）", T, async () => {
+    const s = setup();
+    s.tracker.add({ number: 33, title: "[blocked]", body, labels: ["ai:ready"] });
+    await settle(s.orch);
+    s.tracker.failNext("setLabels", 1); // startRun のラベル変更（state は running で保存済み）
+    s.tracker.humanLabels("33", "ai:approved", "kaz29");
+    await settle(s.orch);
+    assert.match(s.tracker.lastComment("33")!.body, /承認内容の反映に失敗/);
+    assert.equal(loadState(s.config.runsRoot, "issue-33")!.resolutions.length, 1, "承認済みの回答は残る");
+    await assertParkedUntilReady(s, 33);
+  });
+
+  it("needs-human のラベル変更に失敗しても state は done になり、再起動後に伝え直す（K3）", T, async () => {
+    const s = setup();
+    s.tracker.add({ number: 34, title: "[cancelled]", body, labels: ["ai:ready"] });
+    await s.orch.tick();
+    s.tracker.failNext("setLabels", 1);
+    while (s.orch.runningCount > 0) {
+      await s.orch.tick();
+      await sleep(20);
+    }
+    assert.deepEqual(s.tracker.labelsOf("34"), ["ai:running"]); // 伝えられていない
+    assert.equal(loadState(s.config.runsRoot, "issue-34")!.status, "done");
+
+    const orch2 = s.make();
+    orch2.recover();
+    assert.equal(orch2.pendingRetries, 0);
+    await settle(orch2);
+    assert.match(s.tracker.lastComment("34")!.body, /中断/);
+    await assertParkedUntilReady(s, 34);
+  });
+
+  it("state が running のまま残っていても、needs-human の issue は再開しない（K3）", T, async () => {
+    const s = setup();
+    s.tracker.add({ number: 35, title: "[cancelled]", body, labels: ["ai:ready"] });
+    await settle(s.orch);
+    const state = loadState(s.config.runsRoot, "issue-35")!;
+    saveState(s.config.runsRoot, { ...state, status: "running" }); // 修正前の版が残した state の想定
+    const orch2 = s.make();
+    orch2.recover();
+    await settle(orch2);
+    await assertParkedUntilReady(s, 35);
+  });
+
+  it("事前点検の needs-human は、state が無くても壊れていても動く（K3）", T, async () => {
+    const s = setup();
+    mkdirSync(join(s.config.runsRoot, "issue-37"), { recursive: true });
+    writeFileSync(join(s.config.runsRoot, "issue-37", "state.json"), "{ broken");
+    for (const n of [36, 37]) s.tracker.add({ number: n, title: "[ok]", body: "説明だけ", labels: ["ai:ready"] });
+    await settle(s.orch);
+    for (const id of ["36", "37"]) {
+      assert.deepEqual(s.tracker.labelsOf(id), ["ai:needs-human"]);
+      assert.equal(s.tracker.comments.get(id)!.length, 1);
+    }
   });
 });

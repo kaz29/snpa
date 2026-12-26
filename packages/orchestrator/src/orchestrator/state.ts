@@ -20,6 +20,8 @@ export const RunStateFile = z.object({
   blockers: z.array(Blocker).default([]),
   /** 承認済みの解消内容。再開のたびに sandbox へ渡す。 */
   resolutions: z.array(Resolution).default([]),
+  /** needs-human への引き渡しで、まだトラッカーに伝えられていない理由。伝え終わったら消す。 */
+  pendingEscalation: z.string().optional(),
 });
 export type RunStateFile = z.infer<typeof RunStateFile>;
 

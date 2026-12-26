@@ -7,6 +7,18 @@ export class FakeTracker implements Tracker {
   comments = new Map<string, Comment[]>(); // issueId -> comments
   actorOf = new Map<string, string>(); // `${issueId}:${label}` -> login
   private nextCommentId = 1;
+  private failures = new Map<string, number>(); // メソッド名 -> 残りの失敗回数
+
+  /** 次の count 回の呼び出しを失敗させる（API の一時的な障害の再現） */
+  failNext(method: "getIssue" | "setLabels" | "addComment", count: number) {
+    this.failures.set(method, count);
+  }
+  private maybeFail(method: string) {
+    const left = this.failures.get(method) ?? 0;
+    if (left <= 0) return;
+    this.failures.set(method, left - 1);
+    throw new Error(`${method} failed`);
+  }
 
   add(partial: Partial<Issue> & { number: number }): Issue {
     const issue: Issue = {
@@ -26,11 +38,13 @@ export class FakeTracker implements Tracker {
     return [...this.issues.values()].filter((i) => i.state === "open" && i.labels.includes(label)).map((i) => ({ ...i, labels: [...i.labels] }));
   }
   async getIssue(id: string) {
+    this.maybeFail("getIssue");
     const i = this.issues.get(id);
     if (!i) throw new Error(`no issue ${id}`);
     return { ...i, labels: [...i.labels] };
   }
   async addComment(id: string, body: string) {
+    this.maybeFail("addComment");
     const c: Comment = { id: String(this.nextCommentId++), body, author: "bot", url: `https://example.test/issues/${id}#c${this.nextCommentId}` };
     this.comments.set(id, [...(this.comments.get(id) ?? []), c]);
     return c;
@@ -41,6 +55,7 @@ export class FakeTracker implements Tracker {
     return c;
   }
   async setLabels(id: string, change: { add?: string[]; remove?: string[] }) {
+    this.maybeFail("setLabels");
     const i = this.issues.get(id)!;
     i.labels = i.labels.filter((l) => !(change.remove ?? []).includes(l));
     for (const l of change.add ?? []) if (!i.labels.includes(l)) i.labels.push(l);

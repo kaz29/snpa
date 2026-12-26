@@ -98,6 +98,8 @@ issue の取得、`syncBranch`、起動（`startRun`）のどれかに失敗し�
 
 ## ブロッカー解消フロー
 
+> この節は現在の実装（issue コメント + `ai:approved`）の説明。`stops/` / `replies/` のファイルに置き換えることが決まっている（[human-loop.md](human-loop.md)）。
+
 ```mermaid
 sequenceDiagram
   participant S as sandbox

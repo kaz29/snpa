@@ -10,7 +10,7 @@
 | Q2 (#11) | 既存の社内 agent.sandbox CLI の実装言語と現状の入力形式 → `packages/sandbox` に取り込むか、別リポジトリのまま契約対応するか | M2 全体 | — |
 | Q3 (#14) | 依存 volume の単位 | sandbox コンテナ実行 | run=issue ごとの専用 volume + 全 run 共通のパッケージキャッシュ volume |
 | Q4 (#18) | `blocked` / ループ上限超過で止まるとき、積んだコミットを CLI が push するか | sandbox, 人の確認手順 | 常に push してから終了 |
-| Q5 (#3) | ループ回数のリセット/引き継ぎを request でどう表すか（K2） | 契約 | `RunRequest` に `resumeReason: "user_retry" \| "unblocked" \| "auto_retry"` か `loopStart` を追加 |
+| Q5 (#3) | ループ回数のリセット/引き継ぎを request でどう表すか（K2） | 契約 | `RunRequest` に `resumeReason: "user_retry" \| "unblocked" \| "auto_retry"` か `loopStart` を追加。人の進め方の指示（`replies/` の `instructions`、[human-loop.md](human-loop.md)）を渡す項目も同時に決める |
 
 ## 既知の課題（コード調査で判明）
 ✅ は対応済み（内容は当時の記録）。
@@ -21,12 +21,12 @@
 | K2 (#3) | `ai:ready` 付け直し（ループをリセット）と blocked 解消後（引き継ぐ）がどちらも `mode: "resume"` で、sandbox が区別できない。自動再試行時のループ扱いも未定義 | `schema.ts` RunRequest | Q5 で契約を拡張し、`fake-sandbox` と e2e に反映 |
 | K3 (#5) ✅ | `escalate`（needs-human）しても `state.json` の `status` が `running` のまま残るケースがある（cancelled、提案作成の失敗など）。再起動時に `recover()` が再開してしまう | `orchestrator.ts` handleExit / proposeBlockers | escalate 時に state を `done` にする。e2e を追加 |
 | K4 (#6) ✅ | 再試行可否の判定が common の `isRetryable`（不明なら不可）とオーケストレーター（不明なら可）で異なる | `orchestrator.ts` handleExit / `schema.ts` | どちらかに統一し、オーケストレーターは `isRetryable` を使う |
-| K5 (#25) | 提案コメント ID を `state.json` からしか復旧できない（`PROPOSAL_MARKER` は出力しているが未使用） | `proposal.ts` | issue コメントからマーカーで探す復旧処理 |
+| K5 (#25) | 提案コメント ID を `state.json` からしか復旧できない（`PROPOSAL_MARKER` は出力しているが未使用） | `proposal.ts` | [human-loop.md](human-loop.md) の実装でコメントを使わなくなるため、対応しない |
 | K6 (#7) ✅ | フィクスチャの runId（`gh-123-...`）とオーケストレーターの runId（`issue-123`）の形式が違う | `packages/common/fixtures` | 形式を決めてフィクスチャを揃える |
 | K7 (#24) | `preflight_blocked` イベントが未使用 | `schema.ts` | AI による事前点検（M3）で使う。不要なら削除 |
 | K8 ✅ | `GitHubTracker.listByLabel` / `getLabelActor` がページングしない（100 件まで）。**セキュリティ上の問題あり**: イベントは古い順に返るため、101 件以上の issue では `getLabelActor` が最新ではなく古い `ai:approved` の付与者を返す。承認者でない人が付けた approved が、過去の承認者の名前で通り、`Approved-by:` も偽られる | `adapters/github.ts` | Link ヘッダーを辿って最終ページまで取得し、最新の付与者を使う。101 件以上のケースのテストを追加 |
 | K9 ✅ | **セキュリティ**: issue 本文の `spec:` パスを検証せずに workDir と結合している。`../` で workDir の外を指せるため、ホスト上のファイルが提案 AI のプロンプトと公開の提案コメントに載り、承認時には `appendFileSync` でそのファイルに追記される | `orchestrator.ts`（spec 読み込み / 承認時の追記） | パスを解決して workDir 配下でなければ needs-human にする。[orchestrator.md](orchestrator.md) に制約を明記し、e2e を追加 |
-| K10 (#33) | run 終了時（succeeded / loop_exceeded / failed）のラベル・コメント更新に失敗すると、伝え直されず `ai:running` のまま残る | `orchestrator.ts` handleExit | needs-human の `pendingEscalation` と同様に、未送信の結果を state に残して伝え直す |
+| K10 (#33) | run 終了時（succeeded / loop_exceeded / failed）のラベル・コメント更新に失敗すると、伝え直されず `ai:running` のまま残る | `orchestrator.ts` handleExit | needs-human の `pendingEscalation` と同様に、未送信の結果を state に残して伝え直す。停止理由の記録は `stops/` が担う（[human-loop.md](human-loop.md)）が、ラベル等の再送は別に必要 |
 | K11 (#34) | JSON として壊れた `state.json` が 1 つあると `recover()` が例外になり起動できない。スキーマ不一致は黙って「state なし」扱いになる | `state.ts` loadState / listStates | 対象の run だけを止めて人に引き渡し、他の run は復旧する |
 
 ## マイルストーン
@@ -56,12 +56,13 @@
 - [ ] 契約適合テスト: e2e の `sandbox.command` を実 CLI に差し替えても通る (#20)
 
 ### M3: オーケストレーターの実運用化
-- [ ] `proposer` の実体（`claude -p` を呼ぶ Node ラッパー。入出力は `src/adapters/command-proposer.ts`） (#21)
+- [ ] 人とのやり取りを `stops/` / `replies/` に移す。スキーマ、停止の記録、回答の取り込み、コメント承認の廃止、e2e（[human-loop.md](human-loop.md)、未起票）
+- [ ] `proposer` の実体（`claude -p` を呼ぶ Node ラッパー。入出力は `src/adapters/command-proposer.ts`。結果はオーケストレーターが `stops/<stopId>.draft.json` に保存する） (#21)
 - [ ] GitHub アダプタを実 API で検証（GHES は `repo.apiBase`） (#22)
 - [ ] 早期 Draft PR（ブランチ作成時に開く） (#23)
 - [ ] 事前点検の AI 化（現状は `spec:` 行・`stack:` ラベル・`blocked by #N` の規則ベース）。K7 (#24)
-- [ ] K5: 提案コメント ID のマーカーからの復旧 (#25)
-- [ ] 承認権限（`approvers`）の運用方針、`runs/` の保持期間と掃除 (#26, #27)
+- [ ] K5: 対応不要。上記の `stops/` / `replies/` への移行が済んだら #25 を閉じる (#25)
+- [ ] `approvers` の廃止（承認できるのは `runs/` に書ける人。[human-loop.md](human-loop.md)）、`runs/` の保持期間と掃除 (#26, #27)
 
 ### M4: 共通・運用（必要になったら）
 - [ ] 各パッケージの README を整備（設計の詳細は docs/ へリンク）

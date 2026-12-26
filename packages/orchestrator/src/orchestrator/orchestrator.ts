@@ -309,7 +309,7 @@ export class Orchestrator {
    * 失敗したら次の機会にやり直す。開き直された issue は、次の起動で依存を入れ直して続けられる。
    */
   private async cleanClosed(): Promise<void> {
-    if (!this.cfg.sandbox.cleanCommand || this.now().getTime() < this.nextCleanAt) return;
+    if (this.now().getTime() < this.nextCleanAt) return;
     this.nextCleanAt = this.now().getTime() + this.cfg.sandbox.cleanIntervalMs;
     for (const { runId, issueId, needsClean } of listStates(this.cfg.runsRoot).states) {
       if (this.stopping) return;

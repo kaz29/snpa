@@ -35,8 +35,8 @@ export interface SandboxRunner {
 const CLEAN_TIMEOUT_MS = 60_000;
 
 export interface RunnerOptions {
-  command: string[];
-  cleanCommand?: string[];
+  /** sandbox CLI の起動コマンド */
+  cli: string[];
   stallTimeoutMs: number;
   killGraceMs: number;
   monitorIntervalMs: number;
@@ -98,9 +98,8 @@ export class ProcessRunner implements SandboxRunner {
   }
 
   async clean(outputDir: string): Promise<void> {
-    if (!this.opts.cleanCommand) throw new Error("sandbox.cleanCommand が未設定です");
-    const [cmd, ...rest] = this.opts.cleanCommand;
-    await promisify(execFile)(cmd!, rest.map((a) => a.replaceAll("{outputDir}", outputDir)), { timeout: CLEAN_TIMEOUT_MS });
+    const [cmd, ...rest] = this.opts.cli;
+    await promisify(execFile)(cmd!, [...rest, "clean", "--output-dir", outputDir], { timeout: CLEAN_TIMEOUT_MS });
   }
 
   start(req: RunRequest): RunHandle {
@@ -110,10 +109,9 @@ export class ProcessRunner implements SandboxRunner {
 
     retireStatus(req.outputDir);
 
-    const [cmd, ...rest] = this.opts.command;
-    const args = rest.map((a) => a.replaceAll("{request}", requestPath));
+    const [cmd, ...rest] = this.opts.cli;
     const logFd = openSync(join(req.outputDir, "cli.log"), "a");
-    const child = spawn(cmd!, args, {
+    const child = spawn(cmd!, [...rest, "run", "--request", requestPath], {
       cwd: req.workdir,
       stdio: ["ignore", logFd, logFd],
       env: { ...process.env, AGENT_SANDBOX_RUN_ID: req.runId },

@@ -218,7 +218,6 @@ flowchart LR
 - 共通キャッシュ、派生イメージ、`runs/` のファイルは消さない（`runs/` の保持期間は #27）
 - 直近 2 分以内に heartbeat があれば、実行中とみなして消さない
 - 片付けた後に issue を開き直しても、依存を入れ直して続けられる。`HOME` に残っていた Claude のセッションは失われる
-- オーケストレーターから呼ぶには、設定の `sandbox.cleanCommand` が要る。無ければ何も消さない
 
 ## 参考
 - https://code.claude.com/docs/en/devcontainer （root での制約、自動更新の停止、資格情報の注意）

@@ -18,7 +18,7 @@
 - `src/container-flow.ts`: コンテナを用意してフローを実行し、最後に消す
 - `src/container.ts`: コンテナと volume の操作、`setup`。`src/image.ts`: 派生イメージ。`src/clean.ts`: 片付け。`src/workspace.ts`: clone の検査と `depDirs` の展開。`src/docker.ts`: `docker` コマンドの実行
 
-オーケストレーターの `sandbox.command` には `node` の実体と `bin/asbx.mjs` を絶対パスで指定する（例: `packages/orchestrator/config.example.json`）。Volta の shim の `node` を挟むと SIGTERM が届かず、CLI が残る。
+オーケストレーターの `sandbox.cli` には `node` の実体と `bin/asbx.mjs` を絶対パスで指定する（例: `packages/orchestrator/config.example.json`）。Volta の shim の `node` を挟むと SIGTERM が届かず、CLI が残る。
 
 ## コマンド
 
@@ -115,4 +115,4 @@ reviewPoints: ["セキュリティ", "テストの網羅性", ...]
 - `blocked` / `loop_exceeded` で止まるとき積んだコミットを push するかは**未決**（案: 常に push してから終了）。
 
 ## 受け入れ基準
-オーケストレーターの e2e（`packages/orchestrator/test/e2e.test.ts`）の `sandbox.command` を実 CLI に差し替えても通ること（契約適合テスト）。
+オーケストレーターの e2e（`packages/orchestrator/test/e2e.test.ts`）の `sandbox.cli` を実 CLI に差し替えても通ること（契約適合テスト）。

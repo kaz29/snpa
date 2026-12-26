@@ -138,7 +138,7 @@ describe("orchestrator e2e（実git・実プロセス・偽sandbox）", () => {
   it("無応答は強制終了され、再試行上限で ai:failed", T, async () => {
     const s = setup({
       maxRetries: 0,
-      sandbox: { command: [TSX, FAKE, "{request}"], stallTimeoutMs: 1_500, killGraceMs: 300, monitorIntervalMs: 50 },
+      sandbox: { cli: [TSX, FAKE], stallTimeoutMs: 1_500, killGraceMs: 300, monitorIntervalMs: 50 },
     });
     s.tracker.add({ number: 6, title: "[stall]", body, labels: ["ai:ready"] });
     await settle(s.orch);

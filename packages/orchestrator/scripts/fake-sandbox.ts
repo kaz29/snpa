@@ -4,10 +4,19 @@
  */
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { EXIT_CODES, JsonlEventWriter, RunEvent, RunRequest, SCHEMA_VERSION, Status, writeStatusAtomic } from "@agent-sandbox/common";
 
-const req = RunRequest.parse(JSON.parse(readFileSync(process.argv[2]!, "utf8")));
+const [command, option, path] = process.argv.slice(2);
+if (command === "clean" && option === "--output-dir") {
+  // 呼ばれたことを run のディレクトリに記録する。clean-fail があれば失敗する
+  const dir = dirname(path!);
+  appendFileSync(join(dir, "clean.log"), "clean\n");
+  process.exit(existsSync(join(dir, "clean-fail")) ? EXIT_CODES.failed_retryable : 0);
+}
+if (command !== "run" || option !== "--request") throw new Error(`想定外の引数: ${process.argv.slice(2).join(" ")}`);
+
+const req = RunRequest.parse(JSON.parse(readFileSync(path!, "utf8")));
 const scenario = /\[(\w+)\]/.exec(req.issue.title)?.[1] ?? "ok";
 const out = req.outputDir;
 mkdirSync(out, { recursive: true });

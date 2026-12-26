@@ -51,7 +51,7 @@
 - [ ] コンテナから外向きの通信を制限する (#49)
 - [ ] finalize（ホスト側）: push → Draft PR → `pushed` / `pr_created` (#18)
 - [ ] `run --spec ... --stack ...`（人用）、`status`、`doctor` (#19)
-- [ ] 契約適合テスト: e2e の `sandbox.command` を実 CLI に差し替えても通る (#20)
+- [ ] 契約適合テスト: e2e の `sandbox.cli` を実 CLI に差し替えても通る (#20)
 
 ### M3: オーケストレーターの実運用化
 - [x] 人とのやり取りを `stops/` / `replies/` / `receipts/` に移す。スキーマ、停止の記録、回答の取り込み、状態ラベルの再送（`pendingLabel`）、再起動時の復旧、旧 `state.json` が残っていれば起動時にエラーにする確認、コメント承認の廃止、e2e（停止の記録と回答の適用それぞれの途中で落ちた場合を含む）（[human-loop.md](human-loop.md)） (#37)
@@ -61,6 +61,7 @@
 - [ ] 事前点検の AI 化（現状は `spec:` 行・`stack:` ラベル・`blocked by #N` の規則ベース）。K7 (#24)
 - [x] K5: 対応不要。`stops/` / `replies/` に移行し、提案コメントを使わなくなった (#25)
 - [x] `approvers` の廃止。承認できるのは `runs/` に書ける人（[human-loop.md](human-loop.md)）。設定に残っていれば起動時にエラーにする (#26)
+- [ ] 起動前の点検（トークン、ラベル、`cloneUrl` など）。sandbox 側の前提は `asbx doctor`（#19） (#52)
 - [ ] `runs/` の保持期間と掃除 (#27)
 
 ### M4: 共通・運用（必要になったら）

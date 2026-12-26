@@ -97,7 +97,7 @@ describe("オーケストレーターの終了と再起動", { concurrency: true
   it("残った sandbox が SIGTERM で止まらなければ SIGKILL し、無関係なプロセスには触れない", T, async () => {
     const out = join(mkdtempSync(join(tmpdir(), "orphan-")), "out");
     mkdirSync(out);
-    const runner = new ProcessRunner({ command: ["x"], stallTimeoutMs: 1, killGraceMs: 300, monitorIntervalMs: 1 });
+    const runner = new ProcessRunner({ cli: ["x"], stallTimeoutMs: 1, killGraceMs: 300, monitorIntervalMs: 1 });
     assert.equal(runner.stopOrphan(out), false, "記録が無い");
 
     const hold = (...args: string[]) => {
@@ -138,11 +138,14 @@ describe("オーケストレーターの終了と再起動", { concurrency: true
 });
 
 describe("設定", () => {
-  const base = { repo: { owner: "o", name: "r", cloneUrl: "x" }, runsRoot: "./runs", sandbox: { command: ["cli", "{request}"] } };
+  const base = { repo: { owner: "o", name: "r", cloneUrl: "x" }, runsRoot: "./runs", sandbox: { cli: ["cli"] } };
   it("相対パスの runsRoot を絶対パスに直す（sandbox は別の場所で動くため）", () => {
     assert.equal(Config.parse(base).runsRoot, resolve("runs"));
   });
-  it("sandbox.command に {request} が無ければエラーにする", () => {
-    assert.match(Config.safeParse({ ...base, sandbox: { command: ["cli"] } }).error!.message, /\{request\}/);
+  it("廃止した sandbox.command と cleanCommand が残っていれば、書き換え方を示してエラーにする", () => {
+    for (const key of ["command", "cleanCommand"]) {
+      const { issues } = Config.safeParse({ ...base, sandbox: { cli: ["cli"], [key]: ["cli", "x"] } }).error!;
+      assert.match(issues.map((i) => i.message).join(), new RegExp(`sandbox\\.${key} は廃止しました。sandbox\\.cli に`));
+    }
   });
 });

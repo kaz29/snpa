@@ -1,12 +1,26 @@
 # 人とのやり取り（stops / replies）— ドラフト
 
-> **状態: ドラフト（スキーマとファイルの読み書きのみ実装済み）**。方針は決定済み（[decisions.md](decisions.md) D4・D8・D9）。オーケストレーターはまだこのファイルを使わず、issue コメントと `ai:approved` ラベルで動いている（[orchestrator.md](orchestrator.md)「ブロッカー解消フロー」）。
+> **状態: ドラフト（基本の流れは実装済み、失敗と再起動への対応は一部）**。方針は決定済み（[decisions.md](decisions.md) D4・D8・D9）。実装との差は「実装状況」を参照。それが無くなるまでは、偽 sandbox か試験用リポジトリでだけ使う。
 >
 > 形式の正は `packages/common/src/human-loop.ts`（zod）、読み書きは `human-loop-io.ts`。JSON Schema は `packages/common/jsonschema/`、サンプルは `packages/common/fixtures/`。
 
 ## 目的
 run が止まったときの質問・回答案・回答を、issue ではなくファイルでやり取りする。issue は依頼と結果だけを読める状態に保つ。
 将来の `factory inbox`（停止中の run の一覧）と `factory assist`（回答の作成支援）は、このファイルを読み書きする。
+
+## 実装状況
+停止の記録、回答の検証と適用、`ai:ready` での仕切り直し、コメント承認と `approvers` の廃止、旧 `state.json` の検出は、この文書のとおり動く。次の点はまだ仮の扱いで、#37 の 3 で仕上げる。
+
+| 項目 | 今の動作 |
+|---|---|
+| 状態ラベルのやり直しと `ai:ready` | 付いた時刻は見ない。反映するラベルが `ai:running` / `ai:blocked` なら `ai:ready` も外して更新し、それ以外なら `ai:ready` を優先して着手処理に任せる（実行中に付いたものでも仕切り直しになる） |
+| 反映に失敗した回答 | 未処理のまま残し、`retryBackoffMs` を空けてやり直す。回数の上限は無く、却下もしない。`spec:` がリポジトリの外を指すときだけは、直らないので却下する |
+| 反映済みの古い回答の訂正 | 「検証」の例外は扱わない。反映コミットの後、確定する前に新しい `resume` を書くと、仕様に両方が追記される |
+| 閉じた issue | `resume` は適用せず、未処理のまま残す。停止は閉じない。`abort` は適用する。自動再試行の前には確認しない |
+| 再起動時の復旧 | `lastClosed` からの補完（手順 1 の前半）と、`pendingLabel` のやり直し（手順 5）だけを行う。停止を書いた直後、`state.json` の更新前に落ちた run は再開する。その間に届いた回答は未処理のまま残し、次に止まったときに却下する |
+| 再試行を待つ間に付いた `ai:needs-human` | `pendingLabel` での区別はする。人が付けたものなら、停止を作らず `done` にする |
+
+`factory` コマンドができるまでは `packages/orchestrator/scripts/reply.ts` で回答する（[README](../packages/orchestrator/README.md)）。
 
 ## 前提
 - 回答するのは、`runs/` のあるマシンに入れる人だけとする。GitHub 上（スマホアプリなど）からの回答・承認はできない。
@@ -144,6 +158,7 @@ sequenceDiagram
 | `blocked` | `answers[]` が全件必要。ループ・再試行・提案の往復の回数を引き継いで再開 | 可 |
 | `loop_exceeded` / `failed` / `needs_human`（着手後） | `answers[]` は不要。3 つの回数をすべて 0 に戻して再開 | 可 |
 | 着手処理中の `needs_human`（spec / stack の不足、workspace の準備失敗） | 不可。issue などを直して `ai:ready` を付け直す | 可 |
+| `state.json` が無い・読めないための `needs_human` | 不可。ファイルを直して `ai:ready` を付け直す | 可 |
 
 - `resume` すると `ai:running` になる。
 - `abort` は sandbox を起動せずに run を終える。state があれば `done` にし、状態ラベル（`ai:*`）をすべて外す。issue は open のままにし、ブランチと `runs/` は残す。後から `ai:ready` を付ければ仕切り直せる。
@@ -154,12 +169,17 @@ sequenceDiagram
 次の順に行う。
 
 1. `stops/<stopId>.json` を書く
-2. `state.json` の `status` を `waiting_human`（現在の `awaiting_approval` を置き換える）、`currentStopId` をこの停止、`pendingLabel` を停止に対応するラベルにする。state がまだ無ければ省く
+2. `state.json` の `status` を `waiting_human`、`currentStopId` をこの停止、`pendingLabel` を停止に対応するラベルにする。state がまだ無ければ省く
 3. 状態ラベルを更新する（「状態ラベルの更新」）
 4. `blocked` なら回答案を作り、`stops/<stopId>.draft.json` を書く。失敗したらイベントに記録し、停止はそのまま残す
 
 - 有効な停止は、run で最後の 1 件だけ。新しい停止を書いたら、それより前の未解決の停止を `superseded` で閉じる。
-- 着手処理中の停止は、同じ `message` の未解決の停止があれば新しく作らない。ラベルの更新に失敗し続けても停止が増えないようにするため。
+- 着手処理中の停止と、`state.json` を読めないための停止（どちらも `abort` のみ）は、同じ `message` の未解決の停止があれば新しく作らない。ラベルの更新に失敗し続けても停止が増えないようにするため。
+- 新しい停止を作ったときは、停止の種類とファイルの場所だけを issue に 1 件コメントする。失敗してもやり直さない。
+- 停止を書き込めなかったときは回答を受け取れないので、`status` を `done` にし、ラベルだけを更新して `ai:ready` の付け直しを待つ。
+
+### 停止の記録が壊れているとき
+最後の停止を読めず `closed.json` も無ければ、壊れたファイルを残したまま `needs_human` の停止を作り直し、壊れたほうを `superseded` で閉じる。壊れた停止に届いていた回答は `rejected` になる。`state.json` があれば `resume` / `abort`、無いか読めなければ `abort` だけを使える。元が `blocked` でも質問は引き継がない。
 
 ## 状態ラベルの更新
 停止・再開・終了のどれでも、次のルールで更新する。
@@ -232,23 +252,21 @@ sequenceDiagram
 - 残っている: 確定点の後のラベルの更新漏れとみなし、再開する
 - 残っていない: 人が自動再試行を止めるために付けたとみなす。再開せず、`kind=needs_human` の停止を作る。人は `resume` / `abort` で回答できる
 
-現在の `startRetry` はこの区別をせずに `done` にするので、実装時に変える。
-
 ## issue に残すもの
 - 着手の指示（`ai:ready`）と状態ラベル
 - 完了時の PR リンク
-- 対応が必要になったときの短い通知（任意）。質問や回答案の本文は載せない
+- 対応が必要になったときの短い通知（停止の種類とファイルの場所）。質問や回答案の本文は載せない
 
 ## 承認の扱い
 `runs/` に書ける人は誰でも承認できる。`ai:approved` の付与者で確認する `approvers` は廃止し、設定に残っていれば起動時にエラーにする。アクセス制限はマシンとディレクトリの権限で行う。
 複数人での運用や別のマシンからの回答が必要になったら、この前提から見直す。
 
 ## 移行
-現在の実装（コメント + `ai:approved`）で承認待ちの run には `stops/` が無く、`awaiting_approval` は新しいスキーマに合わない。そのまま切り替えると、回答も中止もできず、`resolutions` も失われる。自動変換はせず、次のようにする。
+以前の版（コメント + `ai:approved`）で承認待ちの run には `stops/` が無く、`awaiting_approval` は新しいスキーマに合わない。そのまま切り替えると、回答も中止もできず、`resolutions` も失われる。自動変換はせず、次のようにする。
 
-1. 切り替える前に、現在の版で次の 2 つを無くす
+1. 切り替える前に、以前の版で次の 2 つを無くす
    - `status` が `awaiting_approval` の run: 承認して進めるか、`ai:blocked` を外して `ai:ready` を付ける
-     - issue が閉じている場合、現在の版は open の issue しか拾わないため、このままでは無くせない。続けるなら issue を開き直してから上のとおり処理する。続けないなら、オーケストレーターを止めて `runs/issue-<N>/` を `runs/` の外に移し、issue の状態ラベルを外す
-   - `pendingEscalation` が残っている run: 現在の版を動かし、issue に伝え終わるまで待つ
+     - issue が閉じている場合、以前の版は open の issue しか拾わないため、このままでは無くせない。続けるなら issue を開き直してから上のとおり処理する。続けないなら、オーケストレーターを止めて `runs/issue-<N>/` を `runs/` の外に移し、issue の状態ラベルを外す
+   - `pendingEscalation` が残っている run: 以前の版を動かし、issue に伝え終わるまで待つ
 2. 新しい版は、どちらかが残る `state.json` を見つけたら、対象の run をすべて示して起動時にエラーにする（閉じた issue の run も含む）。「state なし」として扱わない
-3. 現在の版で既に止まっている `done` の run には停止の記録が無いので、続けるときは `ai:ready` を付け直す
+3. 以前の版で既に止まっている `done` の run には停止の記録が無いので、続けるときは `ai:ready` を付け直す

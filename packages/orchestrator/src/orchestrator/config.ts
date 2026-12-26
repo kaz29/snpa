@@ -3,8 +3,7 @@ import { z } from "zod";
 export const Labels = z.object({
   ready: z.string().default("ai:ready"), // 人が付ける: 着手してよい
   running: z.string().default("ai:running"),
-  blocked: z.string().default("ai:blocked"), // 解消提案の承認待ち
-  approved: z.string().default("ai:approved"), // 人が付ける: 提案を承認
+  blocked: z.string().default("ai:blocked"), // ブロッカーへの回答待ち
   review: z.string().default("ai:review"), // PR完了・人のレビュー待ち
   loopExceeded: z.string().default("ai:loop-exceeded"), // 人判断待ち
   failed: z.string().default("ai:failed"),
@@ -40,8 +39,13 @@ export const Config = z.object({
   maxRetries: z.number().int().min(0).default(2),
   retryBackoffMs: z.number().int().min(0).default(60_000),
   maxProposalRounds: z.number().int().min(1).default(3),
-  /** 承認できる GitHub ユーザー。空なら制限なし。 */
-  approvers: z.array(z.string()).default([]),
+  /** 廃止。未知のキーは黙って捨てられるので、承認者を制限しているつもりのまま動かさないようエラーにする。 */
+  approvers: z
+    .undefined({
+      error:
+        "approvers は廃止しました。回答は runs/<runId>/replies/ のファイルで受け取るため、承認できる人は runs/ への書き込み権限で制限してください。設定から approvers を削除すると起動できます",
+    })
+    .optional(),
   git: z
     .object({
       userName: z.string().default("agent-orchestrator"),

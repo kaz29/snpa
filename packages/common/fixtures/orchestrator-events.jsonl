@@ -1,4 +1,6 @@
 {"schemaVersion":1,"runId":"issue-125","seq":0,"ts":"2026-12-12T12:59:00+09:00","type":"branch_created","branch":"ai/issue-125","baseSha":"a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2"}
-{"schemaVersion":1,"runId":"issue-125","seq":1,"ts":"2026-12-12T13:07:00+09:00","type":"proposal_posted","blockerIds":["b1"],"url":"https://github.com/example/repo/issues/125#issuecomment-1","round":1}
-{"schemaVersion":1,"runId":"issue-125","seq":2,"ts":"2026-12-12T13:30:00+09:00","type":"proposal_approved","blockerIds":["b1"],"approvedBy":"kaz29"}
-{"schemaVersion":1,"runId":"issue-125","seq":3,"ts":"2026-12-12T13:31:00+09:00","type":"resumed","fromSha":"9f8e7d6c5b4a"}
+{"schemaVersion":1,"runId":"issue-125","seq":1,"ts":"2026-12-12T13:06:30+09:00","type":"stop_recorded","stopId":"001","kind":"blocked"}
+{"schemaVersion":1,"runId":"issue-125","seq":2,"ts":"2026-12-12T13:07:00+09:00","type":"draft_written","stopId":"001","round":1}
+{"schemaVersion":1,"runId":"issue-125","seq":3,"ts":"2026-12-12T13:50:00+09:00","type":"reply_rejected","replyId":"001","stopId":"001","reason":"回答が空です: b1"}
+{"schemaVersion":1,"runId":"issue-125","seq":4,"ts":"2026-12-12T14:00:10+09:00","type":"reply_accepted","replyId":"002","stopId":"001","action":"resume","repliedBy":"kaz29"}
+{"schemaVersion":1,"runId":"issue-125","seq":5,"ts":"2026-12-12T14:00:11+09:00","type":"resumed","fromSha":"9f8e7d6c5b4a"}

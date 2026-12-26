@@ -1,0 +1,134 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { OrchestratorEvent, RunRequest, readReceipts, readStops, writeReply, type Stop } from "@agent-sandbox/common";
+import { Config } from "../src/orchestrator/config.js";
+import { GitOps } from "../src/orchestrator/git.js";
+import { Orchestrator } from "../src/orchestrator/orchestrator.js";
+import { ProcessRunner } from "../src/orchestrator/runner.js";
+import { loadState } from "../src/orchestrator/state.js";
+import { FakeProposer, FakeTracker } from "./fakes.js";
+
+/* e2e の共通処理（実 git・実プロセス・偽 sandbox） */
+
+const here = dirname(fileURLToPath(import.meta.url));
+export const TSX = resolve(here, "../node_modules/.bin/tsx");
+export const FAKE = resolve(here, "../scripts/fake-sandbox.ts");
+export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+export const sh = (cwd: string, ...a: string[]) => execFileSync("git", a, { cwd, encoding: "utf8" }).trim();
+
+/** syncBranch を指定した回数だけ失敗させたり、push の前後で止めたりできる GitOps */
+export class FlakyGit extends GitOps {
+  private left = 0;
+  private only = "";
+  failSync(count: number, only = "") {
+    this.left = count;
+    this.only = only;
+  }
+  /** push の前または後で止まったままにする（そこで落ちた想定） */
+  hangPush: "before" | "after" | null = null;
+  hung = false;
+  private hang() {
+    this.hung = true;
+    return new Promise<never>(() => {});
+  }
+  override async push(workdir: string, branch: string) {
+    if (this.hangPush === "before") return this.hang();
+    await super.push(workdir, branch);
+    if (this.hangPush === "after") return this.hang();
+  }
+  override async syncBranch(workdir: string, branch: string) {
+    if (this.left > 0 && branch.includes(this.only)) {
+      this.left--;
+      throw new Error("syncBranch failed");
+    }
+    return super.syncBranch(workdir, branch);
+  }
+}
+
+export function setup(over: Record<string, unknown> = {}, opts: { now?: () => Date; repo?: Record<string, unknown> } = {}) {
+  const root = mkdtempSync(join(tmpdir(), "orch-"));
+  const remote = join(root, "remote.git");
+  sh(root, "init", "--bare", "-b", "main", remote);
+  const seed = join(root, "seed");
+  sh(root, "clone", remote, seed);
+  execFileSync("mkdir", ["-p", join(seed, "docs/spec")]);
+  writeFileSync(join(seed, "docs/spec/x.md"), "# 仕様\n\nページングを実装する。\n");
+  sh(seed, "add", ".");
+  sh(seed, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "init");
+  sh(seed, "push", "origin", "HEAD:main");
+
+  const config = Config.parse({
+    repo: { owner: "o", name: "r", cloneUrl: remote, ...opts.repo },
+    runsRoot: join(root, "runs"),
+    sandbox: { command: [TSX, FAKE, "{request}"], stallTimeoutMs: 120_000, killGraceMs: 500, monitorIntervalMs: 50 },
+    defaultStack: "node",
+    retryBackoffMs: 10,
+    maxRetries: 1,
+    ...over,
+  });
+  const tracker = new FakeTracker();
+  const proposer = new FakeProposer();
+  const git = new FlakyGit(config.git);
+  const runner = new ProcessRunner(config.sandbox);
+  const make = () => new Orchestrator({ config, tracker, proposer, git, runner, now: opts.now });
+  const remoteFile = (ref: string, path: string) => execFileSync("git", ["--git-dir", remote, "show", `${ref}:${path}`], { encoding: "utf8" });
+  const remoteLog = (ref: string) => execFileSync("git", ["--git-dir", remote, "log", "--format=%B", ref], { encoding: "utf8" });
+  return { root, config, tracker, proposer, git, runner, orch: make(), make, remoteFile, remoteLog };
+}
+
+/** 静かになるまで tick を回す */
+export async function settle(orch: Orchestrator, timeoutMs = 40_000) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const n = await orch.tick();
+    if (n === 0 && orch.runningCount === 0 && orch.pendingRetries === 0) return;
+    if (Date.now() > deadline) throw new Error("settle timeout");
+    if (n === 0) await sleep(40);
+  }
+}
+
+export const body = "spec: docs/spec/x.md\n";
+export const T = { timeout: 90_000 };
+export type Setup = ReturnType<typeof setup>;
+
+/** 再試行だけを遅らせる（時刻を進めるまで起動しない）ための時計 */
+export const clock = () => {
+  const c = { ms: Date.now(), now: () => new Date(c.ms) };
+  return c;
+};
+
+export const dirOf = (s: Setup, n: number) => join(s.config.runsRoot, `issue-${n}`);
+export const stateOf = (s: Setup, n: number) => loadState(s.config.runsRoot, `issue-${n}`)!;
+export const requestOf = (s: Setup, n: number) => RunRequest.parse(JSON.parse(readFileSync(join(dirOf(s, n), "out", "request.json"), "utf8")));
+export const attemptsOf = (s: Setup, n: number) => Number(readFileSync(join(dirOf(s, n), "out", "attempt.txt"), "utf8"));
+export const eventsOf = (s: Setup, n: number) =>
+  readFileSync(join(dirOf(s, n), "orchestrator-events.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => OrchestratorEvent.parse(JSON.parse(l)));
+
+/** 最後の停止の内容 */
+export function lastStop(s: Setup, n: number): Stop {
+  const e = readStops(dirOf(s, n)).at(-1);
+  if (!e?.stop.ok) throw new Error(`no readable stop for issue-${n}`);
+  return e.stop.value;
+}
+/** 停止ごとの解決の理由（未解決なら null） */
+export const closings = (s: Setup, n: number) => readStops(dirOf(s, n)).map((e) => (e.closed ? (e.closed.ok ? e.closed.value.reason : "broken") : null));
+export const receiptOf = (s: Setup, n: number, replyId: string) => {
+  const r = readReceipts(dirOf(s, n)).find((x) => x.replyId === replyId)?.receipt;
+  return r?.ok ? r.value : null;
+};
+/** 人が回答を書く。省略時は、最後の停止の全ブロッカーに答えて resume する */
+export function reply(s: Setup, n: number, over: Partial<Parameters<typeof writeReply>[1]> = {}): string {
+  const stop = lastStop(s, n);
+  return writeReply(dirOf(s, n), {
+    runId: `issue-${n}`,
+    createdAt: new Date().toISOString(),
+    stopId: stop.stopId,
+    action: "resume",
+    answers: over.action === "abort" ? [] : stop.blockers.map((b) => ({ blockerId: b.id, answer: "最大50、既定10" })),
+    repliedBy: "kaz29",
+    ...over,
+  }).replyId;
+}

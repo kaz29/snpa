@@ -9,7 +9,7 @@ GITHUB_TOKEN=... pnpm --filter @agent-sandbox/orchestrator start <config.json>
 `main.ts` は config を検証し、依存（`GitHubTracker` / `CommandProposer` / `GitOps` / `ProcessRunner`）を組み立てて `recover()` → `tick()` を `pollIntervalMs` ごとに回す。SIGINT/SIGTERM で子プロセスを止め 3 秒後に終了（止めた run は次回起動時の `recover()` で再開）。
 
 ## Issue の書き方（人の入力）
-- 本文に `spec: <指示書のパス>` の行（`parseSpecPath`）。リポジトリ内の相対パスに限る。絶対パス、`..` でリポジトリの外に出るもの、`.git` 配下は needs-human（`isSafeSpecPath`）。読み書きの直前にも、シンボリックリンク（リンク切れを含む）経由で外を指していないかを realpath で確認する（`resolveSpecFile`）。外を指していれば提案 AI に渡さず needs-human
+- 本文に `spec: <指示書のパス>` の行（`parseSpecPath`）。リポジトリ内の相対パスに限る。絶対パス、`..` でリポジトリの外に出るもの、`.git` 配下は needs-human（`isSafeSpecPath`）。読み書きの直前にも、シンボリックリンク（リンク切れを含む）経由で外を指していないかを realpath で確認する（`resolveSpecFile`）。外を指していれば提案 AI に渡さず、回答も反映しない（回答を却下する）
 - ラベル `stack:<名前>`（無ければ `config.defaultStack`）
 - `blocked by #N`（N が open の間は着手しない。`parseDependencies`）
 - 着手させるときに `ai:ready` を付ける
@@ -17,10 +17,10 @@ GITHUB_TOKEN=... pnpm --filter @agent-sandbox/orchestrator start <config.json>
 ## tick の処理順
 1 回の `tick()` は次を順に実行し、何か処理した件数を返す（0 なら静か）。
 
-1. **flushEscalations**: 前回までに伝えられなかった needs-human を伝え直す（下記）。続けて、起動時に `state.json` を読めなかった run を引き渡す（`escalateUnreadableRuns`、「`state.json` を読めないとき」）。
+1. **flushLabels**: 前回までに反映できなかった状態ラベル（`pendingLabel`）をやり直す。続けて、起動時に `state.json` を読めなかった run を止める（`stopUnreadableRuns`、「`state.json` を読めないとき」）。
 2. **drainFinished**: 終了した子プロセスの結果を振り分ける（`handleExit`）。shutdown で止めたもの（`cancelledByUs`）は何もしない。
-3. **startDueRetries**: 再試行待ちのうち時刻が来たものを `resume` で再起動（同時実行数の範囲内）。`ai:needs-human` が付いている issue は再開せず、state を `done` にする。起動の失敗も再試行として数える（下記）。
-4. **processApprovals**: `ai:blocked` かつ `ai:approved` の issue を承認処理する。
+3. **startDueRetries**: 再試行待ちのうち時刻が来たものを `resume` で再起動（同時実行数の範囲内）。`ai:needs-human` が付いていて `pendingLabel` が無い（= 人が付けた）issue は再開せず、state を `done` にする。起動の失敗も再試行として数える（下記）。
+4. **processReplies**: 全 run の `replies/` を見て、未処理の回答を適用または却下する。
 5. **dispatchReady**: `ai:ready` の issue を事前点検し、空きがあれば起動する。
 
 ## ラベル遷移
@@ -31,62 +31,67 @@ stateDiagram-v2
   ready --> running: 事前点検OK・起動
   ready --> needs_human: spec/stack 不足・workspace準備失敗
   running --> review: succeeded
+  running --> running: failed（再試行可。無応答も含む）
   running --> loop_exceeded: loop_exceeded
   running --> failed: failed（再試行不可、または再試行上限。無応答も含む）
-  running --> running: failed（再試行可。無応答も含む）
-  running --> blocked: blocked（回答案を投稿）
-  running --> needs_human: cancelled / 提案失敗 / 提案往復上限
-  running --> needs_human: 再試行の起動失敗が上限に到達
-  blocked --> needs_human: 承認内容の反映に失敗
-  blocked --> running: 人が回答を編集し approved（承認者チェックOK）
-  blocked --> blocked: 権限なし・回答空 → approved を外す
+  running --> blocked: blocked
+  running --> needs_human: cancelled / ブロッカーが空 / 起動失敗が上限に到達
+  blocked --> running: resume（全質問に回答）
+  loop_exceeded --> running: resume
+  failed --> running: resume
+  needs_human --> running: resume（着手処理中の停止を除く）
   loop_exceeded --> ready: 人が付け直す
   failed --> ready: 人が付け直す
   needs_human --> ready: 人が付け直す
+  blocked --> [*]: abort（他の停止も同じ。ラベルをすべて外す）
   review --> [*]
 ```
 
 `moveTo` は状態ラベルを常に 1 つに揃える（他の状態ラベルは外す）。ラベル名は `config.labels` で変更可能（既定は `ai:*`）。
 
-### needs-human への引き渡し（escalate）
-1. 既存の `state.json` があれば `status` を `done` にし、理由を `pendingEscalation` に書く。先に行うので、この後のラベル変更に失敗しても再起動時に run は再開されない
-2. ラベルを `ai:needs-human` にし、理由をコメントする。終わったら `pendingEscalation` を消す
-3. 2 に失敗したら、次の tick の `flushEscalations` でやり直す（再起動後は `recover()` が `pendingEscalation` を拾う。state がまだ無い run はメモリ上だけで持つ）。その間に人が `ai:ready` を付けていれば取りやめ、`dispatchReady` に任せる
+ラベルの更新は、先に `pendingLabel` を state に保存してから行い、反映できたら消す。失敗しても例外にせず、次の tick や再起動後に `flushLabels` でやり直す（state が無い run ではメモリ上だけに持つ）。残っている間は `dispatchReady` の対象にしない。やり直すときに `ai:ready` が付いていれば着手処理に任せるが、反映するラベルが `ai:running` / `ai:blocked` なら `ai:ready` も外して更新する。
 
-人が `ai:ready` を付け直すと、残っている state から **resume** する。
+### 停止の記録（recordStop）
+人の対応が要るときは、種類によらず次の順に行う。仕様は [human-loop.md](human-loop.md)「停止の記録」。
+
+1. `stops/<stopId>.json` を書く。前の未解決の停止は `superseded` で閉じる
+2. `state.json` があれば `status` を `waiting_human` にし、`currentStopId` と `pendingLabel` を保存する。先に行うので、この後のラベル変更に失敗しても再起動時に run は再開されない
+3. 状態ラベルを更新する
+4. 停止の種類とファイルの場所だけを issue にコメントする（失敗してもログだけ）
 
 ## run の内部状態（`state.json` / `RunStateFile`）
 
 | 項目 | 説明 |
 |---|---|
-| `status` | `running` / `retry_wait` / `awaiting_approval` / `done` |
+| `status` | `running` / `retry_wait` / `waiting_human` / `done` |
 | `retries`, `retryAt` | 再試行回数と次回時刻 |
 | `loopStart` | 次の起動で `request.loopStart` に渡すループ番号（[contract.md](contract.md)） |
-| `round` | ブロッカー提案の往復回数 |
-| `proposalCommentId` | 承認待ちの提案コメント |
-| `blockers` | 承認待ちのブロッカー |
+| `round` | 回答案を作った回数（往復の回数） |
+| `currentStopId` | 最後の停止 |
+| `lastClosed` | 最後に解決した停止と理由、適用した回答。`receipts/` と `closed.json` を書く前に落ちたとき、ここから補う |
+| `instructions` | 適用した回答の指示。次の停止・仕切り直し・終了で消す |
 | `resolutions` | 承認済み解消内容（累積し、再開のたびに request に入れる） |
-| `pendingEscalation` | トラッカーにまだ伝えられていない needs-human の理由 |
+| `pendingLabel` | issue にまだ反映できていない状態ラベル。`label: null` は「すべて外す」 |
 | `branch`, `baseSha`, `specPath`, `stack`, `issueId`, `issueNumber` | |
 
 ### `state.json` を読めないとき
-JSON の破損・スキーマ不一致・読み取り失敗は「state なし」と区別する（`loadState` が `StateUnreadableError` を投げる）。その run だけを needs-human に引き渡し、他の run は続ける。壊れたファイルは上書きせずに残し、場所と理由をコメントする。
+JSON の破損・スキーマ不一致・読み取り失敗は「state なし」と区別する（`loadState` が `StateUnreadableError` を投げる）。その run だけを `needs_human` の停止にし（回答は `abort` のみ）、他の run は続ける。壊れたファイルは上書きせずに残し、場所と理由を停止に書く。以下「引き渡す」はこの停止を作ること。
 
 | 見つけた時点 | 処理 |
 |---|---|
 | 起動時（`recover`） | ログに残し、次の tick で issue を確認する。open で `ai:running` か `ai:blocked` が付いていれば引き渡す。完了済みの issue への通知や、再起動のたびの重複コメントを避けるため、それ以外はログだけ。issue を取得できなければ次の tick でやり直す。`issue-<N>` 以外のディレクトリもログだけ |
 | 着手時 | 新規扱いにせず、workspace を準備する前に引き渡す |
-| 再試行時・承認時 | 引き渡す |
+| 再試行時・`resume` の適用時 | 引き渡す（届いていた回答は却下する） |
 | run の終了時 | 終了結果（あれば PR の URL も）を添えて引き渡す。`state.json` が無くなっていた場合も同じ |
 
 人がファイルを修復して `ai:ready` を付け直すと resume する。修復できなければ別の場所に移すと新規になる（`resolutions` は引き継がれない）。
 
 ## 着手（dispatchReady）
 1. `running` / 再試行待ちにある run、`ai:blocked` 併記の issue は除外
-2. 事前点検（規則ベース）: spec 行・stack が無い、または spec パスが不正（上記）なら needs-human。`blocked by #N` が open ならスキップ（ラベルは ready のまま）
+2. 事前点検（規則ベース）: spec 行・stack が無い、または spec パスが不正（上記）なら `needs_human` の停止。`blocked by #N` が open ならスキップ（ラベルは ready のまま）
 3. `GitOps.prepareWorkspace`: clone → fetch → 作業ブランチをリモートから再利用 or base から作って push
-4. 既存 state があれば（= 人が付け直した。読めない場合は 3 の前に needs-human）`syncBranch` で人の push を取り込み、`retries`・`round`・`loopStart` を 0 に戻して **resume**。無ければ `branch_created` を記録して **new**
-5. `startRun`: `RunRequest` を組み立て、state を `running` にし、ラベルを `ai:running` にして `ProcessRunner.start`
+4. 既存 state があれば（= 人が付け直した。読めない場合は 3 の前に needs-human）`syncBranch` で人の push を取り込み、`retries`・`round`・`loopStart` を 0 に戻して **resume**。無ければ `branch_created` を記録して **new**。未解決の停止があれば `restarted` で閉じる
+5. `prepareRun` で state を用意し、1 回で保存する。続けて `launch` がラベルを `ai:running` にし、`RunRequest` を組み立てて `ProcessRunner.start`。ラベルの更新に失敗しても起動する
 
 ## 終了時の振り分け（handleExit）
 状態の決定: 無応答で止めた → `failed`。`status.json` が `running` 以外 → その state。それ以外 → `stateFromExitCode`。
@@ -94,54 +99,35 @@ JSON の破損・スキーマ不一致・読み取り失敗は「state なし」
 | state | 処理 |
 |---|---|
 | succeeded | state `done`、`ai:review`、PR URL をコメント |
-| loop_exceeded | state `done`、`ai:loop-exceeded`、`lastReview` の要約とブランチをコメント |
-| blocked | 回答案の提案（下記） |
-| cancelled | state `done`、needs-human |
-| failed | 再試行可能なら `retry_wait`（バックオフ `retryBackoffMs × 2^(retries-1)`、上限 `maxRetries`）。不可なら `done` + `ai:failed` + 理由と `cli.log` の場所をコメント |
+| loop_exceeded | `loop_exceeded` の停止（`lastReview` の要約とブランチ） |
+| blocked | `blocked` の停止と回答案（下記） |
+| cancelled | `needs_human` の停止 |
+| failed | 再試行可能なら `retry_wait`（バックオフ `retryBackoffMs × 2^(retries-1)`、上限 `maxRetries`）。不可なら `failed` の停止（理由と `cli.log` の場所） |
 
 再試行可否: 無応答なら常に可。それ以外は common の `isRetryable`（終了コードが 30 でなく、`status.error.retryable` が `false` でなければ可。不明なら可）。
 
 ### 再試行の起動に失敗したとき（startDueRetries）
-issue の取得、`syncBranch`、起動（`startRun`）のどれかに失敗したら、これも 1 回の再試行として `retries` に数え、同じバックオフで `retry_wait` に戻す。`retries` が `maxRetries` に達していれば needs-human に引き渡す。`recover()` で拾った run も同じ。1 件の失敗で他の run の処理は止めない。
+issue の取得、`syncBranch`、起動（`launch`）のどれかに失敗したら、これも 1 回の再試行として `retries` に数え、同じバックオフで `retry_wait` に戻す。`retries` が `maxRetries` に達していれば `needs_human` の停止にする。`recover()` で拾った run と、着手時・回答の適用後の起動も同じ。1 件の失敗で他の run の処理は止めない。
 
 ## 無応答検知（ProcessRunner）
 - `monitorIntervalMs`（既定 1 秒）ごとに `out/status.json` と `out/events.jsonl` の mtime を見て、最終更新から `stallTimeoutMs`（既定 5 分）経過で SIGTERM、`killGraceMs`（既定 10 秒）後に SIGKILL。
 - 起動前に前回の `status.json` を `status.prev.json` へ退避する（前回の最終状態を誤読しないため）。
 - 子プロセスの stdout/stderr は `out/cli.log` に追記。環境変数 `AGENT_SANDBOX_RUN_ID` を渡す。
 
-## ブロッカー解消フロー
+## 停止と回答
+形式と規則は [human-loop.md](human-loop.md)。ここでは実装の入口だけを示す。
 
-> この節は現在の実装（issue コメント + `ai:approved`）の説明。`stops/` / `replies/` のファイルに置き換えることが決まっている（[human-loop.md](human-loop.md)）。
-
-```mermaid
-sequenceDiagram
-  participant S as sandbox
-  participant O as orchestrator
-  participant P as proposer
-  participant H as 人
-  participant G as GitHub
-  S->>O: exit 40 + status.blockers[]
-  O->>P: { issue, blockers, specText }
-  P-->>O: [{ blockerId, answer, rationale }]
-  O->>G: 提案コメント投稿・ai:blocked
-  H->>G: コメントの ~~~answer を編集し ai:approved
-  O->>G: ラベル付与者を確認（approvers）
-  O->>O: 回答を読み戻し（空があれば差し戻し）
-  O->>G: 仕様に「確定事項」追記 → commit (docs(spec), Approved-by) → push
-  O->>S: resume（resolutions 付き）
-```
-
-- **提案**（`proposeBlockers`）: `round + 1 > maxProposalRounds` なら `proposal_round_limit` を記録し needs-human。proposer に指示書本文を渡して回答案を作り、`renderProposal` でコメントを投稿、state を `awaiting_approval` に。
-- **提案コメントの形式**: 先頭に `<!-- ai-orchestrator:proposal run=<runId> round=<n> -->`。ブロッカーごとに `### blocker:<id>`、質問・根拠・影響・選択肢・AI の見立て、`~~~answer` ブロック（人が編集する欄）。
-- **承認**（`processApprovals`）:
-  1. `approvers` が空でなければ、`ai:approved` を最後に付けたユーザー（`getLabelActor`）が含まれるか確認。含まれなければラベルを外してコメント
-  2. `parseAnswers` でコメントの最新本文から回答を読む。空の回答があればラベルを外して差し戻し
-  3. `syncBranch` → 仕様ファイル末尾に `renderSpecAddendum`（`## 確定事項（Issue #N / 承認: X）`）を追記 → `docs(spec): resolve blockers for issue #N` + `Approved-by:` / `AI-Proposed: true` でコミット → push
-  4. `resolutions` に追加し、`proposal_approved` / `resumed` を記録して **resume** で再起動
-  5. 3〜4 の途中で失敗したら state を `done` にして needs-human
+- **ブロッカーと回答案**（`stopBlocked`）: 停止を記録してから、proposer に指示書本文を渡して回答案を作り、`stops/<stopId>.draft.json` に書く。失敗しても、`spec:` が外を指していても `blocked` のまま残し、人が回答できるようにする。`round + 1 > maxProposalRounds` なら `proposal_round_limit` を記録し、回答案を作らない
+- **検証**（`replies.ts` の `judgeReplies`）: 停止・回答・処理結果から「適用する 1 件」と「却下するものと理由」を返す。副作用は無い。`scripts/reply.ts` も書き込む前に同じ `checkReply` を使う
+- **適用**（`processReplies`）:
+  1. `blocked` の `resume` なら、前回の途中で残ったものを捨て（`discardReplyLeftovers`）、`syncBranch` の後、`Reply-Key: <停止の uid>/<replyId>` のコミットを探す。無ければ仕様に `renderSpecAddendum`（`## 確定事項（Issue #N / 承認: X）`）を追記し、`Approved-by:` / `AI-Proposed: true` / `Reply-Key:` を付けてコミット・push する。それ以外の `resume` は `syncBranch` だけ
+  2. `state.json` を 1 回で更新する（確定点）
+  3. `receipts/` と `closed.json` を書き、ラベルを更新して起動する
 
 ## 再起動復旧（recover）
-`listStates` で全 `state.json` を読み（読めないものは分けて扱い、他の run の復旧を止めない。上記）、`running`（プロセスは失われている）は即時、`retry_wait` は `retryAt` で再試行キューに積む。`awaiting_approval` はラベルで拾われるので何もしない。`done` は再開しない（`pendingEscalation` が残っていれば needs-human を伝え直すだけ）。
+`listStates` で全 `state.json` を読み（読めないものは分けて扱い、他の run の復旧を止めない。上記）、`running`（プロセスは失われている）は即時、`retry_wait` は `retryAt` で再試行キューに積む。`waiting_human` と `done` は再開しない。`status` によらず、`lastClosed` から `receipts/` と `closed.json` の不足を補い、`pendingLabel` のやり直しを予約する。
+
+以前の版（コメントでの承認）で処理中だった state（`awaiting_approval` か `pendingEscalation`）が 1 つでもあれば、対象をすべて示して起動時にエラーで終了する（[human-loop.md](human-loop.md)「移行」）。
 
 ## 設定（`Config`）
 
@@ -162,13 +148,13 @@ sequenceDiagram
 | `maxLoops` | 5 | request.maxLoops |
 | `maxRetries` / `retryBackoffMs` | 2 / 60000 | |
 | `maxProposalRounds` | 3 | |
-| `approvers` | `[]`（制限なし） | |
+| `approvers` | — | 廃止。残っていれば起動時にエラー |
 | `git.userName` / `userEmail` | `agent-orchestrator` / `agent-orchestrator@localhost` | 仕様コミットの作者 |
 
 例: `packages/orchestrator/config.example.json`
 
 ## 差し替え可能なポート（`ports.ts`）
-- `Tracker`: `listByLabel` / `getIssue` / `addComment` / `getComment` / `setLabels` / `getLabelActor`。実装は `GitHubTracker`（REST、モック fetch でのみ検証）。一覧系（`listByLabel` / `getLabelActor` のイベント）は Link ヘッダーの `rel="next"` を辿って全ページ取得する。イベントは古い順なので、1 ページ目だけでは最新の付与者を取れない。100 ページを超えたとき、または API と別オリジンの URL を指されたときは例外にする（トークンを外に送らない）
+- `Tracker`: `listByLabel` / `getIssue` / `addComment` / `setLabels`。実装は `GitHubTracker`（REST、モック fetch でのみ検証）。一覧系（`listByLabel` / `getLabelActor` のイベント）は Link ヘッダーの `rel="next"` を辿って全ページ取得する。イベントは古い順なので、1 ページ目だけでは最新の付与者を取れない。100 ページを超えたとき、または API と別オリジンの URL を指されたときは例外にする（トークンを外に送らない）
 - `Proposer`: `propose({ issue, blockers, specText }) → BlockerProposal[]`。実装は `CommandProposer`（外部コマンド）。
   - 同梱のコマンド `src/claude-proposer.ts` は、ホストの `claude -p` で回答案を作る。認証はホストの `claude` のログイン状態や環境変数に従う。`command` の相対パスは `packages/orchestrator`（`pnpm ... start` の実行場所）から見たもの
   - 引数: `--model <名前>`（任意）、`--timeout-ms <ms>`（既定 240000。`proposer.timeoutMs` より短くする。先に外側で止めると `claude` のプロセスが残る）、`--claude-bin <パス>`（既定 `claude`）
@@ -177,7 +163,11 @@ sequenceDiagram
 - `SandboxRunner`: `start(req) → RunHandle`。実装は `ProcessRunner`。
 
 ## テスト
-- `test/unit.test.ts`: 提案コメントの render/parse、issue 本文の解釈、spec パスの検証、GitHubTracker（モック fetch、ページング含む）
-- `test/e2e.test.ts`: 実 git（bare リポジトリ）・実プロセス・`fake-sandbox.ts`・`FakeTracker`/`FakeProposer` で、正常系、main 以外の baseBranch、ループ超過、ブロッカー承認（権限なし却下含む）、空回答、再試行、無応答、依存、spec 不足、spec パスの外部参照（`..` / `.git` / シンボリックリンク）、同時実行数、再起動復旧、needs-human にした run が再起動で再開しないこと、再試行の起動失敗、壊れた `state.json` を検証
+- `test/unit.test.ts`: 仕様への追記、`approvers` のエラー、旧 state の検出、issue 本文の解釈、spec パスの検証、GitHubTracker（モック fetch、ページング含む）
+- e2e は実 git（bare リポジトリ）・実プロセス・`fake-sandbox.ts`・`FakeTracker`/`FakeProposer` で動かす。共通処理は `test/helpers.ts`、ファイルごとに並列に実行する
+  - `test/e2e.test.ts`: 正常系、main 以外の baseBranch、ループ番号の引き継ぎ、再試行、無応答、依存、spec 不足、spec パスの外部参照、同時実行数
+  - `test/recovery.e2e.test.ts`: 止めた run が再起動で再開しないこと、再試行の起動失敗、壊れた `state.json`
+  - `test/human-loop.e2e.test.ts`: 停止ごとの `resume` / `abort`、不正な回答、適用の途中で落ちた場合、ラベルの更新漏れ、壊れた停止、仕切り直し、`instructions`
+- `test/replies.test.ts`（回答の検証）、`test/git.test.ts`（反映コミットの検索と後始末）、`test/reply-script.test.ts`（`scripts/reply.ts`）
 - 偽 CLI は issue タイトルの `[ok|loop|blocked|blocked_empty|cancelled|flaky|crash|fatal10|stall|loop_blocked|loop_crash]` で挙動を切り替える
 - `test/claude-proposer.test.ts`: `claude -p` のラッパー（偽の `claude`。出力の検証、異常終了、タイムアウト、トークンを渡さないこと）

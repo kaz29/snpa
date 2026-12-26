@@ -5,7 +5,6 @@ import type { BlockerProposal, Comment, Issue, Proposer, Tracker } from "../src/
 export class FakeTracker implements Tracker {
   issues = new Map<string, Issue>();
   comments = new Map<string, Comment[]>(); // issueId -> comments
-  actorOf = new Map<string, string>(); // `${issueId}:${label}` -> login
   private nextCommentId = 1;
   private failures = new Map<string, number>(); // メソッド名 -> 残りの失敗回数
 
@@ -49,31 +48,17 @@ export class FakeTracker implements Tracker {
     this.comments.set(id, [...(this.comments.get(id) ?? []), c]);
     return c;
   }
-  async getComment(id: string, commentId: string) {
-    const c = (this.comments.get(id) ?? []).find((x) => x.id === commentId);
-    if (!c) throw new Error(`no comment ${commentId}`);
-    return c;
-  }
   async setLabels(id: string, change: { add?: string[]; remove?: string[] }) {
     this.maybeFail("setLabels");
     const i = this.issues.get(id)!;
     i.labels = i.labels.filter((l) => !(change.remove ?? []).includes(l));
     for (const l of change.add ?? []) if (!i.labels.includes(l)) i.labels.push(l);
   }
-  async getLabelActor(id: string, label: string) {
-    return this.actorOf.get(`${id}:${label}`) ?? null;
-  }
 
   // --- テスト用の「人の操作」 ---
-  humanLabels(id: string, label: string, actor: string) {
+  humanLabels(id: string, label: string) {
     const i = this.issues.get(id)!;
     if (!i.labels.includes(label)) i.labels.push(label);
-    this.actorOf.set(`${id}:${label}`, actor);
-  }
-  humanEditsLastComment(id: string, edit: (body: string) => string) {
-    const list = this.comments.get(id)!;
-    const last = list[list.length - 1]!;
-    last.body = edit(last.body);
   }
   lastComment(id: string) {
     return (this.comments.get(id) ?? []).at(-1);

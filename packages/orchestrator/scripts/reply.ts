@@ -1,0 +1,129 @@
+/**
+ * 停止の一覧表示と回答の書き込み（`factory` コマンドができるまでの代わり）。
+ * stops/ と receipts/ を読み、replies/ に書くだけで、オーケストレーターや GitHub には触れない。仕様: docs/human-loop.md
+ */
+import { userInfo } from "node:os";
+import { parseArgs } from "node:util";
+import { Reply, SCHEMA_VERSION, readReceipts, readReplies, readStops, writeReply, type StopEntry } from "@agent-sandbox/common";
+import { checkReply } from "../src/orchestrator/replies.js";
+import { listRunIds, runDir } from "../src/orchestrator/state.js";
+
+const USAGE = `usage:
+  reply.ts <runsRoot>                      未解決の停止と回答案を表示する
+  reply.ts <runsRoot> <runId> resume [...]  再開する
+  reply.ts <runsRoot> <runId> abort         中止する
+
+resume のオプション:
+  --use-draft                 AI の回答案をそのまま使う（--answer で上書きできる）
+  --answer <blockerId>=<回答>  質問ごとの回答（複数指定可）
+  --instructions <指示>        進め方の指示
+共通:
+  --by <名前>                 回答者（既定: OS のユーザー名）`;
+
+function fail(message: string): never {
+  console.error(message);
+  process.exit(1);
+}
+
+/** 未解決の停止。無ければ null */
+function openStop(dir: string): StopEntry | null {
+  const last = readStops(dir).at(-1);
+  return last && !last.closed ? last : null;
+}
+
+function show(runsRoot: string): void {
+  let found = false;
+  for (const runId of listRunIds(runsRoot)) {
+    const dir = runDir(runsRoot, runId);
+    const entry = openStop(dir);
+    if (!entry) continue;
+    found = true;
+    console.log(`== ${runId} / 停止 ${entry.stopId}`);
+    if (!entry.stop.ok) {
+      console.log(`停止の記録を読めません: ${entry.stop.error}\n`);
+      continue;
+    }
+    const { value: stop } = entry.stop;
+    console.log(`種類: ${stop.kind}（使える回答: ${stop.allowedActions.join(" / ")}）\n${stop.message}`);
+    const proposals = new Map((entry.draft?.ok ? entry.draft.value.proposals : []).map((p) => [p.blockerId, p]));
+    for (const b of stop.blockers) {
+      const p = proposals.get(b.id);
+      console.log(`\n[${b.id}] ${b.question}`);
+      if (b.evidence) console.log(`  根拠: ${b.evidence}`);
+      if (b.impact) console.log(`  影響: ${b.impact}`);
+      for (const o of b.options) console.log(`  選択肢: ${o.label} — ${o.description}`);
+      if (p) console.log(`  回答案（推測を含みます）: ${p.answer || "（なし）"}${p.rationale ? `\n  理由: ${p.rationale}` : ""}`);
+    }
+    // この停止への（停止を特定できないものも含む）最新の回答の状態
+    const latest = readReplies(dir).filter((r) => r.stopId === entry.stopId || r.stopId === null).at(-1);
+    if (latest) {
+      const receipt = readReceipts(dir).find((r) => r.replyId === latest.replyId)?.receipt;
+      const state = !receipt ? "未処理" : !receipt.ok ? "処理済み" : receipt.value.result === "rejected" ? `却下: ${receipt.value.reason}` : "適用済み";
+      console.log(`\n回答 ${latest.replyId}: ${state}`);
+    }
+    console.log("");
+  }
+  if (!found) console.log("未解決の停止はありません");
+}
+
+let args;
+try {
+  args = parseArgs({
+    allowPositionals: true,
+    options: {
+      "use-draft": { type: "boolean", default: false },
+      answer: { type: "string", multiple: true, default: [] },
+      instructions: { type: "string" },
+      by: { type: "string" },
+      help: { type: "boolean", short: "h", default: false },
+    },
+  });
+} catch (e) {
+  fail(`${(e as Error).message}\n\n${USAGE}`);
+}
+const { values, positionals } = args;
+const [runsRoot, runId, action, ...extra] = positionals;
+if (values.help) {
+  console.log(USAGE);
+  process.exit(0);
+}
+if (!runsRoot || extra.length) fail(USAGE);
+if (!runId) {
+  show(runsRoot);
+  process.exit(0);
+}
+if (action !== "resume" && action !== "abort") fail(USAGE);
+if (!listRunIds(runsRoot).includes(runId)) fail(`run がありません: ${runId}`);
+if (action === "abort" && (values["use-draft"] || values.answer.length || values.instructions)) fail("abort に回答や指示は付けられません");
+
+const dir = runDir(runsRoot, runId);
+const entry = openStop(dir);
+if (!entry) fail(`${runId} に未解決の停止はありません`);
+if (!entry.stop.ok) fail(`停止 ${entry.stopId} の記録を読めません: ${entry.stop.error}`);
+
+const answers = new Map<string, string>();
+if (values["use-draft"]) {
+  if (!entry.draft?.ok) fail("回答案がありません。--answer で回答してください");
+  for (const p of entry.draft.value.proposals) answers.set(p.blockerId, p.answer);
+}
+for (const a of values.answer) {
+  const i = a.indexOf("=");
+  if (i <= 0) fail(`--answer は <blockerId>=<回答> の形で指定してください: ${a}`);
+  answers.set(a.slice(0, i), a.slice(i + 1));
+}
+const input = {
+  runId,
+  createdAt: new Date().toISOString(),
+  stopId: entry.stopId,
+  action,
+  answers: [...answers].map(([blockerId, answer]) => ({ blockerId, answer })),
+  instructions: values.instructions,
+  repliedBy: values.by ?? userInfo().username,
+} as const;
+// 却下されると分かっているものは、書く前に止める
+const parsed = Reply.safeParse({ ...input, schemaVersion: SCHEMA_VERSION });
+if (!parsed.success) fail(`回答の形式が不正です: ${parsed.error.issues.map((i) => i.message).join(" / ")}`);
+const problem = checkReply(entry.stop.value, parsed.data);
+if (problem) fail(problem);
+const { replyId } = writeReply(dir, input);
+console.log(`${runId}/replies/${replyId}.json を書きました（${action}）。次のポーリングで処理されます`);

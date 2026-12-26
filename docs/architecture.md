@@ -17,7 +17,7 @@ flowchart LR
   end
   subgraph Host["ホスト"]
     O[orchestrator<br/>packages/orchestrator]
-    P[proposer<br/>claude -p ラッパー ※未実装]
+    P[proposer<br/>claude -p ラッパー]
     S[sandbox CLI<br/>packages/sandbox ※未実装]
     FS[(runs/&lt;runId&gt;/<br/>state.json / work / out)]
   end
@@ -41,9 +41,9 @@ flowchart LR
 | コンポーネント | 場所 | 責務 | 状態 |
 |---|---|---|---|
 | common | `packages/common` | 契約スキーマ（zod）、JSON Schema、I/O ヘルパ、フィクスチャ | 実装済み |
-| orchestrator | `packages/orchestrator` | Issue のポーリング、workspace/ブランチ準備、sandbox 起動・監視、結果に応じたラベル遷移、ブロッカー提案→承認→再開 | 実装済み（実 GitHub 未検証） |
+| orchestrator | `packages/orchestrator` | Issue のポーリング、workspace/ブランチ準備、sandbox 起動・監視、結果に応じたラベル遷移、停止の記録と回答による再開 | 実装済み（実 GitHub 未検証） |
 | sandbox CLI | `packages/sandbox`（予定） | 1 issue 分の開発フロー実行（コンテナ内 Claude）、push・PR 作成 | 未実装（[cli-spec.md](cli-spec.md)） |
-| proposer | 未定（外部コマンド） | ブロッカーへの回答案生成（`claude -p`） | 未実装（I/F のみ） |
+| proposer | `packages/orchestrator/src/claude-proposer.ts`（外部コマンド） | ブロッカーへの回答案生成（`claude -p`） | 実装済み |
 
 ## 境界（疎結合の原則）
 オーケストレーターと sandbox は **CLI 境界のみ**で繋がる。互いのコードを import しない。共有するのは `@agent-sandbox/common` の契約だけ。
@@ -59,7 +59,7 @@ DB は持たない。現在の実装では、状態は次の 2 か所だけに�
 - **トラッカーのラベル**（`ai:ready` / `ai:running` / `ai:blocked` …）: 人とのインターフェース。人はラベルで指示する。
 - **`runs/<runId>/state.json`**: オーケストレーター内部の進行状態（再試行回数、提案の往復回数、承認済み解消内容など）。再起動時の復旧に使う。
 
-今後、人とのやり取りは issue コメントから `runs/<runId>/` の `stops/`・`receipts/`（agent → factory）と `replies/`（factory → agent）に移す（D4・D8、未実装）。詳細は [human-loop.md](human-loop.md)。
+人とのやり取りは `runs/<runId>/` の `stops/`・`receipts/`（agent → factory）と `replies/`（factory → agent）で行い、issue には種類と場所だけを知らせる（D4・D8）。詳細は [human-loop.md](human-loop.md)。
 
 ## ディレクトリ構成（実行時）
 
@@ -95,7 +95,7 @@ packages/
     fixtures/                契約のサンプル（テストで検証）
   orchestrator/
     src/main.ts              エントリポイント（ポーリングループ・シグナル処理）
-    src/orchestrator/        本体（orchestrator / runner / git / state / proposal / config / ports / events）
+    src/orchestrator/        本体（orchestrator / runner / git / state / replies / proposal / config / ports / events）
     src/adapters/            GitHubTracker（REST）、CommandProposer
     scripts/fake-sandbox.ts  契約だけ実装した偽 CLI（e2e 用）
     test/                    unit / e2e（実 git・実プロセス）

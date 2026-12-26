@@ -28,7 +28,7 @@
 | `git.baseSha` | SHA | 作成時点の base。resume 時のずれ検知用 |
 | `git.draftPr` | bool（既定 `true`） | |
 | `resolutions[]` | `Resolution` | 承認済みのブロッカー解消（累積）。`{ blockerId, answer, approvedBy, specCommit? }` |
-| `instructions` | string（任意） | 人が再開時に付けた進め方の指示。オーケストレーターが値を入れるのは #37 から（[human-loop.md](human-loop.md)） |
+| `instructions` | string（任意） | 人が再開時に付けた進め方の指示。回答の `instructions` を、次の停止・仕切り直し・終了まで起動のたびに渡す（[human-loop.md](human-loop.md)） |
 
 ### ループ番号の引き継ぎ（`loopStart`）
 
@@ -63,7 +63,7 @@ CLI が書く現在状態。**常に原子的に上書き**（tmp に書いて r
 ### Blocker
 | 項目 | 説明 |
 |---|---|
-| `id` | run 内で一意、`[A-Za-z0-9._-]+`（提案コメントの見出し `### blocker:<id>` に使う） |
+| `id` | run 内で一意、`[A-Za-z0-9._-]+`（回答との対応付けに使う） |
 | `kind` | `spec_ambiguity` / `missing_dependency` / `missing_info` / `other` |
 | `question` | 人に確認したい内容 |
 | `evidence` | 根拠（指示書の該当箇所、コード位置） |
@@ -97,9 +97,12 @@ CLI が追記する 1 行 1 JSON。共通項目 `schemaVersion, runId, seq, ts`�
 |---|---|---|
 | `branch_created` | `branch`, `baseSha` | 新規着手時 |
 | `preflight_blocked` | `blockerIds[]` | 事前点検で止めたとき（※現状未使用） |
-| `proposal_posted` | `blockerIds[]`, `url`, `round` | 提案コメント投稿 |
-| `proposal_approved` | `blockerIds[]`, `approvedBy`, `url?` | 承認を反映 |
-| `proposal_round_limit` | `round` | 提案往復の上限超過 |
+| `stop_recorded` | `stopId`, `kind` | 停止を `stops/` に記録 |
+| `draft_written` | `stopId`, `round` | 回答案を書いた（`round` は往復の回数） |
+| `draft_failed` | `stopId`, `message` | 回答案の作成に失敗（停止は残る） |
+| `reply_accepted` | `replyId`, `stopId`, `action`, `repliedBy` | 回答を適用 |
+| `reply_rejected` | `replyId`, `stopId?`, `reason` | 回答を却下 |
+| `proposal_round_limit` | `round` | 往復の上限超過（回答案を作らずに停止） |
 | `resumed` | `fromSha` | 仕様コミット後の再開 |
 
 ## 5. 終了コードと状態

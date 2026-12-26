@@ -243,20 +243,31 @@ export type RunEvent = z.infer<typeof RunEvent>;
 export const OrchestratorEvent = z.discriminatedUnion("type", [
   z.object({ ...EventBase, type: z.literal("branch_created"), branch: z.string(), baseSha: Sha }),
   z.object({ ...EventBase, type: z.literal("preflight_blocked"), blockerIds: z.array(z.string()).min(1) }),
+  /* 人とのやり取り（docs/human-loop.md）。stopId / replyId は stops/ / replies/ の連番 */
   z.object({
     ...EventBase,
-    type: z.literal("proposal_posted"),
-    blockerIds: z.array(z.string()).min(1),
-    url: z.string().url(),
-    /** 何往復目の提案か（上限超過で人が引き取る判定に使う） */
-    round: z.number().int().min(1),
+    type: z.literal("stop_recorded"),
+    stopId: z.string(),
+    kind: z.enum(["blocked", "loop_exceeded", "failed", "needs_human"]),
+  }),
+  /** round は何往復目の回答案か */
+  z.object({ ...EventBase, type: z.literal("draft_written"), stopId: z.string(), round: z.number().int().min(1) }),
+  z.object({ ...EventBase, type: z.literal("draft_failed"), stopId: z.string(), message: z.string() }),
+  z.object({
+    ...EventBase,
+    type: z.literal("reply_accepted"),
+    replyId: z.string(),
+    stopId: z.string(),
+    action: z.enum(["resume", "abort"]),
+    repliedBy: z.string(),
   }),
   z.object({
     ...EventBase,
-    type: z.literal("proposal_approved"),
-    blockerIds: z.array(z.string()).min(1),
-    approvedBy: z.string(),
-    url: z.string().url().optional(),
+    type: z.literal("reply_rejected"),
+    replyId: z.string(),
+    /** 回答から読み取れたとき */
+    stopId: z.string().optional(),
+    reason: z.string(),
   }),
   z.object({ ...EventBase, type: z.literal("proposal_round_limit"), round: z.number().int().min(1) }),
   z.object({ ...EventBase, type: z.literal("resumed"), fromSha: Sha }),

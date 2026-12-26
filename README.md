@@ -6,7 +6,7 @@ agent.sandbox（Docker サンドボックスで開発させる CLI）と、複�
 packages/
   common/        @agent-sandbox/common        契約スキーマ（zod）と I/O ヘルパ。sandbox と orchestrator で共有
   orchestrator/  @agent-sandbox/orchestrator  ポーリング型オーケストレーター（GitHub Issues → sandbox 起動 → 人の判断）
-  sandbox/       sandbox CLI 本体（`run --request` の基盤だけ実装済み。開発フローは未実装）
+  sandbox/       sandbox CLI 本体（`run --request` の基盤と `stacks` だけ実装済み。開発フローは未実装）
 ```
 
 ## 方針

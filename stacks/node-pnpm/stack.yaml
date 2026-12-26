@@ -1,0 +1,14 @@
+# pnpm を使う Node.js プロジェクト用のサンプル。項目の説明は docs/cli-spec.md の「スタック定義」。
+# Claude CLI をイメージにどう入れるかは、コンテナ実行（#14）で決める。
+image: node:22-bookworm
+setup:
+  - corepack pnpm install --frozen-lockfile
+test: corepack pnpm test
+lint: corepack pnpm lint
+depDirs:
+  - node_modules
+  - packages/*/node_modules
+conventions: conventions.md
+reviewPoints:
+  - セキュリティ（入力の検証、秘密情報の扱い）
+  - テストの網羅性（異常系と境界値を含む）

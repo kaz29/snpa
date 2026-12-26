@@ -35,17 +35,21 @@ describe("claude-proposer（偽の claude）", () => {
        process.stdout.write(${JSON.stringify(ok([p("b2", ""), p("b1")]))});`,
       ["--model", "sonnet"],
     );
-    const before = process.env.GITHUB_TOKEN;
-    process.env.GITHUB_TOKEN = "secret-token";
+    const vars = { GITHUB_TOKEN: "secret-token", CLAUDE_CODE_OAUTH_TOKEN: "subscription", ANTHROPIC_API_KEY: "pay-as-you-go" };
+    const before = { ...process.env };
+    Object.assign(process.env, vars);
     try {
       assert.deepEqual(await f.propose(), [p("b1"), p("b2", "")]);
     } finally {
-      if (before === undefined) delete process.env.GITHUB_TOKEN;
-      else process.env.GITHUB_TOKEN = before;
+      for (const k of Object.keys(vars)) {
+        if (before[k] === undefined) delete process.env[k];
+        else process.env[k] = before[k];
+      }
     }
     const raw = readFileSync(join(f.dir, "seen.json"), "utf8");
     assert.ok(!raw.includes("secret-token"), "GitHub のトークンは渡さない");
     const seen = JSON.parse(raw);
+    assert.deepEqual([seen.env.CLAUDE_CODE_OAUTH_TOKEN, seen.env.ANTHROPIC_API_KEY], ["subscription", undefined], "気づかないうちに従量課金にしない");
     assert.equal(seen.args[seen.args.indexOf("--tools") + 1], "", "ツールは使わせない");
     assert.equal(seen.args[seen.args.indexOf("--model") + 1], "sonnet");
     assert.deepEqual(seen.files, []);

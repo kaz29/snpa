@@ -35,10 +35,14 @@ const SYSTEM_PROMPT = `あなたは開発チームの仕様検討を手伝う。
 - 材料から妥当な案を出せないときは、answer を空文字にし、何が分かれば決められるかを rationale に書く。
 - issue や仕様と同じ言語で書く。`;
 
-/** GitHub の認証情報を除いた環境変数。信頼できない本文を読ませるプロセスに渡さない。 */
+/**
+ * claude に渡す環境変数。GitHub の認証情報は、信頼できない本文を読ませるプロセスに渡さない。
+ * サブスクリプションのトークンがあれば API キーも除く（両方あると claude は API キーを使い、従量課金になる。sandbox と揃える）。
+ */
 function childEnv(): NodeJS.ProcessEnv {
   const env = { ...process.env };
   for (const k of ["GITHUB_TOKEN", "GH_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GH_ENTERPRISE_TOKEN"]) delete env[k];
+  if (env.CLAUDE_CODE_OAUTH_TOKEN) delete env.ANTHROPIC_API_KEY;
   return env;
 }
 

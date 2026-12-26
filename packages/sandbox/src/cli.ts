@@ -3,6 +3,7 @@ import { parseArgs } from "node:util";
 import { EXIT_CODES, RunRequest } from "@agent-sandbox/common";
 import { cleanRun, RunActiveError } from "./clean.js";
 import { containerFlow } from "./container-flow.js";
+import { diagnose, type Check } from "./doctor.js";
 import { createRedactor } from "./redact.js";
 import { executeRun, type RunOptions } from "./run.js";
 import { DEFAULT_STACKS_DIR, listStacks, loadStack } from "./stack.js";
@@ -12,6 +13,7 @@ const USAGE = `usage:
   asbx stacks list                    スタック定義の一覧を表示する
   asbx stacks validate [name]         スタック定義を検証する（省略時はすべて）
   asbx clean --output-dir <dir>       run のコンテナと専用 volume を消す（共通キャッシュは残す）
+  asbx doctor [--stack <name>]        Docker や Claude の認証などの前提を点検する
 
 options:
   --stacks-dir <dir>   スタック定義の場所（既定: このリポジトリの stacks/）`;
@@ -30,7 +32,7 @@ export async function main(argv: string[], opts: Partial<RunOptions> = {}): Prom
     const { values, positionals } = parseArgs({
       args: argv,
       allowPositionals: true,
-      options: { request: { type: "string" }, "stacks-dir": { type: "string" }, "output-dir": { type: "string" }, help: { type: "boolean", short: "h" } },
+      options: { request: { type: "string" }, "stacks-dir": { type: "string" }, "output-dir": { type: "string" }, stack: { type: "string" }, help: { type: "boolean", short: "h" } },
     });
     if (values.help) {
       console.log(USAGE);
@@ -43,6 +45,11 @@ export async function main(argv: string[], opts: Partial<RunOptions> = {}): Prom
       return await cleanCommand(outputDir, (m) => console.log(redact(m)), fail);
     }
     if (outputDir !== undefined) return fail(USAGE);
+    if (positionals[0] === "doctor") {
+      if (positionals.length !== 1 || values.request !== undefined) return fail(USAGE);
+      return doctorCommand(await diagnose({ stacksDir, stack: values.stack }), (m) => console.log(redact(m)));
+    }
+    if (values.stack !== undefined) return fail(USAGE);
     if (positionals[0] === "stacks" && values.request === undefined) {
       return stacksCommand(positionals.slice(1), stacksDir, (m) => console.log(redact(m)), fail);
     }
@@ -79,6 +86,15 @@ export async function main(argv: string[], opts: Partial<RunOptions> = {}): Prom
     process.off("SIGTERM", stop);
     process.off("SIGINT", stop);
   }
+}
+
+const MARK = { ok: "OK  ", warn: "注意", ng: "NG  " } as const;
+
+function doctorCommand(checks: Check[], print: (m: string) => void): number {
+  for (const c of checks) print(`${MARK[c.level]} ${c.name}: ${c.detail.replaceAll("\n", "\n     ")}`);
+  const count = (level: Check["level"]) => checks.filter((c) => c.level === level).length;
+  print(`\n${count("ng") ? `NG が ${count("ng")} 件あります。直すまで run は動きません` : "run を動かす前提はそろっています"}${count("warn") ? `（注意 ${count("warn")} 件）` : ""}`);
+  return count("ng") ? EXIT_CODES.failed_fatal : 0;
 }
 
 async function cleanCommand(outputDir: string, print: (m: string) => void, fail: (m: string) => number): Promise<number> {

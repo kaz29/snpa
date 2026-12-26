@@ -1,6 +1,6 @@
 # sandbox CLI（asbx）仕様 — ドラフト
 
-> **状態: ドラフト（`run --request` の基盤、コンテナの用意と片付け、`stacks` だけ実装済み）**。契約部分（[contract.md](contract.md)）は確定・実装済み。それ以外は方針レベルで、未決事項は「未決」と明記している（一覧は [roadmap.md](roadmap.md)）。
+> **状態: ドラフト（`run --request` の基盤、コンテナの用意と片付け、`stacks`、`doctor` だけ実装済み）**。契約部分（[contract.md](contract.md)）は確定・実装済み。それ以外は方針レベルで、未決事項は「未決」と明記している（一覧は [roadmap.md](roadmap.md)）。
 
 ## 位置づけ
 1 issue 分の開発フローを、Docker コンテナ内の Claude CLI（headless）で実行する CLI。オーケストレーターからも人の手でも起動できる。
@@ -15,10 +15,11 @@
 - `src/flow.ts`: フローの型。フェーズの実装は `FlowContext`（`phase` / `update` / `emit` / `signal`）だけを通して報告し、結果を返すか `RunFailure` を投げる
 - `src/redact.ts`: 秘密情報の除去
 - `src/stack.ts`: スタック定義のスキーマと読み込み（`stacks list` / `stacks validate`）
+- `src/doctor.ts`: 前提の点検
 - `src/container-flow.ts`: コンテナを用意してフローを実行し、最後に消す
 - `src/container.ts`: コンテナと volume の操作、`setup`。`src/image.ts`: 派生イメージ。`src/clean.ts`: 片付け。`src/workspace.ts`: clone の検査と `depDirs` の展開。`src/docker.ts`: `docker` コマンドの実行
 
-オーケストレーターの `sandbox.cli` には `node` の実体と `bin/asbx.mjs` を絶対パスで指定する（例: `packages/orchestrator/config.example.json`）。Volta の shim の `node` を挟むと SIGTERM が届かず、CLI が残る。
+オーケストレーターの `sandbox.cli` には `node` の実体と `bin/asbx.mjs` を絶対パスで指定する（例: `packages/orchestrator/config.example.json`）。Volta の shim の `node` を挟むと SIGTERM が届かず、CLI が残る。書くべきパスは `asbx doctor` で分かる。
 
 ## コマンド
 
@@ -29,7 +30,7 @@
 | `status <outputDir>` | `status.json` を人向けに表示 |
 | `stacks list` / `stacks validate [name]` | スタック定義の一覧・検証（実装済み）。`--stacks-dir <dir>` で場所を変えられる（`run` も同じ） |
 | `clean --output-dir <dir>` | run のコンテナと専用 volume を消す（実装済み）。共通キャッシュは残す。成功と「何も無い」は 0、実行中や Docker の失敗は 10、引数の誤りは 30。[container.md](container.md)「片付け」 |
-| `doctor` | 前提（Docker、Claude 認証、git、ディスク等）の点検 |
+| `doctor [--stack <name>]` | 前提の点検（実装済み）。Node.js（Volta などの shim を経由していないか）、ユーザー、git、Docker、Claude の認証、ディスク、スタック定義。何も変更しない。NG が 1 つでもあれば 30。API キーはモデルの一覧の取得で確かめる（料金はかからない）。トークンは有無だけを見る |
 
 ## フロー（固定）
 
@@ -90,7 +91,7 @@ reviewPoints: ["セキュリティ", "テストの網羅性", ...]
 - `depDirs` は clone からの相対パス、`prompts` と `conventions` はスタックのディレクトリからの相対パス。`.` と `..` は使えない。
 - `depDirs` の `*` は途中の階層だけに使える（`**` は不可）。
 - `lockfiles` を省略すると、毎回 `setup` を実行する。
-- `env` に秘密情報を書かない。`HOME`・`DISABLE_AUTOUPDATER`・`ANTHROPIC_API_KEY` は指定できない。
+- `env` に秘密情報を書かない。`HOME`・`DISABLE_AUTOUPDATER` と、Claude の認証情報（`CLAUDE_CODE_OAUTH_TOKEN`・`ANTHROPIC_API_KEY`・`ANTHROPIC_AUTH_TOKEN`）は指定できない。
 - `prompts` は省略でき、省略したフェーズは標準のプロンプトを使う（標準のプロンプトは #15〜#17 で用意する）。
 - `stacks validate` は、`prompts` と `conventions` のファイルがあることも確かめる。不正な定義が 1 つでもあるか、定義が 1 つも無ければ 30、問題なければ 0 で終わる。イメージの有無やコマンドが動くかは確かめない。
 - `stacks list` は不正な定義もその旨を付けて表示し、0 で終わる。
@@ -101,7 +102,7 @@ reviewPoints: ["セキュリティ", "テストの網羅性", ...]
 - ホストの clone（`workdir`）を `/work` にマウントする。`.git` は読み取り専用で、コミットはホスト側の CLI が行う（D21）。
 - `depDirs` には issue ごとの専用 volume を重ね、`/cache` にリポジトリ × スタックごとの共通キャッシュを置く（D17）。`lockfiles` などが変わったら `setup` をやり直す。
 - Claude CLI は派生イメージに入れ、ホストの UID:GID で動かす（D19、D20）。
-- Claude CLI の認証は API キー（D16）。`docker` の引数に値を書くと、ホストのプロセス一覧から見えるので、`-e ANTHROPIC_API_KEY`（名前だけ）で、Claude を動かすときだけ渡す。コンテナ内の AI からは読めるので、用途を限り上限を付けたキーを使う。
+- Claude CLI の認証は、サブスクリプションの長期トークンか API キー（D16）。`docker` の引数に値を書くと、ホストのプロセス一覧から見えるので、`-e <変数名>`（名前だけ）で、Claude を動かすときだけ渡す。選び方と注意は [container.md](container.md)「Claude の認証」。
 - GitHub 認証情報はコンテナに渡さない。push と PR 作成はホスト側の CLI プロセスで行う。
 
 ## 契約上の義務

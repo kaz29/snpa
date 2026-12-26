@@ -3,6 +3,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 import { z } from "zod";
+import { AUTH_ENV } from "./auth.js";
 
 /** このリポジトリの stacks/。対象リポジトリに置くと、コンテナ内の AI が自分の実行条件を書き換えられる */
 export const DEFAULT_STACKS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "../../../stacks");
@@ -18,7 +19,7 @@ const InnerPath = Text.refine(
 const DepDir = InnerPath.refine((p) => !p.includes("**") && !p.split("/").at(-1)!.includes("*"), "`*` は途中の階層にだけ使えます（`**` は不可）")
   .refine((p) => !p.split("/").includes(".git"), ".git は指定できません");
 /** CLI が決めるものと、秘密情報 */
-const RESERVED_ENV = ["HOME", "DISABLE_AUTOUPDATER", "ANTHROPIC_API_KEY"];
+const RESERVED_ENV: string[] = ["HOME", "DISABLE_AUTOUPDATER", "ANTHROPIC_AUTH_TOKEN", ...AUTH_ENV];
 const Env = z.record(
   z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "環境変数の名前が不正です").refine((k) => !RESERVED_ENV.includes(k), "この環境変数は指定できません"),
   z.string(),

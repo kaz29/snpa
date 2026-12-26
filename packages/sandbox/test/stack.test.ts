@@ -54,6 +54,7 @@ describe("loadStack", () => {
     ["depDirs の末尾に *", `${MINIMAL}depDirs: ["packages/*"]\n`, /^depDirs\.0: /],
     ["depDirs に **", `${MINIMAL}depDirs: ["**/node_modules"]\n`, /^depDirs\.0: /],
     ["depDirs が .git", `${MINIMAL}depDirs: [".git/hooks"]\n`, /^depDirs\.0: /],
+    ["env でトークンを渡す", `${MINIMAL}env: { CLAUDE_CODE_OAUTH_TOKEN: x }\n`, /^env\.CLAUDE_CODE_OAUTH_TOKEN: /],
     ["env で API キーを渡す", `${MINIMAL}env: { ANTHROPIC_API_KEY: x }\n`, /^env\.ANTHROPIC_API_KEY: /],
     ["参照先のファイルが無い", `${MINIMAL}prompts: { review: r.md }\nconventions: c.md\n`, /prompts\.review: ファイルがありません.*\nconventions: ファイルがありません/],
   ] as const) {
@@ -104,7 +105,7 @@ describe("asbx stacks（実プロセス）", () => {
   });
 
   it("使い方の誤りは usage を表示して 30", () => {
-    for (const args of [["stacks"], ["stacks", "list", "x"], ["stacks", "validate", "a", "b"], ["run", "--stacks-dir", "x"], ["clean"], ["clean", "x", "--output-dir", "x"], ["stacks", "list", "--output-dir", "x"]]) {
+    for (const args of [["stacks"], ["stacks", "list", "x"], ["stacks", "validate", "a", "b"], ["run", "--stacks-dir", "x"], ["clean"], ["clean", "x", "--output-dir", "x"], ["stacks", "list", "--output-dir", "x"], ["doctor", "x"], ["stacks", "list", "--stack", "x"]]) {
       const r = cli(...args);
       assert.equal(r.code, 30, args.join(" "));
       assert.match(r.err, /usage:/);

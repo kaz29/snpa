@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "stopId": "001",
+  "createdAt": "2026-12-12T13:07:00+09:00",
+  "proposals": [
+    {
+      "blockerId": "b1",
+      "answer": "ページサイズは最大100、既定20とする",
+      "rationale": "既存の一覧 API と揃えるのが自然（推測）"
+    }
+  ]
+}

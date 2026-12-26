@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "replyId": "001",
+  "processedAt": "2026-12-12T13:50:00+09:00",
+  "stopId": "001",
+  "result": "rejected",
+  "reason": "b1 の回答が空です。回答を書いて、新しい連番で出し直してください。"
+}

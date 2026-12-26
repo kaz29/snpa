@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "runId": "issue-125",
+  "stopId": "001",
+  "uid": "3f0c8a52-6d0e-4a53-9d0b-5b7a4c1e2f60",
+  "createdAt": "2026-12-12T13:06:05+09:00",
+  "kind": "blocked",
+  "message": "仕様に不明点があります（1 件）",
+  "allowedActions": [
+    "resume",
+    "abort"
+  ],
+  "blockers": [
+    {
+      "id": "b1",
+      "kind": "spec_ambiguity",
+      "question": "ページサイズの上限と既定値が指示書に無い。どうするか。",
+      "evidence": "docs/spec/paging.md 「取得件数」節に数値の記載なし",
+      "impact": "テストの境界値が決められない",
+      "options": [
+        {
+          "label": "最大100/既定20",
+          "description": "既存の一覧APIと揃える"
+        },
+        {
+          "label": "最大50/既定10",
+          "description": "負荷を抑える"
+        }
+      ]
+    }
+  ],
+  "lastReview": null,
+  "error": null
+}

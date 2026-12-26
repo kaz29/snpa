@@ -1,7 +1,7 @@
 # コンテナ実行と依存パッケージの置き場所
 
 sandbox CLI が、1 つの run（= issue）のために Docker コンテナをどう用意し、依存パッケージをどこに置くかの設計。
-決定の一覧は [decisions.md](decisions.md)（D10, D11, D16〜D23）、CLI 全体の仕様は [cli-spec.md](cli-spec.md)。
+決定の一覧は [decisions.md](decisions.md)（D10, D11, D16〜D23, D25）、CLI 全体の仕様は [cli-spec.md](cli-spec.md)。
 
 > **状態**: コンテナの起動・停止、依存のインストール、volume の片付け（#14）と、`spec_analysis`（#15）、再開（#16）まで実装済み。それ以降のフェーズ（#17、#18）は未実装。
 
@@ -142,7 +142,8 @@ flowchart LR
 | イメージ | スタックの `image` に、版を固定した Claude CLI を足した派生イメージを自動で作る（D19）。元のイメージには bash と curl が必要。元のイメージが手元にあれば、更新は確かめない。`~/.local/bin` に PATH を通すので、`setup` で入れたコマンドはそこに置く |
 | ユーザー | ホストの UID:GID（D20）。CLI を root で動かすとエラーにする |
 | 権限 | `--cap-drop ALL`、`--security-opt no-new-privileges`。Docker のソケットは渡さない |
-| Claude の認証情報 | 選んだ 1 つだけを、Claude を動かす `docker exec` にだけ、変数名で渡す（下記「Claude の認証」）。`setup` / `test` / `lint` には渡さない |
+| Claude の認証情報 | 選んだ 1 つだけを、中継用コンテナに標準入力で渡す（D25、[impl-loop.md](impl-loop.md)「認証情報の中継」）。作業用コンテナには仮の値だけを渡す |
+| ネットワーク | run 専用のネットワークを作り、作業用と中継用のコンテナをつなぐ。外向きの通信は制限していない（#49） |
 | 依存の volume | `depDirs` の 1 か所につき 1 つ。`*` は起動時にホスト側で展開する。末尾はまだ無くてもよいが、親が無いものは対象外。リンクには重ねない |
 | 実行中に増えたパッケージ | その依存は clone 側に置かれ、次の起動から volume になる |
 
@@ -157,17 +158,17 @@ flowchart LR
 | 期限 | 1 年 | Console の設定による |
 | 漏れたとき | 上限額を付けられず、期限まで長い | 用途専用のキーなら、上限額で被害を抑えられ、そのキーだけを失効できる |
 
-- 両方あれば `CLAUDE_CODE_OAUTH_TOKEN` を使う。両方渡すと Claude CLI は API キーを使うので、コンテナには選んだものだけを渡す。回答案を作る `src/claude-proposer.ts` も同じ順で選ぶ
+- 両方あれば `CLAUDE_CODE_OAUTH_TOKEN` を使う。両方渡すと Claude CLI は API キーを使うので、選んだものだけを中継に渡す。回答案を作る `src/claude-proposer.ts` も同じ順で選ぶ
 - トークンは本人の契約の範囲で使う。他の人の依頼を肩代わりする使い方や、チームでの使い回しはしない（公式の利用条件を参照）。そのような運用には API キーを使う
 - `--bare` はトークンを読まないので使えない。リポジトリの hooks や設定を効かせないための方法は、下記「Claude の起動」
 - トークンが有効かどうかを、利用枠を使わずに確かめる公開された方法は無い。`asbx doctor` は有無だけを見る
 
 ### Claude の起動
-対象リポジトリのファイルも、`setup` で動く依存パッケージのスクリプトも信用しない。何もしないと、次の経路で認証情報を盗まれたり、コマンドを実行されたりする。
+対象リポジトリのファイルも、`setup` で動く依存パッケージのスクリプトも信用しない。何もしないと、次の経路で通信先を変えられたり、コマンドを実行されたりする。本物の認証情報は中継用コンテナにしか無いので盗まれないが、分析やレビューの結果を変えられるのを防ぐため、次の対策をとる。
 
 ```mermaid
 flowchart LR
-  R["リポジトリの<br/>.claude/settings.json"] -->|"env で通信先を変更<br/>apiKeyHelper でコマンド実行"| C["Claude CLI<br/>（認証情報を持つ）"]
+  R["リポジトリの<br/>.claude/settings.json"] -->|"env で通信先を変更<br/>apiKeyHelper でコマンド実行"| C["Claude CLI<br/>（仮の値だけを持つ）"]
   H["HOME の<br/>~/.claude/settings.json"] -->|同じ| C
   F["HOME の<br/>~/.local/bin/claude"] -->|偽物が代わりに動く| C
   P["指示書やコードに<br/>書かれた指示"] -->|"/proc/self/environ などを読ませる"| C
@@ -190,7 +191,8 @@ runId（`issue-1`）はリポジトリが違うと重なる。1 台で複数の�
 
 | もの | 名前 |
 |---|---|
-| コンテナ | `asbx-<runId>-<run の識別子>` |
+| 作業用 / 中継用コンテナ | `asbx-<runId>-<run の識別子>` / `asbx-proxy-<run の識別子>` |
+| ネットワーク | `asbx-net-<run の識別子>` |
 | 依存 / HOME | `asbx-deps-<run の識別子>-<depDir のハッシュ>` / `asbx-home-<run の識別子>` |
 | 共通キャッシュ | `asbx-cache-<スタック>-<リポジトリとスタックのハッシュ>` |
 
@@ -222,10 +224,10 @@ sequenceDiagram
 2. 同じ run のコンテナが残っていれば消す（CLI が SIGKILL された場合）
 3. 派生イメージを用意する（無ければ作る）
 4. volume を用意し、root の使い捨てコンテナで所有者を合わせる（作った直後の volume は root のもの）
-5. コンテナを 1 つ起動して待機させる
-6. 必要なら `setup` を実行する
+5. run 専用のネットワークを作り、作業用コンテナを起動して待機させる
+6. 必要なら `setup` を実行し、中継用コンテナを起動する
 7. 各フェーズを `docker exec` で実行する（`spec_analysis` だけ実装済み。その後は `NOT_IMPLEMENTED` で終わる）
-8. 成功・失敗・中断のどれでもコンテナを消す
+8. 成功・失敗・中断のどれでも、コンテナとネットワークを消す
 
 | エラー | 再試行 | 意味 |
 |---|---|---|
@@ -233,12 +235,13 @@ sequenceDiagram
 | `WORKDIR_INVALID` / `CREDENTIAL_IN_CLONE` / `DEP_DIR_INVALID` | しない | clone をコンテナで使えない |
 | `ROOT_USER` | しない | CLI を root で動かしている |
 | `DOCKER_UNAVAILABLE` / `DOCKER_FAILED` | する | Docker の操作に失敗した（イメージの取得・作成を含む） |
+| `PROXY_FAILED` | する | 中継用コンテナが起動しない |
 | `SETUP_FAILED` | する | `setup` のコマンドが失敗した |
 
 ## 残るリスク
-- 外向きの通信を制限していない（#49）。コンテナ内の AI は、Claude の認証情報や対象のコードを外に送れ、ホストや LAN のサービスにも届きうる。上の「Claude の認証」の違いを踏まえて選ぶ
+- 外向きの通信を制限していない（#49）。コンテナ内の AI は、対象のコードを外に送れ、ホストや LAN のサービスにも届きうる。Claude の認証情報は中継用コンテナにしか無いので送れない
 - 共通キャッシュは、同じリポジトリで同じスタックの別の issue から改ざんされうる
-- `setup` で動いたプログラムがコンテナ内に残っていると、同じユーザーで動く Claude のプロセスから認証情報を読める可能性がある（未確認）。悪意のある依存パッケージには、上の対策だけでは足りない
+- run の実行中は、作業用コンテナの中のプログラムが、中継を通して Claude の利用枠を使える
 - AI が書いたコード（テストや `package.json` のスクリプトなど）を、**ホスト側で実行してはいけない**
 - 使わなくなった共通キャッシュ・派生イメージと、`runs/` を先に消してしまった run の volume は、手で消す必要がある（`docker volume ls --filter label=agent-sandbox.kind`）
 
@@ -254,7 +257,7 @@ flowchart LR
   C -- いいえ --> K([残す])
 ```
 
-- `asbx clean --output-dir <dir>` は、その run のコンテナと専用 volume（依存、`HOME`）を消す。runId はリポジトリが違うと重なるので、`outputDir` で指定する
+- `asbx clean --output-dir <dir>` は、その run のコンテナ、ネットワーク、専用 volume（依存、`HOME`）を消す。runId はリポジトリが違うと重なるので、`outputDir` で指定する
 - 共通キャッシュ、派生イメージ、`runs/` のファイルは消さない（`runs/` の保持期間は #27）
 - 直近 2 分以内に heartbeat があれば、実行中とみなして消さない
 - 片付けた後に issue を開き直しても、依存を入れ直して続けられる。`HOME` に残っていた Claude のセッションは失われる

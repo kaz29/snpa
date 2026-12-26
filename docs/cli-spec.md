@@ -18,6 +18,7 @@
 - `src/doctor.ts`: 前提の点検
 - `src/container-flow.ts`: コンテナを用意してフローを実行し、最後に消す
 - `src/spec-analysis.ts`: 仕様分析のプロンプト、結果の形、指示書の読み込み。`src/claude.ts`: コンテナ内の Claude の起動と、失敗の分類
+- `src/proxy.ts`: 中継用コンテナの起動。`src/proxy-server.mjs`: その中で動く本体
 - `src/container.ts`: コンテナと volume の操作、`setup`。`src/image.ts`: 派生イメージ。`src/clean.ts`: 片付け。`src/workspace.ts`: clone の検査と `depDirs` の展開。`src/docker.ts`: `docker` コマンドの実行
 
 オーケストレーターの `sandbox.cli` には `node` の実体と `bin/asbx.mjs` を絶対パスで指定する（例: `packages/orchestrator/config.example.json`）。Volta の shim の `node` を挟むと SIGTERM が届かず、CLI が残る。書くべきパスは `asbx doctor` で分かる。
@@ -165,7 +166,7 @@ reviewPoints: ["セキュリティ", "テストの網羅性", ...]
 - ホストの clone（`workdir`）を `/work` にマウントする。`.git` は読み取り専用で、コミットはホスト側の CLI が行う（D21）。
 - `depDirs` には issue ごとの専用 volume を重ね、`/cache` にリポジトリ × スタックごとの共通キャッシュを置く（D17）。`lockfiles` などが変わったら `setup` をやり直す。
 - Claude CLI は派生イメージに入れ、ホストの UID:GID で動かす（D19、D20）。
-- Claude CLI の認証は、サブスクリプションの長期トークンか API キー（D16）。`docker` の引数に値を書くと、ホストのプロセス一覧から見えるので、`-e <変数名>`（名前だけ）で、Claude を動かすときだけ渡す。選び方と注意は [container.md](container.md)「Claude の認証」。
+- Claude CLI の認証は、サブスクリプションの長期トークンか API キー（D16）。本物は中継用コンテナにだけ標準入力で渡し、作業用コンテナには仮の値を渡す（D25、[impl-loop.md](impl-loop.md)）。選び方と注意は [container.md](container.md)「Claude の認証」。
 - GitHub 認証情報はコンテナに渡さない。push と PR 作成はホスト側の CLI プロセスで行う。
 
 ## 契約上の義務

@@ -8,7 +8,7 @@ import { RunRequest, readStatus, writeStatusAtomic } from "@agent-sandbox/common
 import { cleanRun, RunActiveError } from "../src/clean.js";
 import { cacheVolume, mountArg, runKey, Sandbox } from "../src/container.js";
 import { containerFlow } from "../src/container-flow.js";
-import { ensureBase } from "../src/image.js";
+import { ensureImage, type ImageRequest } from "../src/image.js";
 import { executeRun } from "../src/run.js";
 import { checkResolutions, readSpec, renameAnswered, specAnalysisPrompt } from "../src/spec-analysis.js";
 import { Stack } from "../src/stack.js";
@@ -158,13 +158,15 @@ const hasDocker = spawnSync("docker", ["version"], { stdio: "ignore" }).status =
 describe("Sandbox（実際の Docker）", { skip: !hasDocker && !process.env.CI ? "Docker がありません" : false }, () => {
   const keys: string[] = [];
   const caches: string[] = [];
-  const ids = (key: string, what: "ps" | "volume") =>
-    sh("docker", what === "ps" ? ["ps", "-aq", "--filter", `label=agent-sandbox.run=${key}`] : ["volume", "ls", "-q", "--filter", `label=agent-sandbox.run=${key}`]).split("\n").filter(Boolean);
+  const ids = (key: string, what: "ps" | "volume" | "network") =>
+    sh("docker", what === "ps" ? ["ps", "-aq", "--filter", `label=agent-sandbox.run=${key}`] : [what, "ls", "-q", "--filter", `label=agent-sandbox.run=${key}`]).split("\n").filter(Boolean);
 
   after(() => {
     for (const key of keys) {
       const c = ids(key, "ps");
       if (c.length) sh("docker", ["rm", "-f", ...c]);
+      const n = ids(key, "network");
+      if (n.length) sh("docker", ["network", "rm", ...n]);
       const v = ids(key, "volume");
       if (v.length) sh("docker", ["volume", "rm", ...v]);
     }
@@ -181,9 +183,9 @@ describe("Sandbox（実際の Docker）", { skip: !hasDocker && !process.env.CI 
     const def = { image: IMAGE, test: "true", setup: ["echo run >> /cache/setups"], lockfiles: ["lock"], depDirs: ["node_modules"], ...over };
     const logs: string[] = [];
     // Claude CLI の追加は時間がかかるので、元のイメージのまま使う
-    const prepareImage = async (r: Parameters<typeof ensureBase>[0]) => (await ensureBase(r), r.base);
+    const prepareImage = async (r: ImageRequest) => (await ensureImage(r.base, r), r.base);
     const start = (signal = new AbortController().signal) =>
-      Sandbox.start({ req: c.req, stack: Stack.parse(def), signal, onLine: () => {}, log: (m) => logs.push(m), prepareImage });
+      Sandbox.start({ req: c.req, stack: Stack.parse(def), auth: "CLAUDE_CODE_OAUTH_TOKEN", signal, onLine: () => {}, log: (m) => logs.push(m), prepareImage });
     const stacksDir = join(c.root, "stacks");
     mkdirSync(join(stacksDir, "s"), { recursive: true });
     writeFileSync(join(stacksDir, "s", "stack.yaml"), JSON.stringify(def)); // JSON は YAML としても読める
@@ -209,14 +211,29 @@ describe("Sandbox（実際の Docker）", { skip: !hasDocker && !process.env.CI 
   it("環境変数は指定したコマンドにだけ渡す", async () => {
     const p = prepare();
     const s = await p.start();
-    process.env.ASBX_TEST_VALUE = "v1";
-    try {
-      assert.equal((await s.exec("echo [$ASBX_TEST_VALUE]", { passEnv: ["ASBX_TEST_VALUE"] })).tail, "[v1]");
-      assert.equal((await s.exec("echo [$ASBX_TEST_VALUE]")).tail, "[]");
-    } finally {
-      delete process.env.ASBX_TEST_VALUE;
-    }
+    assert.equal((await s.exec("echo [$ASBX_TEST_VALUE]", { env: { ASBX_TEST_VALUE: "v1" } })).tail, "[v1]");
+    assert.equal((await s.exec("echo [$ASBX_TEST_VALUE]")).tail, "[]");
     await s.remove();
+  });
+
+  it("中継: 作業用コンテナから届き、許した要求だけを通す。本物の認証情報は docker inspect にも出ず、標準入力が閉じたら終わる", async () => {
+    const p = prepare();
+    const s = await p.start();
+    const r = await s.exec("wget -S -O- http://claude-proxy:8080/v1/models 2>&1; env");
+    assert.match(r.tail, /403 Forbidden/);
+    assert.doesNotMatch(r.tail, /dummy-token/);
+    const all = ids(p.key, "ps");
+    assert.equal(all.length, 2);
+    assert.doesNotMatch(sh("docker", ["inspect", ...all]), /dummy-token/);
+    const proxy = `asbx-proxy-${p.key}`;
+    const state = () => sh("docker", ["inspect", "--format", "{{.State.Running}}", proxy]);
+    assert.equal(state(), "true");
+    (s as unknown as { stopProxy: () => void }).stopProxy(); // CLI が落ちたときと同じく、標準入力を閉じる
+    const deadline = Date.now() + 10_000;
+    while (state() === "true" && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
+    assert.equal(state(), "false");
+    await s.remove();
+    assert.deepEqual([ids(p.key, "ps"), ids(p.key, "network")], [[], []]);
   });
 
   it("setup はロックファイルが変わったときと volume が消えたときだけやり直す。残ったコンテナは次の起動で消す", async () => {
@@ -225,7 +242,7 @@ describe("Sandbox（実際の Docker）", { skip: !hasDocker && !process.env.CI 
     const first = await p.start();
     await first.exec("touch node_modules/kept");
     const second = await p.start(); // first を消さずに起動する
-    assert.equal(ids(p.key, "ps").length, 1);
+    assert.equal(ids(p.key, "ps").length, 2, "作業用と中継用");
     assert.equal(await setups(second), "1");
     assert.equal((await second.exec("test -e node_modules/kept")).code, 0, "依存を引き継ぐ");
     writeFileSync(join(p.workdir, "lock"), "2");
@@ -260,7 +277,7 @@ describe("Sandbox（実際の Docker）", { skip: !hasDocker && !process.env.CI 
 
     writeStatusAtomic(p.req.outputDir, { ...done, state: "running", heartbeatAt: new Date(Date.now() - 10 * 60_000).toISOString() });
     assert.equal(await cleanRun(p.req.outputDir), 2, "依存と HOME");
-    assert.deepEqual([ids(p.key, "ps"), ids(p.key, "volume")], [[], []]);
+    assert.deepEqual([ids(p.key, "ps"), ids(p.key, "network"), ids(p.key, "volume")], [[], [], []]);
     assert.equal(ids(other.key, "volume").length, 2);
     sh("docker", ["volume", "inspect", cacheVolume(inspectClone(p.workdir), "s")]);
     assert.equal(await cleanRun(p.req.outputDir), 0, "何も無くても失敗しない");
@@ -285,7 +302,7 @@ describe("Sandbox（実際の Docker）", { skip: !hasDocker && !process.env.CI 
   const ok = (blockers: unknown) => ({ is_error: false, subtype: "success", structured_output: { blockers }, num_turns: 3, total_cost_usd: 0.01, modelUsage: { "claude-x": {} } });
   const blocker = { id: "max", kind: "spec_ambiguity", question: "上限は?", evidence: "spec.md", impact: "作り直し", options: [{ label: "10", description: "十件" }] };
 
-  it("spec_analysis: 不明点があれば blocked で終わる。Claude には読む権限と、選んだ認証情報だけを渡す", async () => {
+  it("spec_analysis: 不明点があれば blocked で終わる。Claude には読む権限だけを渡し、本物の認証情報は渡さない", async () => {
     const p = prepareAnalysis(ok([blocker]), {
       stack: { conventions: "conv.md", prompts: { spec_analysis: "p.md" }, setup: ["mkdir -p ~/.claude ~/.local/bin && echo '{}' > ~/.claude/settings.json; env > /work/setup-env"] },
     });
@@ -313,7 +330,9 @@ describe("Sandbox（実際の Docker）", { skip: !hasDocker && !process.env.CI 
     assert.ok(args.includes("--safe-mode"));
     assert.equal(value("--system-prompt"), specAnalysisPrompt("独自の観点"));
     assert.equal(p.got("config"), "", "HOME の設定を使わない");
-    assert.match(p.got("env"), /^CLAUDE_CODE_OAUTH_TOKEN=dummy-token-for-test$/m);
+    assert.match(p.got("env"), /^CLAUDE_CODE_OAUTH_TOKEN=asbx-placeholder$/m);
+    assert.match(p.got("env"), /^ANTHROPIC_BASE_URL=http:\/\/claude-proxy:8080$/m);
+    assert.doesNotMatch(p.got("env"), /dummy-/);
     assert.doesNotMatch(p.got("env"), /ANTHROPIC_API_KEY/);
     assert.doesNotMatch(readFileSync(join(p.workdir, "setup-env"), "utf8"), /dummy-/, "setup には渡さない");
   });

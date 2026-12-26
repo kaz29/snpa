@@ -1,9 +1,9 @@
 /**
  * テスト用の偽 agent.sandbox CLI。契約（request.json → status.json / events.jsonl / 終了コード）だけを実装する。
- * issue タイトルの [scenario] で挙動を切り替える: ok | loop | blocked | blocked_empty | cancelled | flaky | crash | fatal10 | stall | loop_blocked | loop_crash
+ * issue タイトルの [scenario] で挙動を切り替える: ok | loop | blocked | blocked_empty | cancelled | flaky | crash | fatal10 | stall | slow_stop | loop_blocked | loop_crash
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { EXIT_CODES, JsonlEventWriter, RunEvent, RunRequest, SCHEMA_VERSION, Status, writeStatusAtomic } from "@agent-sandbox/common";
 
@@ -56,6 +56,18 @@ switch (scenario) {
     // 無応答を再現: 以降 status/events を更新せず居座る（SIGTERM で終了する）
     setInterval(() => {}, 1_000_000);
     setTimeout(() => process.exit(1), 20_000); // 取り残し防止
+    break;
+
+  case "slow_stop": // 1 回目は居座り、SIGTERM の後始末に時間がかかる。同時に動いていないことを lifecycle.log で確かめる
+    appendFileSync(join(out, "lifecycle.log"), `start ${attempt}\n`);
+    if (attempt > 1) finishOk();
+    process.on("SIGTERM", () =>
+      setTimeout(() => {
+        appendFileSync(join(out, "lifecycle.log"), `end ${attempt}\n`);
+        process.exit(EXIT_CODES.cancelled);
+      }, 1_500),
+    );
+    setTimeout(() => process.exit(1), 30_000); // 取り残し防止
     break;
 
   case "flaky":

@@ -34,7 +34,7 @@ describe("issue本文の解釈", () => {
 
 describe("設定: repo.baseBranch（K1）", () => {
   const parse = (repo: Record<string, unknown>) =>
-    Config.safeParse({ repo: { owner: "o", name: "r", cloneUrl: "/r.git", ...repo }, runsRoot: "runs", sandbox: { command: ["x"] } });
+    Config.safeParse({ repo: { owner: "o", name: "r", cloneUrl: "/r.git", ...repo }, runsRoot: "runs", sandbox: { command: ["x", "{request}"] } });
 
   it("省略時は main、空文字は拒否する", () => {
     assert.equal(parse({}).data?.repo.baseBranch, "main");
@@ -44,7 +44,7 @@ describe("設定: repo.baseBranch（K1）", () => {
 });
 
 describe("設定: approvers の廃止", () => {
-  const base = { repo: { owner: "o", name: "r", cloneUrl: "/r.git" }, runsRoot: "runs", sandbox: { command: ["x"] } };
+  const base = { repo: { owner: "o", name: "r", cloneUrl: "/r.git" }, runsRoot: "runs", sandbox: { command: ["x", "{request}"] } };
   it("残っていれば、理由を示してエラーにする", () => {
     assert.equal(Config.safeParse(base).success, true);
     for (const approvers of [["kaz29"], []]) {

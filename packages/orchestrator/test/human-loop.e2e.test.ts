@@ -630,8 +630,11 @@ describe("e2e: 停止と回答（stops / replies / receipts）", { concurrency: 
     await s.orch.tick();
     assert.equal(receiptOf(s, 22, resume), null);
     assert.equal(receiptOf(s, 23, abort)!.result, "accepted");
-    s.orch.shutdown();
-    await settle(s.orch);
+    s.tracker.issues.get("24")!.title = "[ok]";
+    await s.orch.shutdown();
+    const orch2 = s.make();
+    orch2.recover();
+    await settle(orch2);
     assert.equal(receiptOf(s, 22, resume)!.result, "accepted");
   });
 

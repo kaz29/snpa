@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { Blocker, Resolution } from "@agent-sandbox/common";
+import { IsoDateTime, Resolution, SeqId, StopClosed } from "@agent-sandbox/common";
 
 /** オーケストレーターが run ごとに持つ最小の状態（DBなし。トラッカーのラベルとこのファイルで復旧する）。 */
 export const RunStateFile = z.object({
@@ -12,18 +12,22 @@ export const RunStateFile = z.object({
   baseSha: z.string(),
   specPath: z.string(),
   stack: z.string(),
-  status: z.enum(["running", "retry_wait", "awaiting_approval", "done"]),
-  round: z.number().int().default(0), // 提案の往復回数
+  status: z.enum(["running", "retry_wait", "waiting_human", "done"]),
+  round: z.number().int().default(0), // ブロッカーの回答案を作った回数（往復の回数）
   retries: z.number().int().default(0),
   /** 次の起動で request.loopStart に渡すループ番号。人の仕切り直しで 0 に戻す。 */
   loopStart: z.number().int().min(0).default(0),
   retryAt: z.string().optional(),
-  proposalCommentId: z.string().optional(),
-  blockers: z.array(Blocker).default([]),
+  /** 最後の停止（stops/<stopId>.json） */
+  currentStopId: SeqId.optional(),
+  /** 最後に解決した停止。closed.json / receipts/ を書く前に落ちたとき、ここから補う。 */
+  lastClosed: z.object({ stopId: SeqId, reason: StopClosed.shape.reason, replyId: SeqId.optional() }).optional(),
+  /** issue にまだ反映できていない状態ラベル。label が null なら「すべて外す」。反映できたら消す。 */
+  pendingLabel: z.object({ label: z.string().nullable(), since: IsoDateTime }).optional(),
   /** 承認済みの解消内容。再開のたびに sandbox へ渡す。 */
   resolutions: z.array(Resolution).default([]),
-  /** needs-human への引き渡しで、まだトラッカーに伝えられていない理由。伝え終わったら消す。 */
-  pendingEscalation: z.string().optional(),
+  /** 適用した回答の instructions。次の停止・仕切り直し・終了まで、起動のたびに sandbox へ渡す。 */
+  instructions: z.string().min(1).optional(),
 });
 export type RunStateFile = z.infer<typeof RunStateFile>;
 
@@ -73,6 +77,49 @@ export function saveState(runsRoot: string, state: RunStateFile): void {
   const tmp = join(dir, "state.json.tmp");
   writeFileSync(tmp, JSON.stringify(state, null, 2));
   renameSync(tmp, join(dir, "state.json"));
+}
+
+/** issue-<N> の run ディレクトリの runId を列挙する。 */
+export function listRunIds(runsRoot: string): string[] {
+  if (!existsSync(runsRoot)) return [];
+  return readdirSync(runsRoot, { withFileTypes: true })
+    .filter((d) => d.isDirectory() && /^issue-\d+$/.test(d.name))
+    .map((d) => d.name);
+}
+
+/** コメントで承認していた版の state.json が、処理の途中で残っている。 */
+export class LegacyStateError extends Error {
+  constructor(readonly runs: { runId: string; reason: string }[]) {
+    super(
+      [
+        "以前の版（issue コメントと ai:approved による承認）で処理中だった run が残っているため、起動できません。",
+        ...runs.map((r) => `- ${r.runId}: ${r.reason}`),
+        "以前の版で片付けてから起動してください（docs/human-loop.md「移行」）。",
+      ].join("\n"),
+    );
+    this.name = "LegacyStateError";
+  }
+}
+
+/** 旧 state が 1 つでも残っていれば、対象をすべて示して LegacyStateError。JSON として読めないものは壊れた state として別に扱う。 */
+export function assertNoLegacyStates(runsRoot: string): void {
+  if (!existsSync(runsRoot)) return;
+  const runs: { runId: string; reason: string }[] = [];
+  for (const d of readdirSync(runsRoot, { withFileTypes: true })) {
+    if (!d.isDirectory()) continue;
+    let s: { status?: unknown; pendingEscalation?: unknown } | null;
+    try {
+      s = JSON.parse(readFileSync(join(runDir(runsRoot, d.name), "state.json"), "utf8"));
+    } catch {
+      continue;
+    }
+    const reasons = [
+      s?.status === "awaiting_approval" ? "承認待ち（awaiting_approval）" : "",
+      s?.pendingEscalation !== undefined ? "issue に伝えられていない停止（pendingEscalation）" : "",
+    ].filter(Boolean);
+    if (reasons.length) runs.push({ runId: d.name, reason: reasons.join("、") });
+  }
+  if (runs.length) throw new LegacyStateError(runs);
 }
 
 /** 全 run の state を読む。読めないものは broken に分け、他の run の読み取りを止めない。 */

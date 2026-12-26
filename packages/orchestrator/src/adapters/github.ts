@@ -109,10 +109,6 @@ export class GitHubTracker implements Tracker {
     return this.toComment((await this.req<GhComment>("POST", `/issues/${id}/comments`, { body }))!);
   }
 
-  async getComment(_id: string, commentId: string): Promise<Comment> {
-    return this.toComment((await this.req<GhComment>("GET", `/issues/comments/${commentId}`))!);
-  }
-
   async setLabels(id: string, change: { add?: string[]; remove?: string[] }): Promise<void> {
     for (const name of change.remove ?? []) {
       await this.req("DELETE", `/issues/${id}/labels/${encodeURIComponent(name)}`, undefined, [404]); // 無いラベルは無視
@@ -120,6 +116,7 @@ export class GitHubTracker implements Tracker {
     if (change.add?.length) await this.req("POST", `/issues/${id}/labels`, { labels: change.add });
   }
 
+  /** ラベルを最後に付けたユーザー。今は使っていない（#37 の 3 で、ラベルが付いた時刻の取得に作り替える）。 */
   async getLabelActor(id: string, label: string): Promise<string | null> {
     // イベントは古い順。最新の付与者を得るには全ページが必要（1 ページ目だけだと古い付与者を返してしまう）
     const events = await this.getAll<GhEvent>(`/issues/${id}/events?per_page=100`);

@@ -22,16 +22,12 @@ export interface Tracker {
   listByLabel(label: string): Promise<Issue[]>;
   getIssue(id: string): Promise<Issue>;
   addComment(id: string, body: string): Promise<Comment>;
-  /** 人が編集した最新の本文を読むために使う */
-  getComment(id: string, commentId: string): Promise<Comment>;
   setLabels(id: string, change: { add?: string[]; remove?: string[] }): Promise<void>;
-  /** ラベルを最後に付けたユーザー（承認者の確認用）。不明なら null。 */
-  getLabelActor(id: string, label: string): Promise<string | null>;
 }
 
 export interface BlockerProposal {
   blockerId: string;
-  /** 回答案（人が編集して承認する） */
+  /** 回答案（人が確認・編集して回答する） */
   answer: string;
   /** AI の見立て・根拠。確定ではなく提案であることを明示する。 */
   rationale: string;

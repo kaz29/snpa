@@ -37,7 +37,7 @@ assert.equal(bad.errors.length, 2);
 
 // events（オーケストレーター側）
 const orch = read("fixtures/orchestrator-events.jsonl").split("\n").filter(Boolean).map((l) => OrchestratorEvent.parse(JSON.parse(l)));
-assert.equal(orch.length, 4);
+assert.equal(orch.length, 6);
 
 // runId は issue-<N>（issue 番号・ブランチ・パスと一致し、同じ run のフィクスチャ同士で揃う）
 for (const r of [req, resume]) {

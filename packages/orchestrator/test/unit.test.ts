@@ -6,7 +6,8 @@ import { describe, it } from "node:test";
 import { GitHubTracker, nextLink } from "../src/adapters/github.js";
 import { Config } from "../src/orchestrator/config.js";
 import { isSafeSpecPath, parseDependencies, parseSpecPath, resolveSpecFile } from "../src/orchestrator/orchestrator.js";
-import { parseAnswers, renderProposal, renderSpecAddendum } from "../src/orchestrator/proposal.js";
+import { renderSpecAddendum } from "../src/orchestrator/proposal.js";
+import { LegacyStateError, assertNoLegacyStates } from "../src/orchestrator/state.js";
 import type { Blocker } from "@agent-sandbox/common";
 
 const blockers: Blocker[] = [
@@ -14,30 +15,7 @@ const blockers: Blocker[] = [
   { id: "b2", kind: "missing_info", question: "認証方式は？", evidence: "", impact: "", options: [] },
 ];
 
-describe("proposal", () => {
-  const body = renderProposal({
-    runId: "issue-1",
-    round: 1,
-    maxRounds: 3,
-    approvedLabel: "ai:approved",
-    blockers,
-    proposals: [
-      { blockerId: "b1", answer: "最大100", rationale: "既存に合わせる" },
-      { blockerId: "b2", answer: "", rationale: "" },
-    ],
-  });
-
-  it("回答案を読み戻せる（空の回答は除外）", () => {
-    const a = parseAnswers(body);
-    assert.equal(a.get("b1"), "最大100");
-    assert.equal(a.has("b2"), false);
-  });
-
-  it("人の編集（回答の追記）が反映される", () => {
-    const edited = body.replace("~~~answer\n\n~~~", "~~~answer\nJWT\n~~~");
-    assert.equal(parseAnswers(edited).get("b2"), "JWT");
-  });
-
+describe("仕様への追記", () => {
   it("仕様への追記に承認者と回答が入る", () => {
     const t = renderSpecAddendum({ issueNumber: 7, approvedBy: "kaz29", items: [{ blocker: blockers[0]!, answer: "最大100" }] });
     assert.match(t, /Issue #7 \/ 承認: kaz29/);
@@ -62,6 +40,41 @@ describe("設定: repo.baseBranch（K1）", () => {
     assert.equal(parse({}).data?.repo.baseBranch, "main");
     assert.equal(parse({ baseBranch: "develop" }).data?.repo.baseBranch, "develop");
     assert.equal(parse({ baseBranch: "" }).success, false);
+  });
+});
+
+describe("設定: approvers の廃止", () => {
+  const base = { repo: { owner: "o", name: "r", cloneUrl: "/r.git" }, runsRoot: "runs", sandbox: { command: ["x"] } };
+  it("残っていれば、理由を示してエラーにする", () => {
+    assert.equal(Config.safeParse(base).success, true);
+    for (const approvers of [["kaz29"], []]) {
+      const r = Config.safeParse({ ...base, approvers });
+      assert.match(r.error!.issues[0]!.message, /approvers は廃止/);
+    }
+  });
+});
+
+describe("旧 state の検出", () => {
+  it("処理中の run をすべて示し、壊れた state や終わった run とは区別する", () => {
+    const root = mkdtempSync(join(tmpdir(), "legacy-"));
+    const put = (name: string, text: string) => {
+      mkdirSync(join(root, name));
+      writeFileSync(join(root, name, "state.json"), text);
+    };
+    put("issue-1", JSON.stringify({ status: "done", proposalCommentId: "1", blockers: [] }));
+    put("issue-2", "{ broken");
+    mkdirSync(join(root, "issue-3"));
+    assertNoLegacyStates(root);
+    assertNoLegacyStates(join(root, "missing"));
+    put("issue-4", JSON.stringify({ status: "awaiting_approval" }));
+    put("issue-5", JSON.stringify({ status: "done", pendingEscalation: "x" }));
+    assert.throws(() => assertNoLegacyStates(root), (e: Error) => {
+      assert.ok(e instanceof LegacyStateError);
+      assert.deepEqual(e.runs.map((r) => r.runId).sort(), ["issue-4", "issue-5"]);
+      assert.match(e.message, /issue-4: .*awaiting_approval/);
+      assert.match(e.message, /issue-5: .*pendingEscalation/);
+      return true;
+    });
   });
 });
 

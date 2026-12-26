@@ -10,6 +10,5 @@
   "concurrency": 3,
   "maxLoops": 5,
   "maxRetries": 2,
-  "maxProposalRounds": 3,
-  "approvers": ["kaz29"]
+  "maxProposalRounds": 3
 }

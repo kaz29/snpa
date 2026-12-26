@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { z } from "zod";
 import { CommandProposer } from "./adapters/command-proposer.js";
 import { GitHubTracker } from "./adapters/github.js";
 import { Config } from "./orchestrator/config.js";
@@ -6,6 +7,7 @@ import { GitOps } from "./orchestrator/git.js";
 import { Orchestrator } from "./orchestrator/orchestrator.js";
 import type { Logger } from "./orchestrator/ports.js";
 import { ProcessRunner } from "./orchestrator/runner.js";
+import { LegacyStateError } from "./orchestrator/state.js";
 
 const configPath = process.argv[2];
 if (!configPath) {
@@ -18,7 +20,12 @@ if (!token) {
   process.exit(2);
 }
 
-const config = Config.parse(JSON.parse(readFileSync(configPath, "utf8")));
+const parsed = Config.safeParse(JSON.parse(readFileSync(configPath, "utf8")));
+if (!parsed.success) {
+  console.error(`設定が不正です: ${configPath}\n${z.prettifyError(parsed.error)}`);
+  process.exit(2);
+}
+const config = parsed.data;
 if (!config.proposer) {
   console.error("config.proposer が未設定です（ブロッカー解消案を作るコマンド）");
   process.exit(2);
@@ -36,7 +43,13 @@ const orchestrator = new Orchestrator({
   log,
 });
 
-orchestrator.recover();
+try {
+  orchestrator.recover();
+} catch (e) {
+  if (!(e instanceof LegacyStateError)) throw e;
+  console.error(e.message);
+  process.exit(1);
+}
 
 let stopping = false;
 const loop = async () => {

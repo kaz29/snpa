@@ -114,18 +114,60 @@
         },
         "type": {
           "type": "string",
-          "const": "proposal_posted"
+          "const": "stop_recorded"
         },
-        "blockerIds": {
-          "minItems": 1,
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
+        "stopId": {
+          "type": "string"
         },
-        "url": {
+        "kind": {
           "type": "string",
-          "format": "uri"
+          "enum": [
+            "blocked",
+            "loop_exceeded",
+            "failed",
+            "needs_human"
+          ]
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "runId",
+        "seq",
+        "ts",
+        "type",
+        "stopId",
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "type": "number",
+          "const": 1
+        },
+        "runId": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9._-]+$"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "ts": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "type": {
+          "type": "string",
+          "const": "draft_written"
+        },
+        "stopId": {
+          "type": "string"
         },
         "round": {
           "type": "integer",
@@ -139,8 +181,7 @@
         "seq",
         "ts",
         "type",
-        "blockerIds",
-        "url",
+        "stopId",
         "round"
       ],
       "additionalProperties": false
@@ -169,21 +210,13 @@
         },
         "type": {
           "type": "string",
-          "const": "proposal_approved"
+          "const": "draft_failed"
         },
-        "blockerIds": {
-          "minItems": 1,
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "approvedBy": {
+        "stopId": {
           "type": "string"
         },
-        "url": {
-          "type": "string",
-          "format": "uri"
+        "message": {
+          "type": "string"
         }
       },
       "required": [
@@ -192,8 +225,111 @@
         "seq",
         "ts",
         "type",
-        "blockerIds",
-        "approvedBy"
+        "stopId",
+        "message"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "type": "number",
+          "const": 1
+        },
+        "runId": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9._-]+$"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "ts": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "type": {
+          "type": "string",
+          "const": "reply_accepted"
+        },
+        "replyId": {
+          "type": "string"
+        },
+        "stopId": {
+          "type": "string"
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "resume",
+            "abort"
+          ]
+        },
+        "repliedBy": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "runId",
+        "seq",
+        "ts",
+        "type",
+        "replyId",
+        "stopId",
+        "action",
+        "repliedBy"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "type": "number",
+          "const": 1
+        },
+        "runId": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9._-]+$"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "ts": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "type": {
+          "type": "string",
+          "const": "reply_rejected"
+        },
+        "replyId": {
+          "type": "string"
+        },
+        "stopId": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "runId",
+        "seq",
+        "ts",
+        "type",
+        "replyId",
+        "reason"
       ],
       "additionalProperties": false
     },

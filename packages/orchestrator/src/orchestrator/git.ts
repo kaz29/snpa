@@ -5,6 +5,14 @@ import { promisify } from "node:util";
 
 const execFileP = promisify(execFile);
 
+/** 1 行 1 コミットで「SHA Reply-Key の値…」を出す git log の書式 */
+const REPLY_KEY_FORMAT = "--format=%H %(trailers:key=Reply-Key,valueonly,separator=%x20)";
+const parseReplyKeys = (log: string) =>
+  log.split("\n").filter(Boolean).map((line) => {
+    const [sha, ...keys] = line.trim().split(/\s+/);
+    return { sha: sha!, keys };
+  });
+
 /** git CLI の薄いラッパ。作業ブランチの作成・同期・コミット・push だけを担う。 */
 export class GitOps {
   constructor(private readonly ident: { userName: string; userEmail: string }) {}
@@ -12,7 +20,8 @@ export class GitOps {
   private async git(cwd: string, args: string[]): Promise<string> {
     const { stdout } = await execFileP(
       "git",
-      ["-c", `user.name=${this.ident.userName}`, "-c", `user.email=${this.ident.userEmail}`, ...args],
+      // パスは issue 本文から来る。`*` などを pathspec として展開させない
+      ["--literal-pathspecs", "-c", `user.name=${this.ident.userName}`, "-c", `user.email=${this.ident.userEmail}`, ...args],
       { cwd, maxBuffer: 16 * 1024 * 1024 },
     );
     return stdout.trim();
@@ -53,9 +62,10 @@ export class GitOps {
     }
   }
 
+  /** paths だけをコミットする（sandbox が残したステージ済みの変更は含めない）。 */
   async commit(workdir: string, message: string, paths: string[]): Promise<string> {
     await this.git(workdir, ["add", "--", ...paths]);
-    await this.git(workdir, ["commit", "-m", message]);
+    await this.git(workdir, ["commit", "-m", message, "--", ...paths]);
     return this.headSha(workdir);
   }
 
@@ -65,5 +75,34 @@ export class GitOps {
 
   async headSha(workdir: string): Promise<string> {
     return this.git(workdir, ["rev-parse", "HEAD"]);
+  }
+
+  /** `Reply-Key: <key>` の trailer を持つコミットを HEAD から探す。無ければ null。 */
+  async findReplyCommit(workdir: string, key: string): Promise<string | null> {
+    // --grep は前方一致も拾うので、trailer の値で確かめる
+    const log = await this.git(workdir, ["log", "--fixed-strings", `--grep=Reply-Key: ${key}`, REPLY_KEY_FORMAT, "HEAD"]);
+    return parseReplyKeys(log).find((c) => c.keys.includes(key))?.sha ?? null;
+  }
+
+  /**
+   * 回答の反映の途中で残ったものを捨てる。対象は、この停止の `Reply-Key` を持つ未 push のコミットと、
+   * path の未コミットの変更だけ。sandbox が残した他のコミットや変更には触れない。
+   */
+  async discardReplyLeftovers(workdir: string, branch: string, stopUid: string, path: string): Promise<void> {
+    await this.git(workdir, ["fetch", "origin"]); // push の直後に落ちたものを「未 push」と誤らないため
+    await this.git(workdir, ["checkout", branch]);
+    const unpushed = async () => parseReplyKeys(await this.git(workdir, ["log", REPLY_KEY_FORMAT, `origin/${branch}..HEAD`]));
+    const ours = (c?: { keys: string[] }) => c?.keys.some((k) => k.startsWith(`${stopUid}/`)) ?? false;
+    let commits = await unpushed();
+    while (ours(commits[0])) {
+      await this.git(workdir, ["reset", "--soft", "HEAD~1"]);
+      commits = await unpushed();
+    }
+    if (commits.some(ours)) throw new Error("未 push の反映コミットの上に別のコミットがあるため、取り除けません");
+
+    await this.git(workdir, ["reset", "-q", "--", path]);
+    const tracked = await this.git(workdir, ["ls-tree", "--name-only", "HEAD", "--", path]);
+    if (tracked) await this.git(workdir, ["checkout", "HEAD", "--", path]);
+    else await this.git(workdir, ["clean", "-fq", "--", path]);
   }
 }

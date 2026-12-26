@@ -154,7 +154,7 @@ sequenceDiagram
 | `runsRoot` | 必須 | |
 | `sandbox.command` | 必須 | `{request}` を request.json のパスに置換 |
 | `sandbox.stallTimeoutMs` / `killGraceMs` / `monitorIntervalMs` | 300000 / 10000 / 1000 | |
-| `proposer.command` / `timeoutMs` | （main では必須）/ 300000 | stdin JSON → stdout JSON 配列 |
+| `proposer.command` / `timeoutMs` | （main では必須）/ 300000 | stdin JSON → stdout JSON 配列。`claude -p` を使うなら `src/claude-proposer.ts`（下記「差し替え可能なポート」） |
 | `labels.*` | `ai:ready` 等 | |
 | `concurrency` | 3 | 同時実行数 |
 | `pollIntervalMs` | 30000 | |
@@ -170,9 +170,14 @@ sequenceDiagram
 ## 差し替え可能なポート（`ports.ts`）
 - `Tracker`: `listByLabel` / `getIssue` / `addComment` / `getComment` / `setLabels` / `getLabelActor`。実装は `GitHubTracker`（REST、モック fetch でのみ検証）。一覧系（`listByLabel` / `getLabelActor` のイベント）は Link ヘッダーの `rel="next"` を辿って全ページ取得する。イベントは古い順なので、1 ページ目だけでは最新の付与者を取れない。100 ページを超えたとき、または API と別オリジンの URL を指されたときは例外にする（トークンを外に送らない）
 - `Proposer`: `propose({ issue, blockers, specText }) → BlockerProposal[]`。実装は `CommandProposer`（外部コマンド）。
+  - 同梱のコマンド `src/claude-proposer.ts` は、ホストの `claude -p` で回答案を作る。認証はホストの `claude` のログイン状態や環境変数に従う。`command` の相対パスは `packages/orchestrator`（`pnpm ... start` の実行場所）から見たもの
+  - 引数: `--model <名前>`（任意）、`--timeout-ms <ms>`（既定 240000。`proposer.timeoutMs` より短くする。先に外側で止めると `claude` のプロセスが残る）、`--claude-bin <パス>`（既定 `claude`）
+  - issue と仕様の本文は信頼できない入力なので、ツール・MCP・ユーザー設定を使わせず、空の一時ディレクトリで動かし、GitHub のトークンを環境変数から除く
+  - 出力に全ブロッカーがちょうど 1 回ずつ無ければ失敗とする。妥当な案を出せないブロッカーは `answer` を空にし、人が埋める
 - `SandboxRunner`: `start(req) → RunHandle`。実装は `ProcessRunner`。
 
 ## テスト
 - `test/unit.test.ts`: 提案コメントの render/parse、issue 本文の解釈、spec パスの検証、GitHubTracker（モック fetch、ページング含む）
 - `test/e2e.test.ts`: 実 git（bare リポジトリ）・実プロセス・`fake-sandbox.ts`・`FakeTracker`/`FakeProposer` で、正常系、main 以外の baseBranch、ループ超過、ブロッカー承認（権限なし却下含む）、空回答、再試行、無応答、依存、spec 不足、spec パスの外部参照（`..` / `.git` / シンボリックリンク）、同時実行数、再起動復旧、needs-human にした run が再起動で再開しないこと、再試行の起動失敗、壊れた `state.json` を検証
 - 偽 CLI は issue タイトルの `[ok|loop|blocked|blocked_empty|cancelled|flaky|crash|fatal10|stall|loop_blocked|loop_crash]` で挙動を切り替える
+- `test/claude-proposer.test.ts`: `claude -p` のラッパー（偽の `claude`。出力の検証、異常終了、タイムアウト、トークンを渡さないこと）

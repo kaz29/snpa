@@ -1,0 +1,14 @@
+{
+  "name": "@agent-sandbox/sandbox",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "1 issue 分の開発フローをコンテナ内の Claude CLI で実行する CLI",
+  "bin": { "agent-sandbox": "./bin/agent-sandbox.mjs" },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test test/*.test.ts"
+  },
+  "dependencies": { "@agent-sandbox/common": "workspace:*", "tsx": "^4.19.0" },
+  "devDependencies": { "@types/node": "^22.0.0", "typescript": "^5.6.0" }
+}

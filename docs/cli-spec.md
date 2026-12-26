@@ -1,10 +1,21 @@
-# sandbox CLI（agent.sandbox）仕様 — ドラフト
+# sandbox CLI（agent-sandbox）仕様 — ドラフト
 
-> **状態: ドラフト（未実装）**。契約部分（[contract.md](contract.md)）は確定・実装済み。それ以外は方針レベルで、未決事項は「未決」と明記している（一覧は [roadmap.md](roadmap.md)）。
+> **状態: ドラフト（`run --request` の基盤だけ実装済み）**。契約部分（[contract.md](contract.md)）は確定・実装済み。それ以外は方針レベルで、未決事項は「未決」と明記している（一覧は [roadmap.md](roadmap.md)）。
 
 ## 位置づけ
 1 issue 分の開発フローを、Docker コンテナ内の Claude CLI（headless）で実行する CLI。オーケストレーターからも人の手でも起動できる。
-実装場所は `packages/sandbox`（予定。既存の社内 agent.sandbox CLI を取り込むか、別リポジトリのまま契約対応するかは**未決**）。
+実装場所は `packages/sandbox`。新規に作る（[decisions.md](decisions.md) の D15）。
+
+## 実装状況
+`run --request` の入出力・heartbeat・中断・終了処理まで実装済み。開発フロー（下記）は未実装で、起動すると `NOT_IMPLEMENTED`（終了コード 30）で終わる。
+
+- `bin/agent-sandbox.mjs`: 入口。どのディレクトリからでも起動できる
+- `src/cli.ts`: 引数と request の検証、シグナルの受け取り
+- `src/run.ts`（`executeRun`）: 実行の枠。status / events / heartbeat / 終了コードを一手に書く
+- `src/flow.ts`: フローの型。フェーズの実装は `FlowContext`（`phase` / `update` / `emit` / `signal`）だけを通して報告し、結果を返すか `RunFailure` を投げる
+- `src/redact.ts`: 秘密情報の除去
+
+オーケストレーターの `sandbox.command` には `node` の実体と `bin/agent-sandbox.mjs` を絶対パスで指定する（例: `packages/orchestrator/config.example.json`）。Volta の shim の `node` を挟むと SIGTERM が届かず、CLI が残る。
 
 ## コマンド
 
@@ -79,8 +90,11 @@ reviewPoints: ["セキュリティ", "テストの網羅性", ...]
 ## 契約上の義務
 - 入力は `@agent-sandbox/common` の `RunRequest` で検証し、出力は `writeStatusAtomic` / `JsonlEventWriter` で書く。
 - running 中は `heartbeatAt` を約 30 秒ごとに更新する。
-- SIGTERM でコンテナを止め、`cancelled` を書いて 130 で終了する。
-- 秘密情報をログ・イベントに出さない。
+- SIGTERM（と SIGINT）でコンテナを止め、`cancelled` を書いて 130 で終了する。後始末は 8 秒まで待ち、終わらなければ打ち切る（オーケストレーターは既定 10 秒で SIGKILL する）。
+- 秘密情報をログ・イベントに出さない。名前に `TOKEN` / `SECRET` / `PASSWORD` / `API_KEY` などを含む環境変数の値（8 文字以上）と、GitHub・Anthropic・AWS のキーの形をした文字列、URL に埋め込まれた認証情報を `***` に置き換える。それ以外の形の秘密情報は検出できない。
+- 引数や request が不正なら、`status.json` を書かずに 30 で終わる（出力先を信用できないため）。理由は stderr に出す。
+- workdir のブランチが `git.branch` と違えば、何もせずに `BRANCH_MISMATCH`（30）で終わる。
+- 原因の分からない例外は `INTERNAL_ERROR`（10、再試行可）にする。
 - `blocked` / `loop_exceeded` で止まるとき積んだコミットを push するかは**未決**（案: 常に push してから終了）。
 
 ## 受け入れ基準

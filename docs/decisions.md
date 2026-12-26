@@ -4,7 +4,7 @@
 
 | # | 決定 | 理由 |
 |---|---|---|
-| D1 | Node.js + TypeScript の pnpm monorepo（`common` / `orchestrator` / 予定 `sandbox`）。Python は使わない | 契約の型と実行時検証（zod）を両側で共有するため |
+| D1 | Node.js + TypeScript の pnpm monorepo（`common` / `orchestrator` / `sandbox`）。Python は使わない | 契約の型と実行時検証（zod）を両側で共有するため |
 | D2 | takt は使わず自前で作る。設計は OpenAI Symphony を参考（ポーリング型、issue ごとの隔離 workspace、人レビュー待ちへの引き渡し） | 必要な制御（ブロッカー承認・ループ上限）を最小構成で持つため |
 | D3 | オーケストレーターと sandbox は CLI 境界のみで疎結合。契約は `request.json` / `status.json` / `events.jsonl` / 終了コード（0, 10, 20, 30, 40, 130） | 単体実行・偽 CLI での e2e・別言語実装を可能にする |
 | D4 | 状態は DB を持たず、トラッカーのラベル + `runs/<runId>/` のファイルに置く。内部状態は `state.json`、人とのやり取りは `stops/`・`receipts/`（agent → factory）と `replies/`（factory → agent）に分け、それぞれ書き手を 1 つにする | 運用を単純に保ち、書き込みの競合を避けるため。issue は依頼・状態ラベル・結果だけにし、途中のやり取りで読みにくくしない。詳細は [human-loop.md](human-loop.md) |
@@ -18,3 +18,4 @@
 | D12 | `status.json` と終了コードが食い違ったら `status.json` を正とする | 終了コードは表現力が乏しく、プロセス監視の一次判定に留める |
 | D13 | ログファイルは単一ライター（sandbox: `events.jsonl`、オーケストレーター: `orchestrator-events.jsonl`） | 追記の競合を避ける |
 | D14 | パッケージはビルドせず TS ソースを直接参照し tsx で実行 | 配布の必要が出るまで単純に保つ |
+| D15 | sandbox CLI は `packages/sandbox` に新規に作る。社内の既存 CLI は取り込まず、参照もしない (#11) | 会社の資産なので、このリポジトリでは使えないため |

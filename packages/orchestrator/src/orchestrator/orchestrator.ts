@@ -174,7 +174,7 @@ export class Orchestrator {
         const baseSha = await this.d.git.prepareWorkspace({
           cloneUrl: this.cfg.repo.cloneUrl,
           workdir: workDir(this.cfg.runsRoot, runId),
-          baseBranch: "main",
+          baseBranch: this.cfg.repo.baseBranch,
           branch,
         });
         if (existing) await this.d.git.syncBranch(workDir(this.cfg.runsRoot, runId), branch);
@@ -203,7 +203,7 @@ export class Orchestrator {
       maxLoops: this.cfg.maxLoops,
       outputDir: outDir(this.cfg.runsRoot, state.runId),
       workdir: workDir(this.cfg.runsRoot, state.runId),
-      git: { baseBranch: "main", branch: state.branch, baseSha: state.baseSha },
+      git: { baseBranch: this.cfg.repo.baseBranch, branch: state.branch, baseSha: state.baseSha },
       resolutions: state.resolutions,
     });
     state.status = "running";

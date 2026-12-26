@@ -18,7 +18,7 @@ const FAKE = resolve(here, "../scripts/fake-sandbox.ts");
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const sh = (cwd: string, ...a: string[]) => execFileSync("git", a, { cwd, encoding: "utf8" }).trim();
 
-function setup(over: Record<string, unknown> = {}) {
+function setup(over: Record<string, unknown> = {}, repo: Record<string, unknown> = {}) {
   const root = mkdtempSync(join(tmpdir(), "orch-"));
   const remote = join(root, "remote.git");
   sh(root, "init", "--bare", "-b", "main", remote);
@@ -31,7 +31,7 @@ function setup(over: Record<string, unknown> = {}) {
   sh(seed, "push", "origin", "HEAD:main");
 
   const config = Config.parse({
-    repo: { owner: "o", name: "r", cloneUrl: remote },
+    repo: { owner: "o", name: "r", cloneUrl: remote, ...repo },
     runsRoot: join(root, "runs"),
     sandbox: { command: [TSX, FAKE, "{request}"], stallTimeoutMs: 120_000, killGraceMs: 500, monitorIntervalMs: 50 },
     defaultStack: "node",
@@ -73,6 +73,26 @@ describe("orchestrator e2e（実git・実プロセス・偽sandbox）", () => {
     assert.match(s.remoteFile("ai/issue-1", "impl/1.txt"), /implemented issue 1/); // 作業ブランチにコミットが積まれる
     // main は汚れない
     assert.throws(() => s.remoteFile("main", "impl/1.txt"));
+  });
+
+  it("repo.baseBranch が main 以外なら、そのブランチから作業ブランチを作り request.json に渡す（K1）", T, async () => {
+    const s = setup({}, { baseBranch: "develop" });
+    // develop にだけあるコミットを積み、main と区別できるようにする
+    const seed = join(s.root, "seed");
+    writeFileSync(join(seed, "develop-only.txt"), "develop\n");
+    sh(seed, "add", ".");
+    sh(seed, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "develop only");
+    sh(seed, "push", "origin", "HEAD:develop");
+    const developSha = sh(seed, "rev-parse", "HEAD");
+
+    s.tracker.add({ number: 14, title: "[ok]", body, labels: ["ai:ready"] });
+    await settle(s.orch);
+    assert.deepEqual(s.tracker.labelsOf("14"), ["ai:review"]);
+    const req = JSON.parse(readFileSync(join(s.config.runsRoot, "issue-14", "out", "request.json"), "utf8"));
+    assert.equal(req.git.baseBranch, "develop");
+    assert.equal(req.git.baseSha, developSha);
+    assert.equal(s.remoteFile("ai/issue-14", "develop-only.txt"), "develop\n");
+    assert.throws(() => s.remoteFile("main", "develop-only.txt"));
   });
 
   it("ループ上限超過: ai:loop-exceeded と要約コメント", T, async () => {

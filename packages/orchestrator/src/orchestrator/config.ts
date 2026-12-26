@@ -18,6 +18,8 @@ export const Config = z.object({
     name: z.string(),
     /** clone 元（URL またはローカルパス） */
     cloneUrl: z.string(),
+    /** 作業ブランチの起点。request.json の git.baseBranch にも渡す */
+    baseBranch: z.string().min(1).default("main"),
     apiBase: z.string().default("https://api.github.com"),
   }),
   runsRoot: z.string(),

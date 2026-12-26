@@ -2,15 +2,24 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { writeClosed } from "@agent-sandbox/common";
 import { saveState } from "../src/orchestrator/state.js";
-import { T, attemptsOf, body, clock, lastStop, reply, requestOf, settle, setup, sleep, stateOf, type Setup } from "./helpers.js";
+import { T, attemptsOf, body, clock, closings, dirOf, lastStop, reply, requestOf, settle, setup, sleep, stateOf, type Setup } from "./helpers.js";
+
+/** 実行中に落ちた想定にする。直前の停止は、仕切り直しで解決済みにする */
+function crashedWhileRunning(s: Setup, n: number) {
+  const { stopId } = lastStop(s, n);
+  writeClosed(dirOf(s, n), { stopId, closedAt: new Date().toISOString(), reason: "restarted" });
+  saveState(s.config.runsRoot, { ...stateOf(s, n), status: "running", lastClosed: { stopId, reason: "restarted" } });
+  Object.assign(s.tracker.issues.get(String(n))!, { title: "[ok]", labels: ["ai:running"] });
+}
 
 describe("e2e: 失敗と再起動からの復旧", () => {
   /** needs-human になった run が、再起動しても動かず、ready の付け直しで再開することを確かめる */
-  async function assertParkedUntilReady(s: Setup, n: number, status = "waiting_human") {
+  async function assertParkedUntilReady(s: Setup, n: number) {
     const id = String(n);
     assert.deepEqual(s.tracker.labelsOf(id), ["ai:needs-human"]);
-    assert.equal(stateOf(s, n).status, status);
+    assert.equal(stateOf(s, n).status, "waiting_human");
     const comments = s.tracker.comments.get(id)!.length;
 
     const orch2 = s.make();
@@ -63,16 +72,50 @@ describe("e2e: 失敗と再起動からの復旧", () => {
     await assertParkedUntilReady(s, 34);
   });
 
-  it("state が running のまま残っていても、needs-human の issue は再開しない（K3）", T, async () => {
+  it("停止が未解決なら、state が running のまま残っていても再開せず、waiting_human に直す（K3）", T, async () => {
     const s = setup();
     s.tracker.add({ number: 35, title: "[cancelled]", body, labels: ["ai:ready"] });
     await settle(s.orch);
     const state = stateOf(s, 35);
-    saveState(s.config.runsRoot, { ...state, status: "running" }); // 修正前の版が残した state の想定
+    saveState(s.config.runsRoot, { ...state, status: "running" });
     const orch2 = s.make();
     orch2.recover();
     await settle(orch2);
-    await assertParkedUntilReady(s, 35, "done");
+    await assertParkedUntilReady(s, 35);
+  });
+
+  it("再試行を待つ間に人が needs-human を付けたら、再開せずに停止を作る", T, async () => {
+    const c = clock();
+    const s = setup({}, { now: c.now });
+    s.tracker.add({ number: 60, title: "[flaky]", body, labels: ["ai:ready"] });
+    await untilRetryWait(s, 60);
+    s.tracker.issues.get("60")!.labels = ["ai:needs-human"];
+    c.ms += 10;
+    await settle(s.orch);
+    assert.deepEqual(closings(s, 60), [null]);
+    assert.deepEqual([lastStop(s, 60).kind, lastStop(s, 60).allowedActions], ["needs_human", ["resume", "abort"]]);
+    assert.equal(attemptsOf(s, 60), 1);
+    reply(s, 60);
+    await settle(s.orch);
+    assert.deepEqual(s.tracker.labelsOf("60"), ["ai:review"]);
+  });
+
+  it("再試行を待つ間に issue が閉じられたら、停止を作らずに終える。開き直して ready を付ければ続けられる", T, async () => {
+    const c = clock();
+    const s = setup({}, { now: c.now });
+    s.tracker.add({ number: 61, title: "[flaky]", body, labels: ["ai:ready"] });
+    await untilRetryWait(s, 61);
+    const issue = s.tracker.issues.get("61")!;
+    issue.state = "closed";
+    c.ms += 10;
+    await settle(s.orch);
+    assert.deepEqual(s.tracker.labelsOf("61"), []);
+    assert.deepEqual(closings(s, 61), []);
+    assert.deepEqual([stateOf(s, 61).status, attemptsOf(s, 61)], ["done", 1]);
+    issue.state = "open";
+    s.tracker.humanLabels("61", "ai:ready");
+    await settle(s.orch);
+    assert.deepEqual(s.tracker.labelsOf("61"), ["ai:review"]);
   });
 
   /** flaky な issue を 1 回失敗させ、再試行待ちにする */
@@ -128,13 +171,7 @@ describe("e2e: 失敗と再起動からの復旧", () => {
     const s = setup();
     for (const n of [42, 43]) s.tracker.add({ number: n, title: "[cancelled]", body, labels: ["ai:ready"] });
     await settle(s.orch);
-    for (const n of [42, 43]) {
-      const st = stateOf(s, n);
-      saveState(s.config.runsRoot, { ...st, status: "running" }); // 実行中に落ちた想定
-      const issue = s.tracker.issues.get(String(n))!;
-      issue.title = "[ok]";
-      issue.labels = ["ai:running"];
-    }
+    for (const n of [42, 43]) crashedWhileRunning(s, n);
     s.git.failSync(2, "issue-42");
     const orch2 = s.make();
     orch2.recover();
@@ -218,12 +255,7 @@ describe("e2e: 失敗と再起動からの復旧", () => {
       const s = setup();
       for (const n of [50, 51]) s.tracker.add({ number: n, title: "[cancelled]", body, labels: ["ai:ready"] });
       await settle(s.orch);
-      for (const n of [50, 51]) {
-        saveState(s.config.runsRoot, { ...stateOf(s, n), status: "running" }); // 実行中に落ちた想定
-        const issue = s.tracker.issues.get(String(n))!;
-        issue.title = "[ok]";
-        issue.labels = ["ai:running"];
-      }
+      for (const n of [50, 51]) crashedWhileRunning(s, n);
       const f = breakState(s, 50, corrupt);
       s.tracker.failNext("getIssue", 1); // 最初の確認に失敗しても、次の tick でやり直す
       const orch2 = s.make();

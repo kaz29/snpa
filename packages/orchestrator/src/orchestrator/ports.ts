@@ -22,6 +22,8 @@ export interface Tracker {
   listByLabel(label: string): Promise<Issue[]>;
   getIssue(id: string): Promise<Issue>;
   addComment(id: string, body: string): Promise<Comment>;
+  /** ラベルが最後に付いた時刻（ISO 8601。このマシンの時計に合わせたもの）。付いた記録が無ければ null。 */
+  labeledAt(id: string, label: string): Promise<string | null>;
   setLabels(id: string, change: { add?: string[]; remove?: string[] }): Promise<void>;
 }
 

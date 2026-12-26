@@ -146,15 +146,34 @@ describe("GitHubTracker（fetchをモック）", () => {
     assert.equal(last.body, JSON.stringify({ labels: ["ai:running"] }));
   });
 
-  it("getLabelActor は最後に付けた人を返す", async () => {
+  const labeled = (name: string, created_at: string) => ({ event: "labeled", label: { name }, created_at });
+
+  it("labeledAt は最後に付いた時刻を返す。付いた記録が無ければ null", async () => {
     const t = mk({
       "GET /repos/o/r/issues/1/events": [
-        { event: "labeled", label: { name: "ai:approved" }, actor: { login: "alice" } },
-        { event: "unlabeled", label: { name: "ai:approved" }, actor: { login: "alice" } },
-        { event: "labeled", label: { name: "ai:approved" }, actor: { login: "kaz29" } },
+        labeled("ai:ready", "2026-12-26T10:00:00Z"),
+        { event: "unlabeled", label: { name: "ai:ready" }, created_at: "2026-12-26T11:00:00Z" },
+        labeled("ai:ready", "2026-12-26T12:00:00Z"),
+        labeled("ai:running", "2026-12-26T13:00:00Z"),
       ],
     });
-    assert.equal(await t.getLabelActor("1", "ai:approved"), "kaz29");
+    assert.equal(await t.labeledAt("1", "ai:ready"), "2026-12-26T12:00:00.000Z");
+    assert.equal(await t.labeledAt("1", "ai:review"), null);
+  });
+
+  it("labeledAt は時計の大きなずれを Date ヘッダーで補正し、小さなずれはそのままにする", async () => {
+    const ask = async (skewMs: number) => {
+      const f = (async () =>
+        new Response(JSON.stringify([labeled("ai:ready", "2026-12-26T12:00:00Z")]), {
+          status: 200,
+          headers: { date: new Date(Date.now() - skewMs).toUTCString() },
+        })) as unknown as typeof fetch;
+      const at = await new GitHubTracker({ owner: "o", repo: "r", token: "t", fetch: f }).labeledAt("1", "ai:ready");
+      return Date.parse(at!) - Date.parse("2026-12-26T12:00:00Z");
+    };
+    assert.equal(await ask(1_000), 0);
+    const corrected = await ask(600_000); // このマシンが 10 分進んでいる
+    assert.ok(corrected >= 600_000 && corrected < 605_000, String(corrected));
   });
 
   /** Link ヘッダー付きのページングを返す fetch */
@@ -171,20 +190,20 @@ describe("GitHubTracker（fetchをモック）", () => {
     return { f, seen };
   };
 
-  it("getLabelActor は 100 件を超えるイベントでも最新の付与者を返す（K8）", async () => {
+  it("labeledAt は 100 件を超えるイベントでも最新の時刻を返す（K8）", async () => {
     const base = "https://api.github.com/repos/o/r/issues/1/events";
-    const filler = (n: number) => Array.from({ length: n }, () => ({ event: "commented", actor: { login: "x" } }));
+    const filler = (n: number) => Array.from({ length: n }, () => ({ event: "commented", created_at: "2026-12-26T10:30:00Z" }));
     const { f, seen } = paged({
       [`${base}?per_page=100`]: {
-        items: [{ event: "labeled", label: { name: "ai:approved" }, actor: { login: "kaz29" } }, ...filler(99)],
+        items: [labeled("ai:ready", "2026-12-26T10:00:00Z"), ...filler(99)],
         next: `${base}?per_page=100&page=2`,
       },
       [`${base}?per_page=100&page=2`]: {
-        items: [...filler(49), { event: "labeled", label: { name: "ai:approved" }, actor: { login: "mallory" } }],
+        items: [...filler(49), labeled("ai:ready", "2026-12-26T12:00:00Z")],
       },
     });
     const t = new GitHubTracker({ owner: "o", repo: "r", token: "t", fetch: f });
-    assert.equal(await t.getLabelActor("1", "ai:approved"), "mallory");
+    assert.equal(await t.labeledAt("1", "ai:ready"), "2026-12-26T12:00:00.000Z");
     assert.equal(seen.length, 2);
   });
 
@@ -203,7 +222,7 @@ describe("GitHubTracker（fetchをモック）", () => {
     const base = "https://api.github.com/repos/o/r/issues/1/events?per_page=100";
     const { f, seen } = paged({ [base]: { items: [], next: "https://evil.example/steal" } });
     const t = new GitHubTracker({ owner: "o", repo: "r", token: "t", fetch: f });
-    await assert.rejects(t.getLabelActor("1", "ai:approved"), /想定外のページURL/);
+    await assert.rejects(t.labeledAt("1", "ai:ready"), /想定外のページURL/);
     assert.deepEqual(seen, [base]);
   });
 

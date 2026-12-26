@@ -6,10 +6,14 @@ export class FakeTracker implements Tracker {
   issues = new Map<string, Issue>();
   comments = new Map<string, Comment[]>(); // issueId -> comments
   private nextCommentId = 1;
+  private labelTimes = new Map<string, string>(); // `${issueId} ${label}` -> 最後に付いた時刻
+
+  constructor(private readonly now: () => Date = () => new Date()) {}
+
   private failures = new Map<string, number>(); // メソッド名 -> 残りの失敗回数
 
   /** 次の count 回の呼び出しを失敗させる（API の一時的な障害の再現） */
-  failNext(method: "getIssue" | "setLabels" | "addComment", count: number) {
+  failNext(method: "getIssue" | "labeledAt" | "setLabels" | "addComment", count: number) {
     this.failures.set(method, count);
   }
   private maybeFail(method: string) {
@@ -30,7 +34,16 @@ export class FakeTracker implements Tracker {
       state: partial.state ?? "open",
     };
     this.issues.set(issue.id, issue);
+    for (const l of issue.labels) this.stamp(issue.id, l);
     return issue;
+  }
+
+  private stamp(id: string, label: string) {
+    this.labelTimes.set(`${id} ${label}`, this.now().toISOString());
+  }
+  async labeledAt(id: string, label: string) {
+    this.maybeFail("labeledAt");
+    return this.labelTimes.get(`${id} ${label}`) ?? null;
   }
 
   async listByLabel(label: string) {
@@ -52,13 +65,19 @@ export class FakeTracker implements Tracker {
     this.maybeFail("setLabels");
     const i = this.issues.get(id)!;
     i.labels = i.labels.filter((l) => !(change.remove ?? []).includes(l));
-    for (const l of change.add ?? []) if (!i.labels.includes(l)) i.labels.push(l);
+    for (const l of change.add ?? [])
+      if (!i.labels.includes(l)) {
+        i.labels.push(l);
+        this.stamp(id, l);
+      }
   }
 
   // --- テスト用の「人の操作」 ---
   humanLabels(id: string, label: string) {
     const i = this.issues.get(id)!;
-    if (!i.labels.includes(label)) i.labels.push(label);
+    if (i.labels.includes(label)) return;
+    i.labels.push(label);
+    this.stamp(id, label);
   }
   lastComment(id: string) {
     return (this.comments.get(id) ?? []).at(-1);

@@ -53,16 +53,31 @@ export function checkReply(stop: Stop, reply: Reply): string | null {
   return problems.length ? problems.join(" / ") : null;
 }
 
+export interface Judgement {
+  apply: AcceptableReply | null;
+  reject: RejectedReply[];
+  /** apply の代わりに却下する、より新しい回答。apply が確定してから却下する（先に却下すると、反映に失敗したとき再開できなくなる） */
+  displaced: RejectedReply | null;
+  /** 仕様に反映済みか（reflected）を確かめないと決められない古い回答。空でなければ、最後の停止への回答は apply にも reject にも入れない */
+  unchecked: AcceptableReply[];
+}
+
 /**
  * まだ処理結果が無い回答を、適用する 1 件と却下するものに分ける。
  * 適用するのは、最後の停止が未解決のときの、その停止への最新の回答だけ。
  * 最新の回答が不正でも、古い回答には戻らない（人が取り消したつもりの回答を適用しないため）。
+ * 例外は、古い resume が既に仕様に反映されているとき（reflected）。二重に追記しないよう、最新が resume なら古いほうを適用する。
+ *
+ * reflected: リモートに反映コミットがある古い回答の replyId。無いと確かめたら null、まだ確かめていなければ undefined。
  */
-export function judgeReplies(input: { runId: string; stops: StopEntry[]; replies: ReplyEntry[]; receipts: ReceiptEntry[] }): {
-  apply: AcceptableReply | null;
-  reject: RejectedReply[];
-} {
-  const { runId, stops, replies } = input;
+export function judgeReplies(input: {
+  runId: string;
+  stops: StopEntry[];
+  replies: ReplyEntry[];
+  receipts: ReceiptEntry[];
+  reflected?: string | null;
+}): Judgement {
+  const { runId, stops, replies, reflected } = input;
   const byId = new Map(stops.map((s) => [s.stopId, s]));
   const last = stops.at(-1);
   const open = last && !last.closed ? last.stopId : null;
@@ -76,47 +91,69 @@ export function judgeReplies(input: { runId: string; stops: StopEntry[]; replies
     if (target) latest.set(target, r.replyId); // 連番順なので、最後に残るのが最新
   }
 
-  let apply: AcceptableReply | null = null;
-  const reject: RejectedReply[] = [];
-  for (const r of replies) {
-    if (processed.has(r.replyId)) continue;
-    const no = (reason: string) => reject.push({ replyId: r.replyId, ...(r.stopId ? { stopId: r.stopId } : {}), reason });
-    const target = targetOf(r);
-    const newest = target ? latest.get(target) : undefined;
-    if (newest && newest !== r.replyId) {
-      no(`置き換え済み: 同じ停止への新しい回答 ${newest} があります`);
-      continue;
-    }
-    if (!r.reply.ok) {
-      no(`回答の形式が不正です: ${r.reply.error}`);
-      continue;
-    }
+  /** 回答を単独で見て、適用できるか、却下の理由を返す */
+  const check = (r: ReplyEntry): AcceptableReply | string => {
+    if (!r.reply.ok) return `回答の形式が不正です: ${r.reply.error}`;
     const reply = r.reply.value;
-    if (reply.runId !== runId) {
-      no(`runId が違います（この run: ${runId}、回答: ${reply.runId}）`);
-      continue;
-    }
+    if (reply.runId !== runId) return `runId が違います（この run: ${runId}、回答: ${reply.runId}）`;
     const entry = byId.get(reply.stopId);
-    if (!entry) {
-      no(`停止 ${reply.stopId} はありません${open ? `。未解決の停止は ${open} です` : ""}`);
-      continue;
-    }
+    if (!entry) return `停止 ${reply.stopId} はありません${open ? `。未解決の停止は ${open} です` : ""}`;
     if (entry.closed) {
       const why = entry.closed.ok ? `（${CLOSED_REASONS[entry.closed.value.reason]}: ${entry.closed.value.reason}）` : "";
-      no(`停止 ${reply.stopId} は解決済みです${why}`);
-      continue;
+      return `停止 ${reply.stopId} は解決済みです${why}`;
     }
-    if (reply.stopId !== open) {
-      no(`停止 ${reply.stopId} は最後の停止ではありません。未解決の停止は ${open ?? "ありません"}`);
-      continue;
+    if (reply.stopId !== open) return `停止 ${reply.stopId} は最後の停止ではありません。未解決の停止は ${open ?? "ありません"}`;
+    if (!entry.stop.ok) return `停止 ${reply.stopId} の記録を読めません`;
+    return checkReply(entry.stop.value, reply) ?? { replyId: r.replyId, reply, stop: entry.stop.value };
+  };
+  const rejected = (r: ReplyEntry, reason: string): RejectedReply => ({ replyId: r.replyId, ...(r.stopId ? { stopId: r.stopId } : {}), reason });
+  const replaced = (r: ReplyEntry, by: string) => rejected(r, `置き換え済み: 同じ停止への新しい回答 ${by} があります`);
+
+  const reject: RejectedReply[] = [];
+  const older: { entry: ReplyEntry; accepted: AcceptableReply }[] = []; // 反映済みかもしれない古い回答
+  let newest: ReplyEntry | null = null; // 最後の停止への最新の回答（未処理のとき）
+  for (const r of replies) {
+    if (processed.has(r.replyId)) continue;
+    const target = targetOf(r);
+    const by = target ? latest.get(target)! : r.replyId;
+    if (by !== r.replyId) {
+      const c = target === open ? check(r) : "";
+      // 仕様に反映することがあるのは、blocked への有効な resume だけ
+      if (typeof c !== "string" && c.stop.kind === "blocked" && c.reply.action === "resume") older.push({ entry: r, accepted: c });
+      else reject.push(replaced(r, by));
+    } else if (target && target === open) {
+      newest = r;
+    } else {
+      const c = check(r);
+      if (typeof c === "string") reject.push(rejected(r, c));
     }
-    if (!entry.stop.ok) {
-      no(`停止 ${reply.stopId} の記録を読めません`);
-      continue;
-    }
-    const problem = checkReply(entry.stop.value, reply);
-    if (problem) no(problem);
-    else apply = { replyId: r.replyId, reply, stop: entry.stop.value };
   }
-  return { apply, reject };
+
+  const result: Judgement = { apply: null, reject, displaced: null, unchecked: [] };
+  const latestReply = newest ? check(newest) : null;
+  // 最新が有効な abort なら、反映済みかどうかで結果は変わらない
+  const aborting = latestReply !== null && typeof latestReply !== "string" && latestReply.reply.action === "abort";
+  if (older.length && reflected === undefined && !aborting) return { ...result, unchecked: older.map((o) => o.accepted) };
+
+  const by = open ? latest.get(open)! : "";
+  const kept = older.find((o) => o.accepted.replyId === reflected);
+  for (const o of older) if (o !== kept) reject.push(replaced(o.entry, by));
+  if (!newest || !latestReply) return result; // 最新は却下済み。kept があれば、次の有効な回答が来るまで未処理のまま残す
+
+  if (typeof latestReply === "string") {
+    const note = kept
+      ? `。なお、回答 ${kept.accepted.replyId} は仕様に反映済みです。次に resume を書くと回答 ${kept.accepted.replyId} の内容で再開します。やめるなら abort を書いてください`
+      : "";
+    reject.push(rejected(newest, latestReply + note));
+  } else if (kept && latestReply.reply.action === "resume") {
+    result.apply = kept.accepted;
+    result.displaced = rejected(
+      newest,
+      `回答 ${kept.accepted.replyId} が仕様に反映済みのため、そちらで再開しました。この回答の内容（instructions を含む）は使っていません。直すには仕様ドキュメントを変更してください`,
+    );
+  } else {
+    if (kept) reject.push(replaced(kept.entry, by));
+    result.apply = latestReply;
+  }
+  return result;
 }

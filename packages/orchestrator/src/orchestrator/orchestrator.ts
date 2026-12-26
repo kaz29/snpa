@@ -110,11 +110,21 @@ export function parseDependencies(body: string): number[] {
   return [...body.matchAll(/blocked by #(\d+)/gi)].map((m) => Number(m[1]));
 }
 
+/** 仕様への反映コミットに付ける Reply-Key の値 */
+const replyKey = ({ stop, replyId }: AcceptableReply) => `${stop.uid}/${replyId}`;
+
 type Closed = NonNullable<RunStateFile["lastClosed"]>;
 
 interface Running {
   handle: RunHandle;
   issue: Issue;
+}
+
+/** issue にまだ反映できていない状態ラベル。label が null なら「すべて外す」。since はそれを決めた時刻 */
+interface PendingLabel {
+  issueId: string;
+  label: string | null;
+  since: string;
 }
 
 /** 停止として記録する内容 */
@@ -144,10 +154,14 @@ export class Orchestrator {
   private readonly finished: RunExit[] = [];
   /** runId → 再開してよい時刻(epoch ms) */
   private readonly retryQueue = new Map<string, number>();
-  /** runId → issue にまだ反映できていない状態ラベル（次の tick でやり直す）。null は「すべて外す」 */
-  private readonly pendingLabels = new Map<string, { issueId: string; label: string | null }>();
-  /** runId → 反映に失敗した回答と、やり直してよい時刻(epoch ms) */
-  private readonly replyRetries = new Map<string, { replyId: string; at: number }>();
+  /** runId → issue にまだ反映できていない状態ラベル（次の tick でやり直す） */
+  private readonly pendingLabels = new Map<string, PendingLabel>();
+  /** runId → 反映に失敗した回答、失敗した回数、やり直してよい時刻(epoch ms) */
+  private readonly replyRetries = new Map<string, { replyId: string; failures: number; at: number }>();
+  /** 仕様に反映済みと確かめた回答（Reply-Key）。人の次の回答を待つ間、tick のたびにリモートを見ないため */
+  private readonly reflectedReplies = new Set<string>();
+  /** 起動時に停止が未解決だった run（次の tick で、issue が閉じていないかと、回答案の有無を確認する） */
+  private readonly recoveredStops = new Set<string>();
   /** 起動時に state.json を読めなかった run（次の tick で issue を確認して引き渡す） */
   private readonly unreadableRuns = new Map<string, StateUnreadableError>();
   private readonly events: OrchestratorEvents;
@@ -180,13 +194,80 @@ export class Orchestrator {
       this.log("error", "state is unreadable; not recovering", { runId, error: error.message });
       if (issueIdFrom(runId)) this.unreadableRuns.set(runId, error);
     }
-    for (const s of states) {
-      this.settleClosed(s);
-      if (s.pendingLabel) this.pendingLabels.set(s.runId, { issueId: s.issueId, label: s.pendingLabel.label });
-      if (s.status === "running") this.retryQueue.set(s.runId, 0); // プロセスは失われている → 即再開
-      else if (s.status === "retry_wait") this.retryQueue.set(s.runId, s.retryAt ? Date.parse(s.retryAt) : 0);
+    const byRun = new Map(states.map((s) => [s.runId, s]));
+    const unreadable = new Set(broken.map((b) => b.runId));
+    for (const runId of new Set([...byRun.keys(), ...listRunIds(this.cfg.runsRoot)])) {
+      try {
+        this.recoverRun(runId, byRun.get(runId) ?? null, unreadable.has(runId));
+      } catch (e) {
+        this.log("error", "failed to recover run", { runId, error: (e as Error).message });
+      }
     }
     if (this.retryQueue.size) this.log("info", "recovered runs", { runs: [...this.retryQueue.keys()] });
+  }
+
+  /** 1 件の run を復旧する。順序は docs/human-loop.md「再起動時の復旧」 */
+  private recoverRun(runId: string, state: RunStateFile | null, unreadable: boolean): void {
+    if (state?.pendingLabel) this.pendingLabels.set(runId, { issueId: state.issueId, ...state.pendingLabel });
+    if (state) this.settleClosed(state);
+    this.closeAccepted(runId);
+
+    const last = readStops(this.dir(runId)).at(-1);
+    if (last) this.supersedeOlderStops(runId, last.stopId);
+    // closed.json を書けなくても、state で確定していれば解決済み
+    if (last && !last.closed && state?.lastClosed?.stopId !== last.stopId) {
+      this.recoveredStops.add(runId);
+      // 読めない停止は processReplies で作り直す。state を読めない run は stopUnreadableRuns に任せる
+      if (last.stop.ok && !unreadable) this.continueStop(runId, state, last.stop.value);
+      return; // 人の回答待ち。sandbox は再開しない
+    }
+    if (state?.status === "running") this.retryQueue.set(runId, 0); // プロセスは失われている → 即再開
+    else if (state?.status === "retry_wait") this.retryQueue.set(runId, state.retryAt ? Date.parse(state.retryAt) : 0);
+  }
+
+  /** 停止を書いた後、state に記録する前に落ちた run の、停止の記録を続ける。 */
+  private continueStop(runId: string, state: RunStateFile | null, stop: Stop): void {
+    if (state?.currentStopId === stop.stopId && state.status === "waiting_human") return;
+    const issueId = state?.issueId ?? issueIdFrom(runId);
+    if (!issueId) return;
+    const pending = { label: this.stopLabel(stop.kind), since: stop.createdAt };
+    this.pendingLabels.set(runId, { issueId, ...pending });
+    if (!state) return;
+    const unrecorded = state.currentStopId !== stop.stopId;
+    if (unrecorded && stop.kind === "blocked") state.round++;
+    Object.assign(state, { status: "waiting_human", currentStopId: stop.stopId, pendingLabel: pending, instructions: undefined });
+    saveState(this.cfg.runsRoot, state);
+    if (unrecorded) this.emit(runId, { type: "stop_recorded", stopId: stop.stopId, kind: stop.kind });
+    this.log("info", "continued recording stop", { runId, stopId: stop.stopId });
+  }
+
+  /** 起動時に停止が未解決だった run について、issue が閉じていれば停止を閉じ、回答案が無ければ作り直す。 */
+  private async checkRecoveredStops(): Promise<void> {
+    for (const runId of [...this.recoveredStops]) {
+      try {
+        const last = readStops(this.dir(runId)).at(-1);
+        const state = this.loadStateOrNull(runId);
+        const issueId = state?.issueId ?? issueIdFrom(runId);
+        if (!last || last.closed || !issueId) {
+          this.recoveredStops.delete(runId);
+          continue;
+        }
+        const issue = await this.d.tracker.getIssue(issueId);
+        if (issue.state !== "open") {
+          await this.closeForIssue(issueId, runId, last.stopId, state);
+          this.recoveredStops.delete(runId);
+          continue;
+        }
+        this.recoveredStops.delete(runId);
+        const stop = last.stop.ok ? last.stop.value : null;
+        if (stop?.kind !== "blocked" || last.draft || state?.currentStopId !== stop.stopId) continue;
+        if (state.round > this.cfg.maxProposalRounds) continue;
+        this.actions++;
+        await this.draftAnswers(issue, state, stop);
+      } catch (e) {
+        this.log("error", "failed to check recovered stop; will try again", { runId, error: (e as Error).message });
+      }
+    }
   }
 
   /** 1回分のポーリング。何か処理したら件数を返す（0 なら静か）。 */
@@ -194,6 +275,7 @@ export class Orchestrator {
     this.actions = 0;
     await this.flushLabels();
     await this.stopUnreadableRuns();
+    await this.checkRecoveredStops();
     await this.drainFinished();
     await this.startDueRetries();
     await this.processReplies();
@@ -295,7 +377,8 @@ export class Orchestrator {
     const { runId } = state;
     this.actions++;
     this.unreadableRuns.delete(runId);
-    this.pendingLabels.set(runId, { issueId: issue.id, label: this.cfg.labels.running });
+    const since = state.pendingLabel?.since ?? this.now().toISOString();
+    this.pendingLabels.set(runId, { issueId: issue.id, label: this.cfg.labels.running, since });
     if (await this.applyLabel(runId)) state.pendingLabel = undefined;
     let handle: RunHandle;
     try {
@@ -451,13 +534,21 @@ export class Orchestrator {
     let issue: Issue;
     try {
       issue = await this.d.tracker.getIssue(state.issueId);
+      if (issue.state !== "open") {
+        this.finishRun(state, null);
+        this.retryQueue.delete(runId);
+        this.actions++;
+        this.log("info", "issue is closed; not resuming", { runId });
+        await this.applyLabel(runId);
+        return;
+      }
       // pendingLabel が残っていれば、needs-human は再開した後のラベルの更新漏れ。無ければ人が止めるために付けたもの
       if (issue.labels.includes(this.cfg.labels.needsHuman) && !state.pendingLabel) {
-        state.status = "done";
-        state.instructions = undefined;
-        saveState(this.cfg.runsRoot, state);
-        this.retryQueue.delete(runId);
-        this.log("info", "issue needs human; not resuming", { runId });
+        await this.recordStop(issue, runId, {
+          kind: "needs_human",
+          resumable: true,
+          message: `\`${this.cfg.labels.needsHuman}\` が付けられたため、自動での再開を止めました。`,
+        });
         return;
       }
       await this.d.git.syncBranch(workDir(this.cfg.runsRoot, runId), state.branch);
@@ -516,14 +607,13 @@ export class Orchestrator {
       this.log("error", "failed to record stop", { runId, message: s.message, error: (e as Error).message });
     }
 
-    const L = this.cfg.labels;
-    const label = { blocked: L.blocked, loop_exceeded: L.loopExceeded, failed: L.failed, needs_human: L.needsHuman }[s.kind];
-    this.pendingLabels.set(runId, { issueId: issue.id, label });
+    const pending = { label: this.stopLabel(s.kind), since: this.now().toISOString() };
+    this.pendingLabels.set(runId, { issueId: issue.id, ...pending });
     this.updateState(runId, (state) => {
       Object.assign(state, s.patch);
       state.status = stop ? "waiting_human" : "done"; // 記録できなければ回答を受け取れない。ai:ready の付け直しだけを待つ
       if (stop) state.currentStopId = stop.stopId;
-      state.pendingLabel = { label, since: this.now().toISOString() };
+      state.pendingLabel = pending;
       state.instructions = undefined;
     });
     if (created) {
@@ -540,6 +630,11 @@ export class Orchestrator {
       );
     }
     return stop;
+  }
+
+  private stopLabel(kind: StopKind): string {
+    const L = this.cfg.labels;
+    return { blocked: L.blocked, loop_exceeded: L.loopExceeded, failed: L.failed, needs_human: L.needsHuman }[kind];
   }
 
   /** 同じ理由の未解決の停止。着手処理中の停止が、tick や再起動のたびに増えないようにするため。 */
@@ -590,14 +685,19 @@ export class Orchestrator {
         : "不明点があり、進められません。",
       blockers,
       ...seen,
-      patch: limited ? {} : { round },
+      patch: { round },
     });
-    if (!stop || limited) return;
+    if (stop && !limited) await this.draftAnswers(issue, { ...state, round }, stop);
+  }
+
+  /** 回答案を作って書く。例外は投げない。 */
+  private async draftAnswers(issue: Issue, state: RunStateFile, stop: Stop): Promise<void> {
+    const { runId, round } = state;
     try {
       const specFile = resolveSpecFile(workDir(this.cfg.runsRoot, runId), state.specPath);
       if (!specFile) throw new Error(SPEC_OUTSIDE);
       const specText = existsSync(specFile) ? readFileSync(specFile, "utf8") : null;
-      const proposals = await this.d.proposer.propose({ issue, blockers, specText });
+      const proposals = await this.d.proposer.propose({ issue, blockers: stop.blockers, specText });
       writeDraft(this.dir(runId), { stopId: stop.stopId, createdAt: this.now().toISOString(), proposals });
       this.emit(runId, { type: "draft_written", stopId: stop.stopId, round });
     } catch (e) {
@@ -637,6 +737,7 @@ export class Orchestrator {
     }
     // 確定した後に記録できていないものがあれば先に補う。同じ回答をもう一度適用しないため
     if (state && !this.settleClosed(state)) return;
+    this.closeAccepted(runId);
 
     const issue = { id: state?.issueId ?? issueIdFrom(runId)! };
     const active = this.running.has(runId) || this.retryQueue.has(runId);
@@ -650,7 +751,13 @@ export class Orchestrator {
       return; // 届いている回答は、次の tick で解決済みの停止への回答として却下する
     }
 
-    const { apply, reject } = judgeReplies({ runId, stops: readStops(dir), replies, receipts: readReceipts(dir) });
+    const input = { runId, stops: readStops(dir), replies, receipts: readReceipts(dir) };
+    let judged = judgeReplies(input);
+    if (judged.unchecked.length && !active) {
+      const reflected = await this.findReflected(judged.unchecked, state);
+      if (reflected !== undefined) judged = judgeReplies({ ...input, reflected });
+    }
+    const { apply, reject, displaced } = judged;
     for (const r of reject) this.rejectReply(runId, r);
     if (!apply || active) return;
     if (apply.reply.action === "abort") {
@@ -660,7 +767,26 @@ export class Orchestrator {
     } else if (!state) {
       await this.recordStop(issue, runId, { kind: "needs_human", resumable: false, message: "`state.json` が無いため、再開できません。" });
     } else {
-      await this.applyResume(apply, state);
+      await this.applyResume(apply, state, displaced);
+    }
+  }
+
+  /** 仕様への反映コミットがリモートにある回答の replyId。無ければ null、確認できなければ undefined。 */
+  private async findReflected(replies: AcceptableReply[], state: RunStateFile | null): Promise<string | null | undefined> {
+    if (!state) return null; // state が無ければ再開できないので、二重に追記することもない
+    try {
+      for (const r of [...replies].reverse()) {
+        const key = replyKey(r);
+        if (!this.reflectedReplies.has(key)) {
+          if (!(await this.d.git.findRemoteReplyCommit(workDir(this.cfg.runsRoot, state.runId), state.branch, key))) continue;
+          this.reflectedReplies.add(key);
+        }
+        return r.replyId;
+      }
+      return null;
+    } catch (e) {
+      this.log("error", "failed to check reflected replies; will try again", { runId: state.runId, error: (e as Error).message });
+      return undefined;
     }
   }
 
@@ -672,11 +798,25 @@ export class Orchestrator {
   }
 
   private async applyAbort(issueId: string, runId: string, { replyId, reply, stop }: AcceptableReply, state: RunStateFile | null): Promise<void> {
-    const closed: Closed = { stopId: stop.stopId, reason: "aborted", replyId };
+    await this.endRun(issueId, runId, { stopId: stop.stopId, reason: "aborted", replyId }, state);
+    this.emit(runId, { type: "reply_accepted", replyId, stopId: stop.stopId, action: "abort", repliedBy: reply.repliedBy });
+    this.log("info", "run aborted", { runId, replyId });
+    await this.applyLabel(runId);
+  }
+
+  /** issue が閉じられたので、未解決の停止を閉じて run を終える。届いている回答は、解決済みの停止への回答として却下される。 */
+  private async closeForIssue(issueId: string, runId: string, stopId: string, state: RunStateFile | null): Promise<void> {
+    await this.endRun(issueId, runId, { stopId, reason: "issue_closed" }, state);
+    this.log("info", "issue is closed; closed stop", { runId, stopId });
+    await this.applyLabel(runId);
+  }
+
+  /** 停止を解決済みにして run を終える。state があれば、ラベルは続けて applyLabel で外す。 */
+  private async endRun(issueId: string, runId: string, closed: Closed, state: RunStateFile | null): Promise<void> {
     if (state) {
       state.lastClosed = closed;
       this.finishRun(state, null); // 確定点
-      if (!this.settleClosed(state)) this.log("warn", "abort is committed but not recorded yet", { runId, replyId });
+      this.settleClosed(state);
     } else {
       // 確定点になる state が無いので、ラベルを外せてから記録する。失敗したら次の tick で最初からやり直す
       await this.moveTo(issueId, null);
@@ -684,13 +824,12 @@ export class Orchestrator {
       this.unreadableRuns.delete(runId);
       this.writeClosing(runId, closed);
     }
+    this.replyRetries.delete(runId);
     this.actions++;
-    this.emit(runId, { type: "reply_accepted", replyId, stopId: stop.stopId, action: "abort", repliedBy: reply.repliedBy });
-    this.log("info", "run aborted", { runId, replyId });
-    if (state) await this.applyLabel(runId);
   }
 
-  private async applyResume(accepted: AcceptableReply, state: RunStateFile): Promise<void> {
+  /** displaced: この回答の代わりに却下する、より新しい回答（judgeReplies） */
+  private async applyResume(accepted: AcceptableReply, state: RunStateFile, displaced: RejectedReply | null): Promise<void> {
     const { replyId, reply, stop } = accepted;
     const { runId } = state;
     if (this.running.size >= this.cfg.concurrency) return; // 空きが出るまで未処理のまま残す
@@ -699,14 +838,13 @@ export class Orchestrator {
 
     const blocked = stop.kind === "blocked";
     const wd = workDir(this.cfg.runsRoot, runId);
-    let issue: Issue;
+    const issue = await this.d.tracker.getIssue(state.issueId); // 確認できなければ未処理のまま残す
+    if (issue.state !== "open") {
+      await this.closeForIssue(issue.id, runId, stop.stopId, state);
+      return;
+    }
     let sha: string;
     try {
-      issue = await this.d.tracker.getIssue(state.issueId);
-      if (issue.state !== "open") {
-        this.log("info", "issue is closed; leaving reply unprocessed", { runId, replyId });
-        return;
-      }
       if (blocked) {
         sha = await this.reflectAnswers(accepted, state);
       } else {
@@ -714,13 +852,18 @@ export class Orchestrator {
         sha = await this.d.git.headSha(wd);
       }
     } catch (e) {
-      const reason = (e as Error).message;
-      if (e instanceof UnusableReplyError) {
+      const error = (e as Error).message;
+      const failures = (retry?.replyId === replyId ? retry.failures : 0) + 1;
+      const reason =
+        e instanceof UnusableReplyError ? error : failures > this.cfg.maxRetries ? await this.giveUpReply(accepted, state, failures, error) : null;
+      if (reason) {
+        this.replyRetries.delete(runId);
         this.rejectReply(runId, { replyId, stopId: stop.stopId, reason });
         return;
       }
-      this.replyRetries.set(runId, { replyId, at: this.now().getTime() + this.cfg.retryBackoffMs });
-      this.log("error", "failed to apply reply; will try again", { runId, replyId, error: reason });
+      const wait = this.cfg.retryBackoffMs * 2 ** Math.min(failures - 1, this.cfg.maxRetries);
+      this.replyRetries.set(runId, { replyId, failures, at: this.now().getTime() + wait });
+      this.log("error", "failed to apply reply; will try again", { runId, replyId, failures, wait, error });
       return;
     }
     this.replyRetries.delete(runId);
@@ -736,22 +879,59 @@ export class Orchestrator {
     }
     this.prepareRun(next, blocked ? "continue" : "restart");
     saveState(this.cfg.runsRoot, next); // 確定点
-    this.settleClosed(next);
+    if (this.settleClosed(next) && displaced) this.rejectReply(runId, displaced);
     this.emit(runId, { type: "reply_accepted", replyId, stopId: stop.stopId, action: "resume", repliedBy: reply.repliedBy });
     this.emit(runId, { type: "resumed", fromSha: specCommit });
     await this.launch(issue, next, "resume");
   }
 
   /**
+   * 反映のやり直しが上限に達した回答の後始末をし、却下の理由を返す。
+   * 反映コミットがリモートにある、またはリモートを確認できない間は却下できないので null（やり直しを続ける）。
+   */
+  private async giveUpReply(accepted: AcceptableReply, state: RunStateFile, failures: number, error: string): Promise<string | null> {
+    const { git } = this.d;
+    const { runId, branch } = state;
+    const wd = workDir(this.cfg.runsRoot, runId);
+    try {
+      if (await git.findRemoteReplyCommit(wd, branch, replyKey(accepted))) return null;
+    } catch (e) {
+      this.log("error", "cannot confirm whether reply is reflected", { runId, replyId: accepted.replyId, error: (e as Error).message });
+      return null;
+    }
+    let diverged = false;
+    try {
+      if (accepted.stop.kind === "blocked") await this.discardLeftovers(accepted, state);
+      diverged = await git.isDiverged(wd, branch);
+    } catch (e) {
+      this.log("error", "failed to clean up workspace of rejected reply", { runId, replyId: accepted.replyId, error: (e as Error).message });
+    }
+    return [
+      `回答を反映できませんでした（${failures}回失敗）。原因を直してから、回答を書き直してください。`,
+      diverged ? `リモートのブランチ \`${branch}\` と \`${wd}\` のコミットが分岐しているため、取り込めません。どちらかに揃えてください。` : "",
+      `最後のエラー: ${error}`,
+    ]
+      .filter(Boolean)
+      .join("\n");
+  }
+
+  /** この停止への回答の反映が途中で残したものを捨てる */
+  private async discardLeftovers({ stop }: AcceptableReply, state: RunStateFile): Promise<void> {
+    const wd = workDir(this.cfg.runsRoot, state.runId);
+    const file = resolveSpecFile(wd, state.specPath);
+    if (file) await this.d.git.discardReplyLeftovers(wd, state.branch, stop.uid, repoPath(wd, file));
+  }
+
+  /**
    * ブロッカーへの回答を仕様に追記して push し、そのコミットを返す。
    * 途中で落ちた後にやり直しても二重に追記しないよう、コミットに Reply-Key を付けて見分ける。
    */
-  private async reflectAnswers({ replyId, reply, stop }: AcceptableReply, state: RunStateFile): Promise<string> {
+  private async reflectAnswers(accepted: AcceptableReply, state: RunStateFile): Promise<string> {
     const { git } = this.d;
+    const { reply, stop } = accepted;
     const wd = workDir(this.cfg.runsRoot, state.runId);
-    const key = `${stop.uid}/${replyId}`;
-    const leftover = resolveSpecFile(wd, state.specPath);
-    if (leftover) await git.discardReplyLeftovers(wd, state.branch, stop.uid, repoPath(wd, leftover));
+    const key = replyKey(accepted);
+    await this.discardLeftovers(accepted, state);
     await git.syncBranch(wd, state.branch); // 人が push した変更を取り込む
     const done = await git.findReplyCommit(wd, key);
     if (done) return done;
@@ -783,7 +963,7 @@ export class Orchestrator {
     state.instructions = undefined;
     state.pendingLabel = { label, since: this.now().toISOString() };
     saveState(this.cfg.runsRoot, state);
-    this.pendingLabels.set(state.runId, { issueId: state.issueId, label });
+    this.pendingLabels.set(state.runId, { issueId: state.issueId, ...state.pendingLabel });
   }
 
   /** 解決した停止の記録（receipts/ と closed.json）を、無ければ書く。 */
@@ -791,6 +971,19 @@ export class Orchestrator {
     const at = this.now().toISOString();
     if (replyId) writeReceipt(this.dir(runId), { replyId, stopId, processedAt: at, result: "accepted" });
     writeClosed(this.dir(runId), { stopId, closedAt: at, reason, replyId });
+  }
+
+  /** 適用済みの回答（accepted の receipts/）があるのに未解決のままの停止を閉じる。state の無い abort の途中で落ちた場合など。 */
+  private closeAccepted(runId: string): void {
+    const dir = this.dir(runId);
+    const open = new Set(readStops(dir).filter((s) => !s.closed).map((s) => s.stopId));
+    if (!open.size) return;
+    for (const { replyId, receipt } of readReceipts(dir)) {
+      if (!receipt.ok || receipt.value.result !== "accepted" || !receipt.value.stopId || !open.has(receipt.value.stopId)) continue;
+      const reply = readReplies(dir).find((r) => r.replyId === replyId)?.reply;
+      const reason = reply?.ok && reply.value.action === "resume" ? "resumed" : "aborted";
+      this.writeClosing(runId, { stopId: receipt.value.stopId, reason, replyId });
+    }
   }
 
   /** state で確定済みの解決を記録する。書けなければ false（次の tick や再起動後にやり直す）。 */
@@ -833,9 +1026,14 @@ export class Orchestrator {
         const issue = await this.d.tracker.getIssue(p.issueId);
         // 実行中と回答待ちは、残っている ready で仕切り直さない（dispatchReady の対象外）
         if (issue.labels.includes(L.ready) && p.label !== L.running && p.label !== L.blocked) {
-          await this.moveTo(p.issueId, L.ready); // 他の状態ラベルだけを外し、dispatchReady に任せる
-          this.clearPendingLabel(runId);
-          continue;
+          const at = await this.d.tracker.labeledAt(p.issueId, L.ready);
+          if (!at) throw new Error(`${L.ready} が付いた時刻を取得できません`);
+          // ラベルを決めた後に付いた ready は、人の仕切り直し。それ以前のものは実行中などに付いたものなので、一緒に外す
+          if (Date.parse(at) > Date.parse(p.since)) {
+            await this.moveTo(p.issueId, L.ready); // 他の状態ラベルだけを外し、dispatchReady に任せる
+            this.clearPendingLabel(runId);
+            continue;
+          }
         }
       } catch (e) {
         this.log("error", "failed to update labels; will try again", { runId, error: (e as Error).message });
@@ -881,6 +1079,16 @@ export class Orchestrator {
     } catch (e) {
       if (!(e instanceof StateUnreadableError)) throw e;
       await this.stopUnreadable(issue, runId, e, note);
+      return null;
+    }
+  }
+
+  /** state を読む。無い・読めないなら null。 */
+  private loadStateOrNull(runId: string): RunStateFile | null {
+    try {
+      return loadState(this.cfg.runsRoot, runId);
+    } catch (e) {
+      if (!(e instanceof StateUnreadableError)) throw e;
       return null;
     }
   }

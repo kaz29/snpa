@@ -34,7 +34,13 @@ export class FlakyGit extends GitOps {
     this.hung = true;
     return new Promise<never>(() => {});
   }
+  /** push を残りの回数だけ失敗させる */
+  failPush = 0;
   override async push(workdir: string, branch: string) {
+    if (this.failPush > 0) {
+      this.failPush--;
+      throw new Error("push failed");
+    }
     if (this.hangPush === "before") return this.hang();
     await super.push(workdir, branch);
     if (this.hangPush === "after") return this.hang();
@@ -69,7 +75,7 @@ export function setup(over: Record<string, unknown> = {}, opts: { now?: () => Da
     maxRetries: 1,
     ...over,
   });
-  const tracker = new FakeTracker();
+  const tracker = new FakeTracker(opts.now);
   const proposer = new FakeProposer();
   const git = new FlakyGit(config.git);
   const runner = new ProcessRunner(config.sandbox);

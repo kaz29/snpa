@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { readStops, writeReply } from "@agent-sandbox/common";
+import { readStops, writeReceipt, writeReply, writeStop } from "@agent-sandbox/common";
 import type { Orchestrator } from "../src/orchestrator/orchestrator.js";
 import { saveState } from "../src/orchestrator/state.js";
 import { T, attemptsOf, body, clock, closings, dirOf, eventsOf, lastStop, receiptOf, reply, requestOf, settle, setup, sh, sleep, stateOf, type Setup } from "./helpers.js";
@@ -392,18 +392,230 @@ describe("e2e: 停止と回答（stops / replies / receipts）", { concurrency: 
     assert.equal(requestOf(s, 20).instructions, undefined);
   });
 
-  it("閉じた issue への resume は未処理のまま残し、abort は適用する", T, async () => {
+  it("閉じた issue: resume は適用せずに停止を閉じ、abort は適用する", T, async () => {
     const s = setup();
-    await stopped(s, 21, "loop");
-    s.tracker.issues.get("21")!.state = "closed";
+    for (const n of [21, 27]) {
+      await stopped(s, n, "loop");
+      s.tracker.issues.get(String(n))!.state = "closed";
+    }
     const id = reply(s, 21);
+    const abort = reply(s, 27, { action: "abort" });
     await settle(s.orch);
-    assert.equal(receiptOf(s, 21, id), null);
-    assert.equal(attemptsOf(s, 21), 1);
-    const abort = reply(s, 21, { action: "abort" });
+    assert.match(receiptOf(s, 21, id)!.reason!, /issue_closed/);
+    assert.deepEqual(closings(s, 21), ["issue_closed"]);
+    assert.deepEqual([stateOf(s, 21).status, attemptsOf(s, 21)], ["done", 1]);
+    assert.equal(receiptOf(s, 27, abort)!.result, "accepted");
+    for (const id of ["21", "27"]) assert.deepEqual(s.tracker.labelsOf(id), []);
+  });
+
+  it("閉じた issue の停止は、回答が無くても再起動後の最初の tick で閉じる（state が無い停止も含む）", T, async () => {
+    const s = setup();
+    await stopped(s, 28, "loop");
+    s.tracker.add({ number: 29, title: "[ok]", body: "説明だけ", labels: ["ai:ready"] });
     await settle(s.orch);
-    assert.match(receiptOf(s, 21, id)!.reason!, /置き換え済み/);
-    assert.equal(receiptOf(s, 21, abort)!.result, "accepted");
+    for (const id of ["28", "29"]) s.tracker.issues.get(id)!.state = "closed";
+    await settle(s.orch);
+    assert.deepEqual(closings(s, 28), [null], "再起動までは確認しない");
+    s.tracker.failNext("getIssue", 1);
+    await settle(restart(s));
+    const orch = restart(s); // 1 回目の確認の失敗で残っていても、次の tick か再起動で閉じる
+    await settle(orch);
+    for (const n of [28, 29]) {
+      assert.deepEqual(closings(s, n), ["issue_closed"]);
+      assert.deepEqual(s.tracker.labelsOf(String(n)), []);
+    }
+  });
+
+  /* ---------------- 回答の反映の失敗と訂正 ---------------- */
+
+  /** 作業ブランチに人が push する */
+  function humanPush(s: Setup, n: number, message: string) {
+    const w = join(s.root, `human-${n}`);
+    sh(s.root, "clone", "-q", "-b", `ai/issue-${n}`, s.config.repo.cloneUrl, w);
+    sh(w, "-c", "user.name=h", "-c", "user.email=h@h", "commit", "-q", "--allow-empty", "-m", message);
+    sh(w, "push", "-q", "origin", "HEAD");
+  }
+
+  it("反映の失敗が上限に達したら却下し、書き直した回答で再開できる", T, async () => {
+    const c = clock();
+    const s = setup({ retryBackoffMs: 1_000, maxRetries: 2 }, { now: c.now });
+    await stopped(s, 40, "blocked");
+    const id = reply(s, 40, { answers: [{ blockerId: "b1", answer: "古い回答" }] });
+    s.git.failPush = 3;
+    for (const wait of [1_000, 2_000]) {
+      await settle(s.orch);
+      assert.equal(receiptOf(s, 40, id), null);
+      c.ms += wait - 1;
+      await settle(s.orch);
+      c.ms += 1;
+    }
+    assert.equal(s.git.failPush, 1, "間隔を空けてやり直す");
+    await settle(s.orch);
+    assert.match(receiptOf(s, 40, id)!.reason!, /3回失敗[\s\S]*push failed/);
+    assert.deepEqual(closings(s, 40), [null]);
+    assert.equal(sh(join(dirOf(s, 40), "work"), "status", "--porcelain"), "");
+    assert.doesNotMatch(sh(join(dirOf(s, 40), "work"), "log", "--format=%B"), /Reply-Key/);
+
+    reply(s, 40);
+    await settle(s.orch);
+    assert.deepEqual(s.tracker.labelsOf("40"), ["ai:review"]);
+    assert.doesNotMatch(s.remoteFile("ai/issue-40", "docs/spec/x.md"), /古い回答/);
+  });
+
+  it("人の push と work/ のコミットが分岐していれば、その旨を理由にして却下する", T, async () => {
+    const s = setup({ maxRetries: 0 });
+    await stopped(s, 41, "loop");
+    sh(join(dirOf(s, 41), "work"), "-c", "user.name=x", "-c", "user.email=x@x", "commit", "-q", "--allow-empty", "-m", "unpushed");
+    humanPush(s, 41, "human");
+    const id = reply(s, 41);
+    await settle(s.orch);
+    assert.match(receiptOf(s, 41, id)!.reason!, /分岐/);
+    assert.equal(attemptsOf(s, 41), 1);
+  });
+
+  it("上限に達しても、リモートを確認できない間は却下しない", T, async () => {
+    const c = clock();
+    const s = setup({ maxRetries: 0, retryBackoffMs: 1_000 }, { now: c.now });
+    await stopped(s, 42, "blocked");
+    const id = reply(s, 42);
+    renameSync(s.config.repo.cloneUrl, `${s.config.repo.cloneUrl}.down`);
+    await settle(s.orch);
+    c.ms += 1_000;
+    await settle(s.orch);
+    assert.equal(receiptOf(s, 42, id), null);
+    renameSync(`${s.config.repo.cloneUrl}.down`, s.config.repo.cloneUrl);
+    c.ms += 1_000;
+    await settle(s.orch);
+    assert.equal(receiptOf(s, 42, id)!.result, "accepted");
+    assert.deepEqual(s.tracker.labelsOf("42"), ["ai:review"]);
+  });
+
+  /** 回答 001 を仕様に push した直後、確定する前に落ちた状態を作る */
+  async function reflectedThenCrashed(s: Setup, n: number) {
+    await stopped(s, n, "blocked");
+    const id = reply(s, n);
+    s.git.hangPush = "after";
+    void s.orch.tick();
+    while (!s.git.hung) await sleep(20);
+    s.git.hangPush = null;
+    return id;
+  }
+
+  it("反映済みの回答を resume で訂正すると、反映済みのほうで再開し、二重に追記しない", T, async () => {
+    const s = setup();
+    const old = await reflectedThenCrashed(s, 43);
+    const bad = reply(s, 43, { answers: [] });
+    const orch = restart(s);
+    await settle(orch);
+    assert.match(receiptOf(s, 43, bad)!.reason!, /回答がありません[\s\S]*回答 001 は仕様に反映済み/);
+    assert.equal(receiptOf(s, 43, old), null, "次の回答を待つ");
+    assert.deepEqual(closings(s, 43), [null]);
+
+    const next = reply(s, 43, { answers: [{ blockerId: "b1", answer: "別の値" }] });
+    await settle(orch);
+    assert.equal(receiptOf(s, 43, old)!.result, "accepted");
+    assert.match(receiptOf(s, 43, next)!.reason!, /回答 001 が仕様に反映済み/);
+    assert.deepEqual(s.tracker.labelsOf("43"), ["ai:review"]);
+    const spec = s.remoteFile("ai/issue-43", "docs/spec/x.md");
+    assert.equal(count(spec, /確定事項/g), 1);
+    assert.doesNotMatch(spec, /別の値/);
+    assert.deepEqual(stateOf(s, 43).resolutions.map((r) => r.answer), ["最大50、既定10"]);
+  });
+
+  it("反映済みの回答の後の abort は適用し、反映コミットは残す", T, async () => {
+    const s = setup();
+    const old = await reflectedThenCrashed(s, 44);
+    const abort = reply(s, 44, { action: "abort" });
+    await settle(restart(s));
+    assert.match(receiptOf(s, 44, old)!.reason!, /置き換え済み/);
+    assert.equal(receiptOf(s, 44, abort)!.result, "accepted");
+    assert.deepEqual(closings(s, 44), ["aborted"]);
+    assert.match(s.remoteLog("ai/issue-44"), /Reply-Key/);
+    assert.equal(attemptsOf(s, 44), 1);
+  });
+
+  /* ---------------- 停止の記録の途中で落ちた場合 ---------------- */
+
+  for (const [scenario, label] of [["blocked", "ai:blocked"], ["loop", "ai:loop-exceeded"]] as const) {
+    it(`停止を書いた直後に落ちても、再開せずに記録を続ける（${scenario}）`, T, async () => {
+      const s = setup();
+      await stopped(s, 45, scenario);
+      // state.json の更新・ラベル・回答案より前に戻す
+      const { currentStopId: _, ...st } = stateOf(s, 45);
+      saveState(s.config.runsRoot, { ...st, status: "running", round: 0 });
+      s.tracker.issues.get("45")!.labels = ["ai:running"];
+      rmSync(join(dirOf(s, 45), "stops", "001.draft.json"), { force: true });
+
+      const orch = restart(s);
+      assert.equal(orch.pendingRetries, 0);
+      await settle(orch);
+      assert.deepEqual(s.tracker.labelsOf("45"), [label]);
+      const now = stateOf(s, 45);
+      assert.deepEqual([now.status, now.currentStopId, now.round], ["waiting_human", "001", scenario === "blocked" ? 1 : 0]);
+      assert.equal(readStops(dirOf(s, 45))[0]!.draft?.ok ?? false, scenario === "blocked", "回答案は blocked だけ作り直す");
+      assert.deepEqual([closings(s, 45), attemptsOf(s, 45)], [[null], 1]);
+
+      const id = reply(s, 45);
+      fix(s, 45);
+      await settle(orch);
+      assert.equal(receiptOf(s, 45, id)!.result, "accepted");
+      assert.deepEqual(s.tracker.labelsOf("45"), ["ai:review"]);
+    });
+  }
+
+  it("往復の上限で止まった blocked には、再起動しても回答案を作らない", T, async () => {
+    const s = setup({ maxProposalRounds: 1 });
+    await stopped(s, 46, "blocked");
+    saveState(s.config.runsRoot, { ...stateOf(s, 46), round: 2 }); // 2 回目の blocked で止まった想定
+    rmSync(join(dirOf(s, 46), "stops", "001.draft.json"));
+    await settle(restart(s));
+    assert.equal(readStops(dirOf(s, 46))[0]!.draft, null);
+    assert.equal(s.proposer.calls, 1);
+  });
+
+  it("着手処理中の停止を書いた直後に落ちても、再起動後にラベルを反映し、停止を増やさない", T, async () => {
+    const s = setup();
+    s.tracker.add({ number: 47, title: "[ok]", body: "説明だけ", labels: ["ai:ready"] });
+    s.tracker.failNext("setLabels", 1);
+    await s.orch.tick();
+    assert.deepEqual(s.tracker.labelsOf("47"), ["ai:ready"]);
+    await settle(restart(s));
+    assert.deepEqual(s.tracker.labelsOf("47"), ["ai:needs-human"]);
+    assert.deepEqual(closings(s, 47), [null]);
+  });
+
+  it("古い未解決の停止と、accepted なのに閉じていない停止を、再起動時に補う", T, async () => {
+    const s = setup();
+    await stopped(s, 48, "loop");
+    writeStop(dirOf(s, 48), { runId: "issue-48", createdAt: new Date().toISOString(), kind: "failed", message: "2 件目", allowedActions: ["resume", "abort"] });
+    s.tracker.add({ number: 49, title: "[ok]", body: "説明だけ", labels: ["ai:ready"] });
+    await settle(s.orch);
+    const id = reply(s, 49, { action: "abort" });
+    writeReceipt(dirOf(s, 49), { replyId: id, stopId: "001", processedAt: new Date().toISOString(), result: "accepted" });
+    restart(s);
+    assert.deepEqual(closings(s, 48), ["superseded", null]);
+    assert.equal(stateOf(s, 48).currentStopId, "002");
+    assert.deepEqual(closings(s, 49), ["aborted"]);
+  });
+
+  /* ---------------- ai:ready が付いた時刻 ---------------- */
+
+  it("実行中に付いた ai:ready は、終了時のラベルの更新に失敗しても仕切り直しにしない。後から付けたものは仕切り直す", T, async () => {
+    const s = setup();
+    s.tracker.add({ number: 50, title: "[ok]", body, labels: ["ai:ready"] });
+    await s.orch.tick();
+    s.tracker.humanLabels("50", "ai:ready"); // 実行中に付いた
+    s.tracker.failNext("setLabels", 1);
+    while (s.orch.runningCount > 0) {
+      await s.orch.tick();
+      await sleep(20);
+    }
+    s.tracker.failNext("labeledAt", 1);
+    await s.orch.tick();
+    assert.deepEqual(s.tracker.labelsOf("50"), ["ai:ready", "ai:running"], "時刻を取得できなければ何も変えない");
+    await settle(s.orch);
+    assert.deepEqual(s.tracker.labelsOf("50"), ["ai:review"]);
+    assert.equal(attemptsOf(s, 50), 1);
   });
 
   it("resume は同時実行数に空きが出るまで待ち、abort は待たない", T, async () => {

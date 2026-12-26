@@ -24,8 +24,8 @@ const reply = (replyId: string, over: Record<string, unknown> = {}): ReplyEntry 
 };
 const broken = (replyId: string, stopId: string | null): ReplyEntry => ({ replyId, reply: { ok: false, error: "壊れている" }, stopId });
 const receipt = (replyId: string): ReceiptEntry => ({ replyId, receipt: { ok: false, error: "中身は見ない" } });
-const judge = (stops: StopEntry[], replies: ReplyEntry[], receipts: ReceiptEntry[] = []) => {
-  const r = judgeReplies({ runId: "issue-1", stops, replies, receipts });
+const judge = (stops: StopEntry[], replies: ReplyEntry[], receipts: ReceiptEntry[] = [], reflected: string | null = null) => {
+  const r = judgeReplies({ runId: "issue-1", stops, replies, receipts, reflected });
   return { apply: r.apply?.replyId ?? null, reject: Object.fromEntries(r.reject.map((x) => [x.replyId, x.reason])) };
 };
 
@@ -77,6 +77,36 @@ describe("回答の検証（judgeReplies）", () => {
       assert.doesNotMatch(x.reject["002"]!, /置き換え済み/);
     }
     assert.equal(judge([stop("001")], [reply("001"), broken("002", null)], [receipt("002")]).apply, null, "処理済みの回答も順序に含める");
+  });
+
+  it("古い回答が反映済みか確かめるまでは、最後の停止への回答を決めない。最新が abort なら確かめない", () => {
+    const base = { runId: "issue-1", stops: [stop("001")], receipts: [] };
+    for (const newer of [reply("002"), broken("002", "001")]) {
+      const r = judgeReplies({ ...base, replies: [reply("001"), newer] });
+      assert.deepEqual([r.apply, r.reject, r.unchecked.map((u) => u.replyId)], [null, [], ["001"]]);
+    }
+    const r = judgeReplies({ ...base, replies: [reply("001"), reply("002", { action: "abort", answers: [] })] });
+    assert.deepEqual([r.apply?.replyId, r.reject.map((x) => x.replyId), r.unchecked], ["002", ["001"], []]);
+    const failed = { ...base, stops: [stop("001", { kind: "failed", blockers: [] })] };
+    assert.equal(judgeReplies({ ...failed, replies: [reply("001", { answers: [] }), reply("002", { answers: [] })] }).apply?.replyId, "002", "blocked 以外は確かめない");
+  });
+
+  it("古い回答が反映済みなら、最新が resume なら古いほうを適用し、abort なら abort、不正なら古いほうを残す", () => {
+    const stops = [stop("001")];
+    const resume = judgeReplies({ runId: "issue-1", stops, replies: [reply("001"), reply("002")], receipts: [], reflected: "001" });
+    assert.deepEqual([resume.apply?.replyId, resume.reject, resume.displaced?.replyId], ["001", [], "002"]);
+
+    const abort = judge(stops, [reply("001"), reply("002", { action: "abort", answers: [] })], [], "001");
+    assert.equal(abort.apply, "002");
+    assert.match(abort.reject["001"]!, /置き換え済み/);
+
+    const bad = judge(stops, [reply("001"), broken("002", null)], [], "001");
+    assert.equal(bad.apply, null);
+    assert.deepEqual(Object.keys(bad.reject), ["002"]);
+    assert.match(bad.reject["002"]!, /回答 001 は仕様に反映済み.*abort/);
+    assert.deepEqual(judge(stops, [reply("001"), broken("002", null)], [receipt("002")], "001"), { apply: null, reject: {} }, "次の回答を待つ");
+    const next = judgeReplies({ runId: "issue-1", stops, replies: [reply("001"), broken("002", null), reply("003")], receipts: [receipt("002")], reflected: "001" });
+    assert.deepEqual([next.apply?.replyId, next.displaced?.replyId], ["001", "003"]);
   });
 
   it("連番は数値の順で比べる", () => {

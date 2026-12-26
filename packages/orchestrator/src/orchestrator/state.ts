@@ -13,7 +13,7 @@ export const RunStateFile = z.object({
   specPath: z.string(),
   stack: z.string(),
   status: z.enum(["running", "retry_wait", "waiting_human", "done"]),
-  round: z.number().int().default(0), // ブロッカーの回答案を作った回数（往復の回数）
+  round: z.number().int().default(0), // blocked で止まった回数（往復の回数）。maxProposalRounds を超えたら回答案を作らない
   retries: z.number().int().default(0),
   /** 次の起動で request.loopStart に渡すループ番号。人の仕切り直しで 0 に戻す。 */
   loopStart: z.number().int().min(0).default(0),

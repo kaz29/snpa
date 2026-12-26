@@ -77,11 +77,24 @@ export class GitOps {
     return this.git(workdir, ["rev-parse", "HEAD"]);
   }
 
-  /** `Reply-Key: <key>` の trailer を持つコミットを HEAD から探す。無ければ null。 */
-  async findReplyCommit(workdir: string, key: string): Promise<string | null> {
+  /** `Reply-Key: <key>` の trailer を持つコミットを ref から探す。無ければ null。 */
+  async findReplyCommit(workdir: string, key: string, ref = "HEAD"): Promise<string | null> {
     // --grep は前方一致も拾うので、trailer の値で確かめる
-    const log = await this.git(workdir, ["log", "--fixed-strings", `--grep=Reply-Key: ${key}`, REPLY_KEY_FORMAT, "HEAD"]);
+    const log = await this.git(workdir, ["log", "--fixed-strings", `--grep=Reply-Key: ${key}`, REPLY_KEY_FORMAT, ref]);
     return parseReplyKeys(log).find((c) => c.keys.includes(key))?.sha ?? null;
+  }
+
+  /** findReplyCommit を、リモートの作業ブランチの最新の内容に対して行う。リモートを確認できなければ例外。 */
+  async findRemoteReplyCommit(workdir: string, branch: string, key: string): Promise<string | null> {
+    await this.git(workdir, ["fetch", "origin"]);
+    if (!(await this.remoteBranchExists(workdir, branch))) return null;
+    return this.findReplyCommit(workdir, key, `origin/${branch}`);
+  }
+
+  /** 取得済みのリモートと作業ブランチが分岐していて、fast-forward で取り込めないか。 */
+  async isDiverged(workdir: string, branch: string): Promise<boolean> {
+    const counts = await this.git(workdir, ["rev-list", "--left-right", "--count", `${branch}...origin/${branch}`]);
+    return counts.split(/\s+/).every((n) => Number(n) > 0);
   }
 
   /**

@@ -18,8 +18,11 @@ interface GhComment {
 interface GhEvent {
   event: string;
   label?: { name: string };
-  actor?: { login: string } | null;
+  created_at: string;
 }
+
+/** これより小さい時計のずれは補正しない（Date ヘッダーは秒単位なので、補正するとかえって誤差が増える） */
+const CLOCK_SKEW_MIN_MS = 5_000;
 
 export interface GitHubOptions {
   owner: string;
@@ -63,13 +66,14 @@ export class GitHubTracker implements Tracker {
    * GET の一覧を Link ヘッダー（rel="next"）を辿って全ページ取得する。
    * 途中で打ち切ると古い順の一覧では最新の要素を取りこぼすため、上限を超えたら例外にする（黙って一部を返さない）。
    */
-  private async getAll<T>(path: string, maxPages = 100): Promise<T[]> {
+  private async getAll<T>(path: string, onResponse?: (res: Response) => void, maxPages = 100): Promise<T[]> {
     const out: T[] = [];
     let url: string | null = `${this.base}${path}`;
     for (let page = 0; url; page++) {
       if (page >= maxPages) throw new Error(`GitHub GET ${path} -> ${maxPages} ページを超えました`);
       const res = await this.send("GET", url);
       if (!res.ok) throw new Error(`GitHub GET ${url} -> ${res.status} ${await res.text()}`);
+      onResponse?.(res);
       out.push(...((await res.json()) as T[]));
       url = nextLink(res.headers.get("link"));
       // トークンを付けて送るため、API と同じオリジン以外には辿らない
@@ -116,12 +120,20 @@ export class GitHubTracker implements Tracker {
     if (change.add?.length) await this.req("POST", `/issues/${id}/labels`, { labels: change.add });
   }
 
-  /** ラベルを最後に付けたユーザー。今は使っていない（#37 の 3 で、ラベルが付いた時刻の取得に作り替える）。 */
-  async getLabelActor(id: string, label: string): Promise<string | null> {
-    // イベントは古い順。最新の付与者を得るには全ページが必要（1 ページ目だけだと古い付与者を返してしまう）
-    const events = await this.getAll<GhEvent>(`/issues/${id}/events?per_page=100`);
+  /**
+   * ラベルが最後に付いた時刻。オーケストレーターが記録した時刻と比べるため、
+   * GitHub とこのマシンの時計が大きくずれていれば、Date ヘッダーとの差で補正する。
+   */
+  async labeledAt(id: string, label: string): Promise<string | null> {
+    let skew = 0;
+    // イベントは古い順。最新の時刻を得るには全ページが必要（1 ページ目だけだと古い時刻を返してしまう）
+    const events = await this.getAll<GhEvent>(`/issues/${id}/events?per_page=100`, (res) => {
+      const server = Date.parse(res.headers.get("date") ?? "");
+      if (!Number.isNaN(server)) skew = Date.now() - server;
+    });
     const last = events.filter((e) => e.event === "labeled" && e.label?.name === label).at(-1);
-    return last?.actor?.login ?? null;
+    if (!last) return null;
+    return new Date(Date.parse(last.created_at) + (Math.abs(skew) < CLOCK_SKEW_MIN_MS ? 0 : skew)).toISOString();
   }
 }
 

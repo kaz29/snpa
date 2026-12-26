@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { FAKE, T, TSX, attemptsOf, body, closings, lastStop, receiptOf, reply, requestOf, settle, setup, sh, sleep, stateOf } from "./helpers.js";
+import { FAKE, T, TSX, attemptsOf, body, closings, dirOf, lastStop, receiptOf, reply, requestOf, settle, setup, sh, sleep, stateOf } from "./helpers.js";
 
 describe("orchestrator e2e（実git・実プロセス・偽sandbox）", () => {
   it("正常系: ready → 実行 → PR完了で ai:review", T, async () => {
@@ -203,6 +203,42 @@ describe("orchestrator e2e（実git・実プロセス・偽sandbox）", () => {
     assert.equal(s.proposer.calls, 0, "外のファイルを提案 AI に渡さない");
     for (const c of s.tracker.comments.get("22") ?? []) assert.doesNotMatch(c.body, /TOP SECRET/);
     assert.equal(readFileSync(secret, "utf8"), "TOP SECRET\n");
+  });
+
+  it("一覧の反映が遅れて ai:ready が残って見えても、二重に着手しない", T, async () => {
+    const s = setup();
+    s.tracker.add({ number: 14, title: "[loop]", body, labels: ["ai:ready"] });
+    s.tracker.add({ number: 15, title: "[ok]", body, labels: ["ai:ready"] });
+    s.tracker.add({ number: 16, title: "[ok]", body: "spec なし", labels: ["ai:ready"] });
+    for (const id of ["14", "15", "16"]) s.tracker.freezeInList(id);
+    await settle(s.orch);
+    await settle(s.orch);
+    assert.equal(attemptsOf(s, 14), 1);
+    assert.deepEqual(closings(s, 14), [null], "停止は restarted で閉じられない");
+    assert.deepEqual(s.tracker.labelsOf("14"), ["ai:loop-exceeded"]);
+    assert.equal(attemptsOf(s, 15), 1);
+    assert.deepEqual(s.tracker.labelsOf("15"), ["ai:review"]);
+    assert.deepEqual(s.tracker.labelsOf("16"), ["ai:needs-human"]);
+  });
+
+  it("一覧にあっても、閉じられた issue には着手しない", T, async () => {
+    const s = setup();
+    const issue = s.tracker.add({ number: 17, title: "[ok]", body, labels: ["ai:ready"] });
+    s.tracker.freezeInList("17");
+    issue.state = "closed";
+    await settle(s.orch);
+    assert.equal(existsSync(dirOf(s, 17)), false);
+  });
+
+  it("着手前の issue の取得に失敗しても、他の issue は着手し、次の tick でやり直す", T, async () => {
+    const s = setup();
+    for (const n of [18, 19]) s.tracker.add({ number: n, title: "[ok]", body, labels: ["ai:ready"] });
+    s.tracker.failNext("getIssue", 1);
+    await s.orch.tick();
+    assert.deepEqual(s.tracker.labelsOf("18"), ["ai:ready"]);
+    assert.deepEqual(s.tracker.labelsOf("19"), ["ai:running"]);
+    await settle(s.orch);
+    for (const n of ["18", "19"]) assert.deepEqual(s.tracker.labelsOf(n), ["ai:review"]);
   });
 
   it("同時実行数の上限を守る", T, async () => {

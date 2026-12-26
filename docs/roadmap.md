@@ -25,7 +25,7 @@
 | K7 (#24) | `preflight_blocked` イベントが未使用 | `schema.ts` | AI による事前点検（M3）で使う。不要なら削除 |
 | K8 ✅ | `GitHubTracker.listByLabel` / `getLabelActor` がページングしない（100 件まで）。**セキュリティ上の問題あり**: イベントは古い順に返るため、101 件以上の issue では `getLabelActor` が最新ではなく古い `ai:approved` の付与者を返す。承認者でない人が付けた approved が、過去の承認者の名前で通り、`Approved-by:` も偽られる | `adapters/github.ts` | Link ヘッダーを辿って最終ページまで取得し、最新の付与者を使う。101 件以上のケースのテストを追加 |
 | K9 ✅ | **セキュリティ**: issue 本文の `spec:` パスを検証せずに workDir と結合している。`../` で workDir の外を指せるため、ホスト上のファイルが提案 AI のプロンプトと公開の提案コメントに載り、承認時には `appendFileSync` でそのファイルに追記される | `orchestrator.ts`（spec 読み込み / 承認時の追記） | パスを解決して workDir 配下でなければ needs-human にする。[orchestrator.md](orchestrator.md) に制約を明記し、e2e を追加 |
-| K10 (#33) | run 終了時（succeeded / loop_exceeded / failed）のラベル・コメント更新に失敗すると、伝え直されず `ai:running` のまま残る | `orchestrator.ts` handleExit | needs-human の `pendingEscalation` と同様に、未送信の結果を state に残して伝え直す。停止理由の記録は `stops/` が担う（[human-loop.md](human-loop.md)）。ラベルの再送はその実装の `pendingLabel` で扱うので、残るのは完了コメント（PR リンク）の再送 |
+| K10 (#33) | run 終了時（succeeded / loop_exceeded / failed）のラベル・コメント更新に失敗すると、伝え直されず `ai:running` のまま残る | `orchestrator.ts` handleExit | needs-human の `pendingEscalation` と同様に、未送信の結果を state に残して伝え直す。停止理由の記録は `stops/` が担う（[human-loop.md](human-loop.md)）。ラベルの再送は `pendingLabel` で対応済み。残るのは完了コメント（PR リンク）の再送 |
 | K11 (#34) ✅ | JSON として壊れた `state.json` が 1 つあると `recover()` が例外になり起動できない。スキーマ不一致は黙って「state なし」扱いになる | `state.ts` loadState / listStates | 対象の run だけを止めて人に引き渡し、他の run は復旧する |
 
 ## マイルストーン
@@ -55,9 +55,9 @@
 - [ ] 契約適合テスト: e2e の `sandbox.command` を実 CLI に差し替えても通る (#20)
 
 ### M3: オーケストレーターの実運用化
-- [ ] （基本の流れは切り替え済み。残りは失敗と再起動への対応。[human-loop.md](human-loop.md)「実装状況」）人とのやり取りを `stops/` / `replies/` / `receipts/` に移す。スキーマ、停止の記録、回答の取り込み、状態ラベルの再送（`pendingLabel`）、再起動時の復旧、旧 `state.json` が残っていれば起動時にエラーにする確認、コメント承認の廃止、e2e（停止の記録と回答の適用それぞれの途中で落ちた場合を含む）（[human-loop.md](human-loop.md)） (#37)
+- [x] 人とのやり取りを `stops/` / `replies/` / `receipts/` に移す。スキーマ、停止の記録、回答の取り込み、状態ラベルの再送（`pendingLabel`）、再起動時の復旧、旧 `state.json` が残っていれば起動時にエラーにする確認、コメント承認の廃止、e2e（停止の記録と回答の適用それぞれの途中で落ちた場合を含む）（[human-loop.md](human-loop.md)） (#37)
 - [x] `proposer` の実体（`claude -p` を呼ぶ Node ラッパー `src/claude-proposer.ts`。入出力は `src/adapters/command-proposer.ts`）。結果は `stops/<stopId>.draft.json` に保存する。`blocked` 以外の停止への回答案の形式は未決 (#21)
-- [ ] GitHub アダプタを実 API で検証（GHES は `repo.apiBase`） (#22)
+- [ ] （github.com では確認済み。残りは必要なトークン権限の確認と GHES）GitHub アダプタを実 API で検証（GHES は `repo.apiBase`） (#22)
 - [ ] 早期 Draft PR（ブランチ作成時に開く） (#23)
 - [ ] 事前点検の AI 化（現状は `spec:` 行・`stack:` ラベル・`blocked by #N` の規則ベース）。K7 (#24)
 - [x] K5: 対応不要。`stops/` / `replies/` に移行し、提案コメントを使わなくなった (#25)

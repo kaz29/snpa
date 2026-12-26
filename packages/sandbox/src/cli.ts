@@ -4,9 +4,15 @@ import { EXIT_CODES, RunRequest } from "@agent-sandbox/common";
 import { unimplementedFlow } from "./flow.js";
 import { createRedactor } from "./redact.js";
 import { executeRun, type RunOptions } from "./run.js";
+import { DEFAULT_STACKS_DIR, listStacks, loadStack } from "./stack.js";
 
 const USAGE = `usage:
-  agent-sandbox run --request <request.json>   オーケストレーターからの依頼を実行する`;
+  agent-sandbox run --request <request.json>   オーケストレーターからの依頼を実行する
+  agent-sandbox stacks list                    スタック定義の一覧を表示する
+  agent-sandbox stacks validate [name]         スタック定義を検証する（省略時はすべて）
+
+options:
+  --stacks-dir <dir>   スタック定義の場所（stacks のみ。既定: このリポジトリの stacks/）`;
 
 /** CLI の本体。終了コードを返す。入力の誤りはやり直しても直らないので、再試行しない 30 にする。 */
 export async function main(argv: string[], opts: Partial<RunOptions> = {}): Promise<number> {
@@ -21,13 +27,17 @@ export async function main(argv: string[], opts: Partial<RunOptions> = {}): Prom
     const { values, positionals } = parseArgs({
       args: argv,
       allowPositionals: true,
-      options: { request: { type: "string" }, help: { type: "boolean", short: "h" } },
+      options: { request: { type: "string" }, "stacks-dir": { type: "string" }, help: { type: "boolean", short: "h" } },
     });
     if (values.help) {
       console.log(USAGE);
       return 0;
     }
-    if (positionals.length !== 1 || positionals[0] !== "run" || !values.request) return fail(USAGE);
+    const stacksDir = values["stacks-dir"];
+    if (positionals[0] === "stacks" && values.request === undefined) {
+      return stacksCommand(positionals.slice(1), stacksDir ?? DEFAULT_STACKS_DIR, (m) => console.log(redact(m)), fail);
+    }
+    if (positionals.length !== 1 || positionals[0] !== "run" || !values.request || stacksDir !== undefined) return fail(USAGE);
     requestPath = values.request;
   } catch (e) {
     return fail(`${(e as Error).message}\n\n${USAGE}`);
@@ -59,4 +69,32 @@ export async function main(argv: string[], opts: Partial<RunOptions> = {}): Prom
     process.off("SIGTERM", stop);
     process.off("SIGINT", stop);
   }
+}
+
+function stacksCommand(args: string[], stacksDir: string, print: (m: string) => void, fail: (m: string) => number): number {
+  const [command, name] = args;
+  const isList = command === "list" && args.length === 1;
+  if (!isList && !(command === "validate" && args.length <= 2)) return fail(USAGE);
+
+  let names: string[];
+  try {
+    names = name === undefined ? listStacks(stacksDir) : [name];
+  } catch (e) {
+    return fail(`スタック定義の場所を読めません: ${stacksDir}: ${(e as Error).message}`);
+  }
+  if (names.length === 0) {
+    const message = `スタック定義がありません: ${stacksDir}`;
+    if (!isList) return fail(message); // 何も検証していないのに成功と見せない
+    print(message);
+    return 0;
+  }
+
+  let code = 0;
+  for (const n of names) {
+    const r = loadStack(stacksDir, n);
+    if (isList) print(`${n}\t${r.ok ? r.stack.image : "（不正。stacks validate で確認）"}`);
+    else if (r.ok) print(`OK ${n}`);
+    else code = fail(`NG ${n}\n${r.errors.map((e) => `- ${e}`).join("\n")}`);
+  }
+  return code;
 }

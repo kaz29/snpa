@@ -1,0 +1,83 @@
+import { readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parse } from "yaml";
+import { z } from "zod";
+
+/** このリポジトリの stacks/。対象リポジトリに置くと、コンテナ内の AI が自分の実行条件を書き換えられる */
+export const DEFAULT_STACKS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "../../../stacks");
+
+const Text = z.string().trim().min(1);
+/** 親を指す `..` や、clone 全体を覆う `.` を含まない相対パス */
+const InnerPath = Text.refine(
+  (p) => !isAbsolute(p) && p.split("/").every((s) => s !== "" && s !== "." && s !== ".."),
+  "`.` や `..` を含まない相対パスにしてください（末尾の / も不可）",
+);
+
+/** stacks/<name>/stack.yaml。書き間違いに気づけるよう、知らない項目はエラーにする。 */
+export const Stack = z.strictObject({
+  /** コンテナのイメージ */
+  image: Text,
+  /** 依存のインストールなど、フローの前に順に実行するコマンド */
+  setup: z.array(Text).default([]),
+  test: Text,
+  lint: Text.optional(),
+  /** named volume を重ねるディレクトリ（clone からの相対パス。glob 可） */
+  depDirs: z.array(InnerPath).default([]),
+  /** フェーズごとのプロンプト（スタックのディレクトリからの相対パス）。省略したフェーズは標準のものを使う */
+  prompts: z
+    .strictObject({ spec_analysis: InnerPath, test_impl: InnerPath, prod_impl: InnerPath, review: InnerPath })
+    .partial()
+    .default({}),
+  /** 規約のファイル（スタックのディレクトリからの相対パス） */
+  conventions: InnerPath.optional(),
+  reviewPoints: z.array(Text).default([]),
+});
+export type Stack = z.infer<typeof Stack>;
+
+export type StackResult = { ok: true; stack: Stack } | { ok: false; errors: string[] };
+
+/** スタック名（ディレクトリ名）を名前順に返す。 */
+export function listStacks(stacksDir: string): string[] {
+  return readdirSync(stacksDir)
+    .filter((name) => !name.startsWith(".") && statSync(join(stacksDir, name), { throwIfNoEntry: false })?.isDirectory())
+    .sort();
+}
+
+/** スタック定義を読んで検証する。参照しているファイルがあることも確かめる。 */
+export function loadStack(stacksDir: string, name: string): StackResult {
+  // 名前は issue のラベルからも来るので、stacksDir の外を指せないようにする
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name)) {
+    return { ok: false, errors: [`スタック名が不正です: ${JSON.stringify(name)}（英数字で始まり、[A-Za-z0-9._-] のみ）`] };
+  }
+  const dir = join(stacksDir, name);
+  let raw: unknown;
+  try {
+    raw = parse(readFileSync(join(dir, "stack.yaml"), "utf8"));
+  } catch (e) {
+    return { ok: false, errors: [`stack.yaml を読めません: ${(e as Error).message.trim()}`] };
+  }
+  const parsed = Stack.safeParse(raw);
+  if (!parsed.success) {
+    return { ok: false, errors: parsed.error.issues.map((i) => `${i.path.join(".") || "(全体)"}: ${i.message}`) };
+  }
+  const stack = parsed.data;
+  const files: [key: string, path: string][] = Object.entries(stack.prompts).map(([phase, path]) => [`prompts.${phase}`, path]);
+  if (stack.conventions) files.push(["conventions", stack.conventions]);
+  const errors = files.flatMap(([key, path]) => {
+    const problem = checkFile(dir, path);
+    return problem ? [`${key}: ${problem}: ${path}`] : [];
+  });
+  return errors.length ? { ok: false, errors } : { ok: true, stack };
+}
+
+function checkFile(dir: string, path: string): string | null {
+  try {
+    const real = realpathSync(join(dir, path));
+    const rel = relative(realpathSync(dir), real);
+    if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return "シンボリックリンクがスタックのディレクトリの外を指しています";
+    return statSync(real).isFile() ? null : "ファイルではありません";
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "ENOENT" ? "ファイルがありません" : `読めません（${(e as Error).message}）`;
+  }
+}

@@ -1,6 +1,6 @@
 # sandbox CLI（agent-sandbox）仕様 — ドラフト
 
-> **状態: ドラフト（`run --request` の基盤だけ実装済み）**。契約部分（[contract.md](contract.md)）は確定・実装済み。それ以外は方針レベルで、未決事項は「未決」と明記している（一覧は [roadmap.md](roadmap.md)）。
+> **状態: ドラフト（`run --request` の基盤と `stacks` だけ実装済み）**。契約部分（[contract.md](contract.md)）は確定・実装済み。それ以外は方針レベルで、未決事項は「未決」と明記している（一覧は [roadmap.md](roadmap.md)）。
 
 ## 位置づけ
 1 issue 分の開発フローを、Docker コンテナ内の Claude CLI（headless）で実行する CLI。オーケストレーターからも人の手でも起動できる。
@@ -14,6 +14,7 @@
 - `src/run.ts`（`executeRun`）: 実行の枠。status / events / heartbeat / 終了コードを一手に書く
 - `src/flow.ts`: フローの型。フェーズの実装は `FlowContext`（`phase` / `update` / `emit` / `signal`）だけを通して報告し、結果を返すか `RunFailure` を投げる
 - `src/redact.ts`: 秘密情報の除去
+- `src/stack.ts`: スタック定義のスキーマと読み込み（`stacks list` / `stacks validate`）。`run` からはまだ使っていない（#14）
 
 オーケストレーターの `sandbox.command` には `node` の実体と `bin/agent-sandbox.mjs` を絶対パスで指定する（例: `packages/orchestrator/config.example.json`）。Volta の shim の `node` を挟むと SIGTERM が届かず、CLI が残る。
 
@@ -24,7 +25,7 @@
 | `run --request <request.json>` | オーケストレーター用。`RunRequest` を検証して実行 |
 | `run --spec <path> --stack <name> [--max-loops N]` | 人用。内部で request を組み立てる（runId・outputDir・ブランチの決め方は要設計） |
 | `status <outputDir>` | `status.json` を人向けに表示 |
-| `stacks list` / `stacks validate [name]` | スタック定義の一覧・検証 |
+| `stacks list` / `stacks validate [name]` | スタック定義の一覧・検証（実装済み）。`--stacks-dir <dir>` で場所を変えられる |
 | `doctor` | 前提（Docker、Claude 認証、git、ディスク等）の点検 |
 
 ## フロー（固定）
@@ -61,7 +62,7 @@ flowchart LR
 | 致命的失敗 | `state=failed, error.retryable=false` | `error`, `run_finished` | 30 |
 | SIGTERM | `state=cancelled` | `run_finished` | 130 |
 
-## スタック定義 `stacks/<name>/stack.yaml`（案）
+## スタック定義 `stacks/<name>/stack.yaml`
 
 ```yaml
 image: ghcr.io/example/node22:latest
@@ -77,12 +78,19 @@ prompts:
 conventions: conventions.md
 reviewPoints: ["セキュリティ", "テストの網羅性", ...]
 ```
-スキーマは `stacks validate` で検証する（zod で定義し、common か sandbox パッケージに置く）。
+置き場所はこのリポジトリの `stacks/`（D18）。スキーマは `packages/sandbox/src/stack.ts`、サンプルは `stacks/node-pnpm`。
+
+- 必須は `image` と `test`。知らない項目はエラーにする。
+- スタック名は英数字で始まり、`[A-Za-z0-9._-]` だけを使える。
+- `depDirs` は clone からの相対パス、`prompts` と `conventions` はスタックのディレクトリからの相対パス。`.` と `..` は使えない。
+- `prompts` は省略でき、省略したフェーズは標準のプロンプトを使う（標準のプロンプトは #15〜#17 で用意する）。
+- `stacks validate` は、`prompts` と `conventions` のファイルがあることも確かめる。不正な定義が 1 つでもあるか、定義が 1 つも無ければ 30、問題なければ 0 で終わる。イメージの有無やコマンドが動くかは確かめない。
+- `stacks list` は不正な定義もその旨を付けて表示し、0 で終わる。
 
 ## コンテナ実行モデル
 - ホストの clone（`workdir`）をコンテナにマウントする。
 - `depDirs` には named volume を重ねて I/O 性能を確保。ロックファイルのハッシュが変わったら再インストール。
-- volume の単位は**未決**（案: run=issue ごとの専用 volume + 全 run 共通のパッケージキャッシュ volume）。issue クローズ時に専用 volume を削除。
+- volume は、run=issue ごとの専用 volume と、全 run 共通のパッケージキャッシュ volume に分ける（[decisions.md](decisions.md) の D17）。issue クローズ時に専用 volume を削除。
 - UID/権限: ホストのファイル所有者と合わせる（要設計）。
 - Claude CLI の認証は API キー（[decisions.md](decisions.md) の D16）。ホストの `ANTHROPIC_API_KEY` をコンテナの環境変数として渡す。`docker` の引数に値を書くと、ホストのプロセス一覧から見えるので、`-e ANTHROPIC_API_KEY`（名前だけ）で渡す。コンテナ内の AI からは読めるので、用途を限り上限を付けたキーを使う。
 - GitHub 認証情報はコンテナに渡さない。push と PR 作成はホスト側の CLI プロセスで行う。

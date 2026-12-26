@@ -6,7 +6,7 @@
     "stallTimeoutMs": 300000
   },
   "proposer": { "command": ["node", "--import", "tsx", "./src/claude-proposer.ts"] },
-  "defaultStack": "node-nestjs",
+  "defaultStack": "node-pnpm",
   "concurrency": 3,
   "maxLoops": 5,
   "maxRetries": 2,

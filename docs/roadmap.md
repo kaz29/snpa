@@ -45,8 +45,8 @@
 - [x] `run --request` の基盤: `RunRequest` で入力を検証し、`writeStatusAtomic` / `JsonlEventWriter` で出力。heartbeat、SIGTERM→130、秘密情報の除去。フローは未実装で、`NOT_IMPLEMENTED`（30）で終わる。コンテナの停止は #14 で中断の合図につなぐ (#12)
 - [x] スタック定義 `stacks/<name>/stack.yaml` のスキーマと `stacks list|validate` (#13)
 - [x] spec_analysis: 不明点を検出したら `blocked`（40）と `blockers[]` (#15)。詳細は [cli-spec.md](cli-spec.md)「spec_analysis の詳細」
-- [ ] `resume`: `resolutions` を spec_analysis に注入し、承認済み仕様コミットから継続 (#16)
-- [ ] test_impl → prod_impl → review（別セッション）のループ、`review_result` / `lastReview`、上限で `loop_exceeded`（20） (#17)
+- [x] `resume`: `resolutions` を spec_analysis に注入し、承認済み仕様コミットから継続 (#16)。詳細は [cli-spec.md](cli-spec.md)「再開（resume）」
+- [ ] test_impl → prod_impl → review（別セッション）のループ、`review_result` / `lastReview`、上限で `loop_exceeded`（20） (#17)。仕様分析は不明点を見落とすことがあるので、実装中に気づいた不明点も `blocked` にする（[cli-spec.md](cli-spec.md)「再開（resume）」）
 - [x] コンテナ実行: clone マウント、depDirs への volume 重ね掛け（ロックファイルハッシュで再インストール判定）、キャッシュ volume（D17）、UID/権限、issue クローズ時の volume 削除 (#14)。詳細は [container.md](container.md)
 - [ ] コンテナから外向きの通信を制限する (#49)
 - [ ] finalize（ホスト側）: push → Draft PR → `pushed` / `pr_created` (#18)

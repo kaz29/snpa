@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { RunRequest } from "@agent-sandbox/common";
-import { docker, dockerOk } from "./docker.js";
+import { docker, dockerOk, type DockerResult } from "./docker.js";
 import { RunFailure } from "./flow.js";
 import { prepareClaudeImage, type PrepareImage } from "./image.js";
 import type { Stack } from "./stack.js";
@@ -59,6 +59,15 @@ export interface ExecOptions {
   /** ホストの環境変数のうち、このコマンドにだけ渡すものの名前 */
   passEnv?: string[];
 }
+export interface ExecFileOptions extends ExecOptions {
+  /** 標準入力に渡す内容 */
+  input: string;
+  /** 省略時は run の中断だけで止まる。止まるのは docker コマンドで、中のプロセスは remove するまで残る */
+  signal?: AbortSignal;
+}
+
+/** 値を引数に書くと、ホストのプロセス一覧から見えるので、名前だけを渡す（D16） */
+const envArgs = (names: string[] = []) => names.flatMap((name) => ["-e", name]);
 
 /** 1 回の run で使うコンテナ。start したら、必ず remove する。 */
 export class Sandbox {
@@ -118,9 +127,12 @@ export class Sandbox {
 
   /** シェルのコマンドを実行し、終了コードと出力の末尾を返す。 */
   async exec(command: string, opts: ExecOptions = {}): Promise<{ code: number; tail: string }> {
-    // 値を引数に書くと、ホストのプロセス一覧から見える（D16）
-    const env = (opts.passEnv ?? []).flatMap((name) => ["-e", name]);
-    return docker(["exec", ...env, this.name, "sh", "-c", command], { signal: this.opts.signal, onLine: this.opts.onLine });
+    return docker(["exec", ...envArgs(opts.passEnv), this.name, "sh", "-c", command], { signal: this.opts.signal, onLine: this.opts.onLine });
+  }
+
+  /** シェルを通さずにコマンドを実行し、標準出力の全体も返す。出力は onLine に流さない。 */
+  async execFile(argv: string[], opts: ExecFileOptions): Promise<DockerResult> {
+    return docker(["exec", "-i", ...envArgs(opts.passEnv), this.name, ...argv], { signal: opts.signal ?? this.opts.signal, input: opts.input });
   }
 
   /** この run のコンテナをすべて消す。中のプロセスも止まる。中断の後始末で使うので、中断されていても実行する。 */

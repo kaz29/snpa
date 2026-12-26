@@ -26,7 +26,7 @@
 | K8 ✅ | `GitHubTracker.listByLabel` / `getLabelActor` がページングしない（100 件まで）。**セキュリティ上の問題あり**: イベントは古い順に返るため、101 件以上の issue では `getLabelActor` が最新ではなく古い `ai:approved` の付与者を返す。承認者でない人が付けた approved が、過去の承認者の名前で通り、`Approved-by:` も偽られる | `adapters/github.ts` | Link ヘッダーを辿って最終ページまで取得し、最新の付与者を使う。101 件以上のケースのテストを追加 |
 | K9 ✅ | **セキュリティ**: issue 本文の `spec:` パスを検証せずに workDir と結合している。`../` で workDir の外を指せるため、ホスト上のファイルが提案 AI のプロンプトと公開の提案コメントに載り、承認時には `appendFileSync` でそのファイルに追記される | `orchestrator.ts`（spec 読み込み / 承認時の追記） | パスを解決して workDir 配下でなければ needs-human にする。[orchestrator.md](orchestrator.md) に制約を明記し、e2e を追加 |
 | K10 (#33) | run 終了時（succeeded / loop_exceeded / failed）のラベル・コメント更新に失敗すると、伝え直されず `ai:running` のまま残る | `orchestrator.ts` handleExit | needs-human の `pendingEscalation` と同様に、未送信の結果を state に残して伝え直す。停止理由の記録は `stops/` が担う（[human-loop.md](human-loop.md)）。ラベルの再送はその実装の `pendingLabel` で扱うので、残るのは完了コメント（PR リンク）の再送 |
-| K11 (#34) | JSON として壊れた `state.json` が 1 つあると `recover()` が例外になり起動できない。スキーマ不一致は黙って「state なし」扱いになる | `state.ts` loadState / listStates | 対象の run だけを止めて人に引き渡し、他の run は復旧する |
+| K11 (#34) ✅ | JSON として壊れた `state.json` が 1 つあると `recover()` が例外になり起動できない。スキーマ不一致は黙って「state なし」扱いになる | `state.ts` loadState / listStates | 対象の run だけを止めて人に引き渡し、他の run は復旧する |
 
 ## マイルストーン
 
@@ -40,7 +40,7 @@
 - [x] GitHub Actions（`pnpm install --frozen-lockfile && pnpm typecheck && pnpm test`） (#8)
 - [x] 再試行の起動に失敗すると run が `ai:running` のまま止まる問題の修正（`startDueRetries`） (#9)
 - [ ] K10: run 終了時の通知失敗の伝え直し (#33)
-- [ ] K11: 壊れた `state.json` があっても起動できるようにする (#34)
+- [x] K11: 壊れた `state.json` があっても起動できるようにする (#34)
 
 ### M2: sandbox CLI（`packages/sandbox`）— Q1〜Q4 を決めてから
 仕様: [cli-spec.md](cli-spec.md)

@@ -31,11 +31,39 @@ export const runDir = (runsRoot: string, runId: string) => join(runsRoot, runId)
 export const workDir = (runsRoot: string, runId: string) => join(runDir(runsRoot, runId), "work");
 export const outDir = (runsRoot: string, runId: string) => join(runDir(runsRoot, runId), "out");
 
+/** state.json はあるが読めない。「state なし」（新規）とは区別し、人に引き渡す。 */
+export class StateUnreadableError extends Error {
+  constructor(
+    readonly path: string,
+    readonly reason: string,
+    cause: unknown,
+  ) {
+    super(`${path} を読めません: ${reason}`, { cause });
+    this.name = "StateUnreadableError";
+  }
+}
+
+/** state.json を読む。無ければ null、読めなければ（読み取り失敗・JSON の破損・スキーマ不一致）StateUnreadableError。 */
 export function loadState(runsRoot: string, runId: string): RunStateFile | null {
   const p = join(runDir(runsRoot, runId), "state.json");
-  if (!existsSync(p)) return null;
-  const r = RunStateFile.safeParse(JSON.parse(readFileSync(p, "utf8")));
-  return r.success ? r.data : null;
+  let text: string;
+  try {
+    text = readFileSync(p, "utf8");
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") return null;
+    throw new StateUnreadableError(p, `ファイルの読み取りに失敗しました（${code}）`, e);
+  }
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch (e) {
+    throw new StateUnreadableError(p, "JSON として壊れています", e);
+  }
+  const r = RunStateFile.safeParse(json);
+  if (r.success) return r.data;
+  const fields = [...new Set(r.error.issues.map((i) => i.path.join(".") || "全体"))].join(", ");
+  throw new StateUnreadableError(p, `形式が合いません（${fields}）`, r.error);
 }
 
 /** 原子的に保存（tmp に書いて rename） */
@@ -47,10 +75,20 @@ export function saveState(runsRoot: string, state: RunStateFile): void {
   renameSync(tmp, join(dir, "state.json"));
 }
 
-export function listStates(runsRoot: string): RunStateFile[] {
-  if (!existsSync(runsRoot)) return [];
-  return readdirSync(runsRoot, { withFileTypes: true })
-    .filter((d) => d.isDirectory())
-    .map((d) => loadState(runsRoot, d.name))
-    .filter((s): s is RunStateFile => s !== null);
+/** 全 run の state を読む。読めないものは broken に分け、他の run の読み取りを止めない。 */
+export function listStates(runsRoot: string): { states: RunStateFile[]; broken: { runId: string; error: StateUnreadableError }[] } {
+  const states: RunStateFile[] = [];
+  const broken: { runId: string; error: StateUnreadableError }[] = [];
+  if (!existsSync(runsRoot)) return { states, broken };
+  for (const d of readdirSync(runsRoot, { withFileTypes: true })) {
+    if (!d.isDirectory()) continue;
+    try {
+      const s = loadState(runsRoot, d.name);
+      if (s) states.push(s);
+    } catch (e) {
+      if (!(e instanceof StateUnreadableError)) throw e;
+      broken.push({ runId: d.name, error: e });
+    }
+  }
+  return { states, broken };
 }

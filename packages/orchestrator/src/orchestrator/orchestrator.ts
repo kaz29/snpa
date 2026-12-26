@@ -9,6 +9,7 @@ import { parseAnswers, renderProposal, renderSpecAddendum } from "./proposal.js"
 import { retireStatus, type RunExit, type RunHandle, type SandboxRunner } from "./runner.js";
 import {
   RunStateFile,
+  StateUnreadableError,
   listStates,
   loadState,
   outDir,
@@ -27,6 +28,8 @@ export interface Deps {
 }
 
 const runIdFor = (issue: Pick<Issue, "number">) => `issue-${issue.number}`;
+/** runId から issue の ID を求める（state を読めないとき用）。オーケストレーターの runId でなければ null。 */
+const issueIdFrom = (runId: string) => /^issue-(\d+)$/.exec(runId)?.[1] ?? null;
 const branchFor = (issue: Pick<Issue, "number">) => `ai/issue-${issue.number}`;
 
 /** 本文中の `spec: <path>` 行から仕様ドキュメントのパスを取る */
@@ -95,6 +98,8 @@ export class Orchestrator {
   private readonly retryQueue = new Map<string, number>();
   /** runId → トラッカーに伝えられていない needs-human（次の tick で伝え直す） */
   private readonly pendingEscalations = new Map<string, { issueId: string; message: string }>();
+  /** 起動時に state.json を読めなかった run（次の tick で issue を確認して引き渡す） */
+  private readonly unreadableRuns = new Map<string, StateUnreadableError>();
   private readonly events: OrchestratorEvents;
   private readonly log: Logger;
   private readonly now: () => Date;
@@ -116,7 +121,12 @@ export class Orchestrator {
 
   /** 再起動後の復旧: state.json から「実行中だったもの」「再試行待ち」を拾い直す。 */
   recover(): void {
-    for (const s of listStates(this.cfg.runsRoot)) {
+    const { states, broken } = listStates(this.cfg.runsRoot);
+    for (const { runId, error } of broken) {
+      this.log("error", "state is unreadable; not recovering", { runId, error: error.message });
+      if (issueIdFrom(runId)) this.unreadableRuns.set(runId, error);
+    }
+    for (const s of states) {
       if (s.status === "running") this.retryQueue.set(s.runId, 0); // プロセスは失われている → 即再開
       else if (s.status === "retry_wait") this.retryQueue.set(s.runId, s.retryAt ? Date.parse(s.retryAt) : 0);
       else if (s.status === "done" && s.pendingEscalation) this.pendingEscalations.set(s.runId, { issueId: s.issueId, message: s.pendingEscalation });
@@ -128,6 +138,7 @@ export class Orchestrator {
   async tick(): Promise<number> {
     this.actions = 0;
     await this.flushEscalations();
+    await this.escalateUnreadableRuns();
     await this.drainFinished();
     await this.startDueRetries();
     await this.processApprovals();
@@ -172,8 +183,10 @@ export class Orchestrator {
         continue;
       }
 
+      const loaded = await this.loadStateOrEscalate(issue, runId);
+      if (!loaded) continue;
+      const existing = loaded.state;
       try {
-        const existing = loadState(this.cfg.runsRoot, runId);
         const branch = branchFor(issue);
         const baseSha = await this.d.git.prepareWorkspace({
           cloneUrl: this.cfg.repo.cloneUrl,
@@ -229,6 +242,7 @@ export class Orchestrator {
     state.status = "running";
     state.pendingEscalation = undefined;
     this.pendingEscalations.delete(state.runId);
+    this.unreadableRuns.delete(state.runId);
     saveState(this.cfg.runsRoot, state);
     await this.moveTo(issue.id, this.cfg.labels.running);
     const handle = this.d.runner.start(req);
@@ -255,7 +269,6 @@ export class Orchestrator {
   private async handleExit(issue: Issue, exit: RunExit): Promise<void> {
     const { tracker } = this.d;
     const L = this.cfg.labels;
-    const state = loadState(this.cfg.runsRoot, exit.runId)!;
     const status = readStatus(outDir(this.cfg.runsRoot, exit.runId));
     const code = exit.exitCode ?? -1;
     // status.json が最終状態を示していればそれを正とし、無ければ終了コードで判定する
@@ -264,6 +277,14 @@ export class Orchestrator {
       : status && status.state !== "running"
         ? status.state
         : stateFromExitCode(code);
+    const result = `実行は終了しています（結果: ${kind}${status?.pr ? `、PR: ${status.pr.url}` : ""}）。`;
+    const loaded = await this.loadStateOrEscalate(issue, exit.runId, result);
+    if (!loaded) return;
+    const { state } = loaded;
+    if (!state) {
+      await this.escalate(issue, exit.runId, `実行中に \`state.json\` が無くなりました。${result}`);
+      return;
+    }
 
     switch (kind) {
       case "succeeded": {
@@ -347,7 +368,10 @@ export class Orchestrator {
   }
 
   private async startRetry(runId: string): Promise<void> {
-    const state = loadState(this.cfg.runsRoot, runId);
+    // キューに積むのは issue-<N> の run だけなので、issue は runId から分かる
+    const loaded = await this.loadStateOrEscalate({ id: issueIdFrom(runId) ?? runId }, runId);
+    if (!loaded) return;
+    const { state } = loaded;
     if (!state) {
       this.retryQueue.delete(runId);
       return;
@@ -422,7 +446,9 @@ export class Orchestrator {
     for (const issue of await this.d.tracker.listByLabel(L.blocked)) {
       if (!issue.labels.includes(L.approved)) continue;
       const runId = runIdFor(issue);
-      const state = loadState(this.cfg.runsRoot, runId);
+      const loaded = await this.loadStateOrEscalate(issue, runId);
+      if (!loaded) continue;
+      const { state } = loaded;
       if (!state || state.status !== "awaiting_approval" || !state.proposalCommentId) {
         this.log("warn", "approved label without awaiting state", { issue: issue.number });
         continue;
@@ -490,12 +516,59 @@ export class Orchestrator {
   private async escalate(issue: Pick<Issue, "id">, runId: string, message: string): Promise<void> {
     this.actions++;
     this.retryQueue.delete(runId);
+    this.unreadableRuns.delete(runId);
     this.pendingEscalations.set(runId, { issueId: issue.id, message });
     this.updateState(runId, (s) => {
       s.status = "done";
       s.pendingEscalation = message;
     });
     await this.deliverEscalation(runId);
+  }
+
+  /**
+   * state を読む（無ければ state: null）。読めなければ needs-human に引き渡して null を返す。
+   * 壊れたファイルは人が直せるように、上書きせず残す。
+   */
+  private async loadStateOrEscalate(issue: Pick<Issue, "id">, runId: string, note = ""): Promise<{ state: RunStateFile | null } | null> {
+    try {
+      return { state: loadState(this.cfg.runsRoot, runId) };
+    } catch (e) {
+      if (!(e instanceof StateUnreadableError)) throw e;
+      await this.escalateUnreadable(issue, runId, e, note);
+      return null;
+    }
+  }
+
+  private async escalateUnreadable(issue: Pick<Issue, "id">, runId: string, error: StateUnreadableError, note = ""): Promise<void> {
+    this.log("error", "state is unreadable", { runId, error: error.message });
+    await this.escalate(
+      issue,
+      runId,
+      [
+        `run の状態ファイルを読めないため、処理を止めました。${note}`,
+        `- ファイル: \`${error.path}\``,
+        `- 理由: ${error.reason}`,
+        "ファイルを修復すると続きから再開します。修復できなければ別の場所に移すと新規として始まります（承認済みの回答は引き継がれません）。",
+      ].join("\n"),
+    );
+  }
+
+  /**
+   * 起動時に state を読めなかった run を引き渡す。
+   * 完了済みの issue に通知したり、再起動のたびに同じコメントを付けたりしないよう、処理中のラベルが付いた open の issue に限る。
+   */
+  private async escalateUnreadableRuns(): Promise<void> {
+    const L = this.cfg.labels;
+    for (const [runId, error] of [...this.unreadableRuns]) {
+      try {
+        const issue = await this.d.tracker.getIssue(issueIdFrom(runId)!);
+        this.unreadableRuns.delete(runId);
+        if (issue.state !== "open" || !(issue.labels.includes(L.running) || issue.labels.includes(L.blocked))) continue;
+        await this.escalateUnreadable(issue, runId, error);
+      } catch (e) {
+        this.log("error", "failed to check issue of unreadable state; will try again", { runId, error: (e as Error).message });
+      }
+    }
   }
 
   private async deliverEscalation(runId: string): Promise<void> {

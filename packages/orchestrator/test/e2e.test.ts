@@ -554,4 +554,125 @@ describe("orchestrator e2e（実git・実プロセス・偽sandbox）", () => {
       assert.equal(s.tracker.comments.get(id)!.length, 1);
     }
   });
+
+  /* ---------------- 壊れた state.json（#34） ---------------- */
+
+  const statePath = (s: ReturnType<typeof setup>, n: number) => join(s.config.runsRoot, `issue-${n}`, "state.json");
+  /** state.json を壊す。元の内容と壊した後の内容を返す */
+  const corruptions: [string, (text: string) => string][] = [
+    ["JSON の破損", (t) => t.slice(0, t.length / 2)],
+    ["スキーマ不一致", (t) => JSON.stringify({ ...JSON.parse(t), status: "unknown_status" })],
+  ];
+  function breakState(s: ReturnType<typeof setup>, n: number, corrupt = corruptions[0]![1]) {
+    const original = readFileSync(statePath(s, n), "utf8");
+    const broken = corrupt(original);
+    writeFileSync(statePath(s, n), broken);
+    return { original, broken };
+  }
+  const commentCount = (s: ReturnType<typeof setup>, n: number) => s.tracker.comments.get(String(n))?.length ?? 0;
+  /** 読めない state で needs-human になり、ファイルが上書きされず、修復して ready を付ければ resume することを確かめる */
+  async function assertBrokenThenRepaired(s: ReturnType<typeof setup>, n: number, f: { original: string; broken: string }) {
+    const id = String(n);
+    assert.deepEqual(s.tracker.labelsOf(id), ["ai:needs-human"]);
+    assert.ok(s.tracker.lastComment(id)!.body.includes(statePath(s, n)), "ファイルの場所を伝える");
+    assert.equal(readFileSync(statePath(s, n), "utf8"), f.broken, "壊れたファイルを上書きしない");
+
+    const comments = commentCount(s, n);
+    const orch = s.make();
+    orch.recover();
+    await settle(orch);
+    assert.equal(commentCount(s, n), comments, "再起動しても同じコメントを付けない");
+
+    writeFileSync(statePath(s, n), f.original); // 人が修復した想定
+    s.tracker.issues.get(id)!.title = "[ok]";
+    s.tracker.humanLabels(id, "ai:ready", "kaz29");
+    await settle(orch);
+    assert.deepEqual(s.tracker.labelsOf(id), ["ai:review"]);
+    const req = RunRequest.parse(JSON.parse(readFileSync(join(s.config.runsRoot, `issue-${n}`, "out", "request.json"), "utf8")));
+    assert.equal(req.mode, "resume");
+  }
+
+  for (const [name, corrupt] of corruptions) {
+    it(`起動時に読めない state があっても、他の run は復旧し、対象だけ needs-human に回す（#34: ${name}）`, T, async () => {
+      const s = setup();
+      for (const n of [50, 51]) s.tracker.add({ number: n, title: "[cancelled]", body, labels: ["ai:ready"] });
+      await settle(s.orch);
+      for (const n of [50, 51]) {
+        saveState(s.config.runsRoot, { ...loadState(s.config.runsRoot, `issue-${n}`)!, status: "running" }); // 実行中に落ちた想定
+        const issue = s.tracker.issues.get(String(n))!;
+        issue.title = "[ok]";
+        issue.labels = ["ai:running"];
+      }
+      const f = breakState(s, 50, corrupt);
+      s.tracker.failNext("getIssue", 1); // 最初の確認に失敗しても、次の tick でやり直す
+      const orch2 = s.make();
+      orch2.recover();
+      await orch2.tick();
+      assert.deepEqual(s.tracker.labelsOf("50"), ["ai:running"]);
+      await settle(orch2);
+      assert.deepEqual(s.tracker.labelsOf("51"), ["ai:review"], "他の run は進む");
+      await assertBrokenThenRepaired(s, 50, f);
+    });
+
+    it(`ready の issue の state が読めなければ、新規扱いにせず needs-human に回す（#34: ${name}）`, T, async () => {
+      const s = setup();
+      s.tracker.add({ number: 52, title: "[cancelled]", body, labels: ["ai:ready"] });
+      await settle(s.orch);
+      const f = breakState(s, 52, corrupt);
+      const comments = commentCount(s, 52);
+      s.tracker.humanLabels("52", "ai:ready", "kaz29");
+      await settle(s.orch);
+      assert.equal(commentCount(s, 52), comments + 1);
+      await assertBrokenThenRepaired(s, 52, f);
+    });
+  }
+
+  it("完了済み・閉じた issue の state が壊れていても、通知しない（#34）", T, async () => {
+    const s = setup();
+    for (const n of [53, 54]) s.tracker.add({ number: n, title: "[ok]", body, labels: ["ai:ready"] });
+    await settle(s.orch);
+    Object.assign(s.tracker.issues.get("54")!, { state: "closed", labels: ["ai:running"] });
+    for (const n of [53, 54]) breakState(s, n);
+    mkdirSync(join(s.config.runsRoot, "manual-run"));
+    writeFileSync(join(s.config.runsRoot, "manual-run", "state.json"), "{ broken"); // issue を特定できない
+    const orch2 = s.make();
+    orch2.recover();
+    await settle(orch2);
+    assert.deepEqual(s.tracker.labelsOf("53"), ["ai:review"]);
+    assert.deepEqual(s.tracker.labelsOf("54"), ["ai:running"]);
+    for (const n of [53, 54]) assert.equal(commentCount(s, n), 1, "完了コメントだけ");
+  });
+
+  it("実行中に state が壊れたら、終了結果を添えて needs-human に回す（#34）", T, async () => {
+    const s = setup();
+    s.tracker.add({ number: 55, title: "[ok]", body, labels: ["ai:ready"] });
+    await s.orch.tick();
+    const f = breakState(s, 55);
+    await settle(s.orch);
+    assert.match(s.tracker.lastComment("55")!.body, /succeeded.*https:\/\/example\.test\/pull\/55/);
+    await assertBrokenThenRepaired(s, 55, f);
+  });
+
+  it("再試行待ちの間に state が壊れたら、やり直し続けず needs-human に回す（#34）", T, async () => {
+    const c = clock();
+    const s = setup({}, { now: c.now });
+    s.tracker.add({ number: 56, title: "[flaky]", body, labels: ["ai:ready"] });
+    await untilRetryWait(s, 56);
+    const f = breakState(s, 56);
+    c.ms += 10;
+    await s.orch.tick();
+    assert.equal(s.orch.pendingRetries, 0);
+    await assertBrokenThenRepaired(s, 56, f);
+  });
+
+  it("承認された issue の state が壊れていても、他の承認は続ける（#34）", T, async () => {
+    const s = setup();
+    for (const n of [57, 58]) s.tracker.add({ number: n, title: "[blocked]", body, labels: ["ai:ready"] });
+    await settle(s.orch);
+    const f = breakState(s, 57);
+    for (const id of ["57", "58"]) s.tracker.humanLabels(id, "ai:approved", "kaz29");
+    await settle(s.orch);
+    assert.deepEqual(s.tracker.labelsOf("58"), ["ai:review"]);
+    await assertBrokenThenRepaired(s, 57, f);
+  });
 });

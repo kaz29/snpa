@@ -67,7 +67,7 @@ runs/issue-<N>/
 | 項目 | 説明 |
 |---|---|
 | `schemaVersion`, `stopId`, `closedAt` | |
-| `reason` | `resumed`（回答で再開）/ `aborted`（回答で中止）/ `restarted`（`ai:ready` で仕切り直し）/ `superseded`（新しい停止に置き換わった） |
+| `reason` | `resumed`（回答で再開）/ `aborted`（回答で中止）/ `restarted`（`ai:ready` で仕切り直し）/ `superseded`（新しい停止に置き換わった）/ `issue_closed`（issue が閉じられた） |
 | `replyId` | `resumed` / `aborted` のとき、適用した回答の連番 |
 
 `factory inbox` は、このファイルが無い停止を未解決として一覧に出す。
@@ -94,6 +94,16 @@ runs/issue-<N>/
 
 `factory inbox` は、未解決の停止への最新の回答が `rejected` なら「要再回答」として理由を表示する。`stopId` を読み取れなかった却下は、その run の未解決の停止と一緒に表示する。
 
+### `state.json` に加える項目
+factory は読まない。再起動しても失われないように、次の項目を加える。
+
+| 項目 | 説明 |
+|---|---|
+| `currentStopId` | 最後の停止 |
+| `lastClosed` | `{ stopId, reason, replyId }`。最後に解決した停止 |
+| `pendingLabel` | issue にまだ反映できていない状態ラベル。「すべて外す」も表せるようにする（「状態ラベルの更新」） |
+| `instructions` | 適用した回答の `instructions`。次の停止を記録したとき、`ai:ready` で仕切り直したとき、run が終わったときに消す |
+
 ## 流れ
 
 ```mermaid
@@ -105,7 +115,7 @@ sequenceDiagram
   participant G as GitHub
   S->>O: 終了（blocked など）
   O->>F: stops/001.json
-  O->>F: state.json（waiting_human）
+  O->>F: state.json（waiting_human, pendingLabel）
   O->>G: 状態ラベルを更新
   O->>F: stops/001.draft.json（AI の回答案）
   H->>F: stops を読み、replies/001.json を書く
@@ -114,8 +124,8 @@ sequenceDiagram
     O->>F: receipts/001.json（rejected と理由）
     H->>F: 理由を読み、replies/002.json を書く
   else 有効な回答
-    O->>G: 仕様への追記を commit（Approved-by, Reply-Key）・push
-    O->>F: state.json（確定点）
+    O->>G: 作業ブランチを同期し、仕様への追記を commit（Approved-by, Reply-Key）・push
+    O->>F: state.json（確定点。instructions, pendingLabel を含む）
     O->>F: receipts/001.json（accepted）、stops/001.closed.json
     O->>G: 状態ラベルを更新
     O->>S: resume（request.json に回答を入れる）
@@ -139,50 +149,77 @@ sequenceDiagram
 次の順に行う。
 
 1. `stops/<stopId>.json` を書く
-2. `state.json` の `status` を `waiting_human`（現在の `awaiting_approval` を置き換える）、`currentStopId` をこの停止にする。state がまだ無ければ省く
-3. 状態ラベルを更新する。失敗したら次の tick でやり直す
+2. `state.json` の `status` を `waiting_human`（現在の `awaiting_approval` を置き換える）、`currentStopId` をこの停止、`pendingLabel` を停止に対応するラベルにする。state がまだ無ければ省く
+3. 状態ラベルを更新する（「状態ラベルの更新」）
 4. `blocked` なら回答案を作り、`stops/<stopId>.draft.json` を書く。失敗したらイベントに記録し、停止はそのまま残す
 
 - 有効な停止は、run で最後の 1 件だけ。新しい停止を書いたら、それより前の未解決の停止を `superseded` で閉じる。
 - 着手処理中の停止は、同じ `message` の未解決の停止があれば新しく作らない。ラベルの更新に失敗し続けても停止が増えないようにするため。
 
+## 状態ラベルの更新
+停止・再開・終了のどれでも、次のルールで更新する。
+
+- `status` を変える書き込みで `pendingLabel` も一緒に保存し、issue に反映できたら消す。残っていれば、`done` の run も含めて次の tick（再起動後も含む）でやり直す。state が無い run ではメモリ上に持つ。
+- やり直すときは、先に issue を取得する。`ai:ready` が付いていれば人の仕切り直しとみなし、他の状態ラベルだけを外して `dispatchReady` に任せる。ただし、反映するラベルが `ai:blocked` / `ai:running` なら、`ai:ready` があってもそのまま更新する。
+- 初回の更新では `ai:ready` を確認せずに外す。確認すると、実行中に付いた `ai:ready` で、終了した直後に再開してしまうため。
+- sandbox の起動は、ラベルの更新の成功を待たない。
+
 ## 回答の取り込み
 
 ### 検証
-- 対象は、`receipts/` に結果が無い回答だけ。連番の小さい順に調べ、最初の有効な回答を適用する。
+- 対象は、`receipts/` に結果が無い回答だけ。
+- 同じ停止に複数あれば、連番が最大の 1 件だけを検証・適用し、古いものは「置き換え済み」として `rejected` にする。最新の回答が不正でも、古い回答には戻らない（人が取り消したつもりの回答を適用しないため）。
+- 例外として、最新が `resume` で、古い回答の反映コミット（下記の `Reply-Key`）が既にリモートにあれば、その古い回答を適用し、新しいほうを `rejected` にする。仕様への二重の追記を防ぐため。確認できるまでは、どちらも未処理のまま残す。最新が `abort` なら `abort` を適用し、反映コミットはブランチに残す。
 - 次のものは `rejected` とし、理由を `receipts/` に書く。イベントへの記録もこのとき 1 回だけ行う。人は新しい連番で書き直す。
   - 形式が不正
-  - 最後の停止ではない、または解決済みの停止への回答
+  - 最後の停止ではない、または解決済みの停止への回答（解決済みなら `closed.json` の `reason` も理由に書く）
   - `allowedActions` に無い `action`
   - `blocked` の再開で、回答の不足・空の回答・未知または重複した `blockerId` がある
 - `resume` は同時実行数に空きがある tick で適用する。空きが無ければ未処理のまま残す。`abort` は待たない。
+- `resume` を適用する前に issue が open か確認する。閉じていれば適用せず、「閉じた issue」のとおり停止を閉じる。確認できなければ未処理のまま残す。
 
 ### 適用の順序
-1. `blocked` の再開なら、回答を仕様に反映する
-   1. `syncBranch` で作業ブランチを最新にする
-   2. `Reply-Key: <停止の uid>/<replyId>` の trailer を持つコミットがブランチにあるか調べる
-   3. 無ければ、仕様ファイルの未コミットの変更を捨ててから追記し、コミットする。trailer は `Approved-by:`（`repliedBy`）、`AI-Proposed: true`、`Reply-Key:`
-   4. push する
-2. `state.json` を 1 回の書き込みで更新する。`resolutions`、回数、`status`（`running` または `done`）、`lastClosed: { stopId, reason, replyId }` を含める。**ここを確定点とする**
+1. `resume` なら、作業ブランチと仕様を準備する
+   1. `blocked` の再開なら、前回の途中で残ったものを `work/` から捨てる。対象は、この停止の `Reply-Key` を持つ未 push のコミットと、仕様ファイルの未コミットの変更だけ
+   2. `syncBranch` で、人が push した変更を取り込む（停止の種類によらず行う）
+   3. `blocked` の再開なら、`Reply-Key: <停止の uid>/<replyId>` の trailer を持つコミットがブランチにあるか調べる。無ければ仕様に追記してコミットし、push する。trailer は `Approved-by:`（`repliedBy`）、`AI-Proposed: true`、`Reply-Key:`
+2. `state.json` を 1 回の書き込みで更新する。`resolutions`、`instructions`、回数、`status`（`running` または `done`）、`lastClosed`、`pendingLabel`（`ai:running`、`abort` なら「すべて外す」）を含める。**ここを確定点とする**
 3. `receipts/<replyId>.json`（`accepted`）と `stops/<stopId>.closed.json` を書く
 4. 状態ラベルを更新し、`resume` なら sandbox を起動する
 
-- state が無い停止への `abort` は 2 を省く。3 の途中で落ちても、同じ `abort` を最初からやり直せばよい（既にあるファイルはそのまま使う）。
 - `ai:ready` の仕切り直しも、2 と 3 を同じ順で行う（`replyId` と `receipts/` は無し）。
-- 1 に失敗したら `retryBackoffMs` を基準に `maxRetries` 回までやり直す。この試行回数は run の再試行回数とは別に数える。
-- 上限に達したら、`Reply-Key` のコミットがリモートに無いことを確かめ、未 push の反映コミットを捨てて回答を `rejected` にする。停止は未解決のままなので、人が書き直せる。リモートにあれば反映済みとして 2 に進む。リモートを確認できなければ却下せず、確認できるまで待つ。
-- `instructions` を sandbox に渡すには `RunRequest` の拡張が必要（[roadmap.md](roadmap.md) Q5）。
+- 1 に失敗したら `retryBackoffMs` を基準に `maxRetries` 回までやり直す。この試行回数は run の再試行回数とは別に、回答ごとに数える。
+- 上限に達したら、`Reply-Key` のコミットがリモートに無いことを確かめ、未 push の反映コミットを捨てて回答を `rejected` にする。人の push と `work/` のコミットが分岐して取り込めないときは、その旨を理由に書く。停止は未解決のままなので、人が書き直せる。リモートにあれば反映済みとして 2 に進む。リモートを確認できなければ却下せず、確認できるまで待つ。
+- `instructions` は、自動再試行や再起動の後も含め、state に残っている間は起動のたびに sandbox へ渡す。渡すには `RunRequest` の拡張が必要（[roadmap.md](roadmap.md) Q5）。
+
+### state が無い停止への `abort`
+確定点になる state が無いので、状態ラベルをすべて外す → `receipts/<replyId>.json`（`accepted`）→ `stops/<stopId>.closed.json` の順に行う。ラベルを外せなければ回答は未処理のまま残るので、次の tick で最初からやり直す。`receipts/` の後で落ちた分は `recover()` が補う。
+
+### 閉じた issue
+閉じた issue では sandbox を起動しない。
+
+- 未解決の停止がある run では、`resume` の適用前と、再起動後の最初の tick で issue の状態を確認する。閉じていれば、`status: done`、`lastClosed`（`issue_closed`）、`pendingLabel`（すべて外す）を保存し、`closed.json` を書いてからラベルを外す。届いていた回答は、解決済みの停止への回答として `rejected` になる。state が無ければ、ラベルを外してから `closed.json` を書く。
+- 自動再試行の前にも確認し、閉じていれば停止は作らず、`status: done` にしてラベルを外す。
+- issue を開き直して続けるときは `ai:ready` を付ける。
 
 ## 再起動時の復旧
-`recover()` は run ごとに次の順で調べる。
+`recover()` は、`state.json` が無いものも含めて run ディレクトリごとに次の順で調べる。
 
-1. `lastClosed` の停止に `closed.json` や `receipts/` が無ければ補う（確定点の後で落ちた）
+1. `lastClosed` の停止に `closed.json` や `receipts/`（`replyId` があるとき）が無ければ補う。`accepted` の `receipts/` があるのに `closed.json` が無い停止も、回答の `action` に合わせて補う
 2. 最後の停止より前に未解決の停止があれば、`superseded` で閉じる
-3. 最後の停止が未解決なら人の回答待ちとする。state が `running` / `retry_wait` でも sandbox は再開せず、「停止の記録」の 2 から続ける。`blocked` で回答案が無ければ作り直す（往復の上限に達したものは除く）
-4. 未解決の停止が無ければ、これまでどおり `running` / `retry_wait` の run を再開する。状態ラベルも state に合わせて直す
+3. 最後の停止が未解決なら人の回答待ちとする。state が `running` / `retry_wait` でも sandbox は再開しない。state がこの停止を記録していなければ（`currentStopId` が違う、または state が無い）、「停止の記録」の 2 から続ける。このときのラベルの更新は「やり直し」として扱う。`blocked` で回答案が無ければ作り直す（往復の上限に達したものは除く）
+4. 未解決の停止が無ければ、これまでどおり `running` / `retry_wait` の run を再開する
+5. `pendingLabel` が残っていれば、`status` によらずラベルの更新をやり直す
 
-- 確定点の前に落ちた回答は未処理のまま残るので、次の tick で最初から適用する。反映済みなら `Reply-Key` で分かるため、仕様に二重に追記しない。
-- 再開するかどうかは、ラベルではなく停止が解決しているかで決める。現在の `startRetry` は `ai:needs-human` が付いた issue を再開しないため、確定点とラベル更新の間で落ちた run が止まったままになる。実装時に変える。
+確定点の前に落ちた回答は未処理のまま残るので、次の tick で最初から適用する。反映済みなら `Reply-Key` で分かるため、仕様に二重に追記しない。
+
+### 再試行を待つ間に `ai:needs-human` が付いた場合
+再開する前に issue を取得し、`ai:needs-human` が付いていれば `pendingLabel` で区別する。
+
+- 残っている: 確定点の後のラベルの更新漏れとみなし、再開する
+- 残っていない: 人が自動再試行を止めるために付けたとみなす。再開せず、`kind=needs_human` の停止を作る。人は `resume` / `abort` で回答できる
+
+現在の `startRetry` はこの区別をせずに `done` にするので、実装時に変える。
 
 ## issue に残すもの
 - 着手の指示（`ai:ready`）と状態ラベル
@@ -192,3 +229,12 @@ sequenceDiagram
 ## 承認の扱い
 `runs/` に書ける人は誰でも承認できる。`ai:approved` の付与者で確認する `approvers` は廃止し、設定に残っていれば起動時にエラーにする。アクセス制限はマシンとディレクトリの権限で行う。
 複数人での運用や別のマシンからの回答が必要になったら、この前提から見直す。
+
+## 移行
+現在の実装（コメント + `ai:approved`）で承認待ちの run には `stops/` が無く、`awaiting_approval` は新しいスキーマに合わない。そのまま切り替えると、回答も中止もできず、`resolutions` も失われる。自動変換はせず、次のようにする。
+
+1. 切り替える前に、現在の版で次の 2 つを無くす
+   - `status` が `awaiting_approval` の run: 承認して進めるか、`ai:blocked` を外して `ai:ready` を付ける
+   - `pendingEscalation` が残っている run: 現在の版を動かし、issue に伝え終わるまで待つ
+2. 新しい版は、どちらかが残る `state.json` を見つけたら、対象の run を示して起動時にエラーにする。「state なし」として扱わない
+3. 現在の版で既に止まっている `done` の run には停止の記録が無いので、続けるときは `ai:ready` を付け直す

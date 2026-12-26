@@ -17,7 +17,7 @@ GITHUB_TOKEN=... pnpm --filter @agent-sandbox/orchestrator start <config.json>
 ## tick の処理順
 1 回の `tick()` は次を順に実行し、何か処理した件数を返す（0 なら静か）。
 
-1. **flushEscalations**: 前回までに伝えられなかった needs-human を伝え直す（下記）。
+1. **flushEscalations**: 前回までに伝えられなかった needs-human を伝え直す（下記）。続けて、起動時に `state.json` を読めなかった run を引き渡す（`escalateUnreadableRuns`、「`state.json` を読めないとき」）。
 2. **drainFinished**: 終了した子プロセスの結果を振り分ける（`handleExit`）。shutdown で止めたもの（`cancelledByUs`）は何もしない。
 3. **startDueRetries**: 再試行待ちのうち時刻が来たものを `resume` で再起動（同時実行数の範囲内）。`ai:needs-human` が付いている issue は再開せず、state を `done` にする。起動の失敗も再試行として数える（下記）。
 4. **processApprovals**: `ai:blocked` かつ `ai:approved` の issue を承認処理する。
@@ -69,11 +69,23 @@ stateDiagram-v2
 | `pendingEscalation` | トラッカーにまだ伝えられていない needs-human の理由 |
 | `branch`, `baseSha`, `specPath`, `stack`, `issueId`, `issueNumber` | |
 
+### `state.json` を読めないとき
+JSON の破損・スキーマ不一致・読み取り失敗は「state なし」と区別する（`loadState` が `StateUnreadableError` を投げる）。その run だけを needs-human に引き渡し、他の run は続ける。壊れたファイルは上書きせずに残し、場所と理由をコメントする。
+
+| 見つけた時点 | 処理 |
+|---|---|
+| 起動時（`recover`） | ログに残し、次の tick で issue を確認する。open で `ai:running` か `ai:blocked` が付いていれば引き渡す。完了済みの issue への通知や、再起動のたびの重複コメントを避けるため、それ以外はログだけ。issue を取得できなければ次の tick でやり直す。`issue-<N>` 以外のディレクトリもログだけ |
+| 着手時 | 新規扱いにせず、workspace を準備する前に引き渡す |
+| 再試行時・承認時 | 引き渡す |
+| run の終了時 | 終了結果（あれば PR の URL も）を添えて引き渡す。`state.json` が無くなっていた場合も同じ |
+
+人がファイルを修復して `ai:ready` を付け直すと resume する。修復できなければ別の場所に移すと新規になる（`resolutions` は引き継がれない）。
+
 ## 着手（dispatchReady）
 1. `running` / 再試行待ちにある run、`ai:blocked` 併記の issue は除外
 2. 事前点検（規則ベース）: spec 行・stack が無い、または spec パスが不正（上記）なら needs-human。`blocked by #N` が open ならスキップ（ラベルは ready のまま）
 3. `GitOps.prepareWorkspace`: clone → fetch → 作業ブランチをリモートから再利用 or base から作って push
-4. 既存 state があれば（= 人が付け直した）`syncBranch` で人の push を取り込み、`retries`・`round`・`loopStart` を 0 に戻して **resume**。無ければ `branch_created` を記録して **new**
+4. 既存 state があれば（= 人が付け直した。読めない場合は 3 の前に needs-human）`syncBranch` で人の push を取り込み、`retries`・`round`・`loopStart` を 0 に戻して **resume**。無ければ `branch_created` を記録して **new**
 5. `startRun`: `RunRequest` を組み立て、state を `running` にし、ラベルを `ai:running` にして `ProcessRunner.start`
 
 ## 終了時の振り分け（handleExit）
@@ -129,7 +141,7 @@ sequenceDiagram
   5. 3〜4 の途中で失敗したら state を `done` にして needs-human
 
 ## 再起動復旧（recover）
-`listStates` で全 `state.json` を読み、`running`（プロセスは失われている）は即時、`retry_wait` は `retryAt` で再試行キューに積む。`awaiting_approval` はラベルで拾われるので何もしない。`done` は再開しない（`pendingEscalation` が残っていれば needs-human を伝え直すだけ）。
+`listStates` で全 `state.json` を読み（読めないものは分けて扱い、他の run の復旧を止めない。上記）、`running`（プロセスは失われている）は即時、`retry_wait` は `retryAt` で再試行キューに積む。`awaiting_approval` はラベルで拾われるので何もしない。`done` は再開しない（`pendingEscalation` が残っていれば needs-human を伝え直すだけ）。
 
 ## 設定（`Config`）
 
@@ -162,5 +174,5 @@ sequenceDiagram
 
 ## テスト
 - `test/unit.test.ts`: 提案コメントの render/parse、issue 本文の解釈、spec パスの検証、GitHubTracker（モック fetch、ページング含む）
-- `test/e2e.test.ts`: 実 git（bare リポジトリ）・実プロセス・`fake-sandbox.ts`・`FakeTracker`/`FakeProposer` で、正常系、main 以外の baseBranch、ループ超過、ブロッカー承認（権限なし却下含む）、空回答、再試行、無応答、依存、spec 不足、spec パスの外部参照（`..` / `.git` / シンボリックリンク）、同時実行数、再起動復旧、needs-human にした run が再起動で再開しないこと、再試行の起動失敗を検証
+- `test/e2e.test.ts`: 実 git（bare リポジトリ）・実プロセス・`fake-sandbox.ts`・`FakeTracker`/`FakeProposer` で、正常系、main 以外の baseBranch、ループ超過、ブロッカー承認（権限なし却下含む）、空回答、再試行、無応答、依存、spec 不足、spec パスの外部参照（`..` / `.git` / シンボリックリンク）、同時実行数、再起動復旧、needs-human にした run が再起動で再開しないこと、再試行の起動失敗、壊れた `state.json` を検証
 - 偽 CLI は issue タイトルの `[ok|loop|blocked|blocked_empty|cancelled|flaky|crash|fatal10|stall|loop_blocked|loop_crash]` で挙動を切り替える

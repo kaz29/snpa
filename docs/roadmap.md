@@ -10,7 +10,6 @@
 | Q2 (#11) | 既存の社内 agent.sandbox CLI の実装言語と現状の入力形式 → `packages/sandbox` に取り込むか、別リポジトリのまま契約対応するか | M2 全体 | — |
 | Q3 (#14) | 依存 volume の単位 | sandbox コンテナ実行 | run=issue ごとの専用 volume + 全 run 共通のパッケージキャッシュ volume |
 | Q4 (#18) | `blocked` / ループ上限超過で止まるとき、積んだコミットを CLI が push するか | sandbox, 人の確認手順 | 常に push してから終了。push しないと、`ai:ready` の付け直しで `prepareWorkspace` の `checkout -B` が未 push のコミットを捨て、人が push していれば `resume` 時の `syncBranch` も分岐で失敗する |
-| Q5 (#3) | ループ回数のリセット/引き継ぎを request でどう表すか（K2） | 契約 | `RunRequest` に `resumeReason: "user_retry" \| "unblocked" \| "auto_retry"` か `loopStart` を追加。`blocked` への `resume` 回答は `unblocked`、それ以外の停止への `resume` 回答は `ai:ready` の付け直しと同じ `user_retry` に当たる。人の進め方の指示（`replies/` の `instructions`、[human-loop.md](human-loop.md)）を渡す項目も同時に決める |
 
 ## 既知の課題（コード調査で判明）
 ✅ は対応済み（内容は当時の記録）。
@@ -18,7 +17,7 @@
 | ID | 内容 | 場所 | 対応案 |
 |---|---|---|---|
 | K1 (#4) ✅ | `baseBranch` が `"main"` 固定 | `orchestrator.ts`（dispatchReady / startRun） | `config.repo.baseBranch` を追加 |
-| K2 (#3) | `ai:ready` 付け直し（ループをリセット）と blocked 解消後（引き継ぐ）がどちらも `mode: "resume"` で、sandbox が区別できない。自動再試行時のループ扱いも未定義 | `schema.ts` RunRequest | Q5 で契約を拡張し、`fake-sandbox` と e2e に反映 |
+| K2 (#3) ✅ | `ai:ready` 付け直し（ループをリセット）と blocked 解消後（引き継ぐ）がどちらも `mode: "resume"` で、sandbox が区別できない。自動再試行時のループ扱いも未定義 | `schema.ts` RunRequest | `RunRequest` に `loopStart` と `instructions` を追加（[contract.md](contract.md)、D9） |
 | K3 (#5) ✅ | `escalate`（needs-human）しても `state.json` の `status` が `running` のまま残るケースがある（cancelled、提案作成の失敗など）。再起動時に `recover()` が再開してしまう | `orchestrator.ts` handleExit / proposeBlockers | escalate 時に state を `done` にする。e2e を追加 |
 | K4 (#6) ✅ | 再試行可否の判定が common の `isRetryable`（不明なら不可）とオーケストレーター（不明なら可）で異なる | `orchestrator.ts` handleExit / `schema.ts` | どちらかに統一し、オーケストレーターは `isRetryable` を使う |
 | K5 (#25) | 提案コメント ID を `state.json` からしか復旧できない（`PROPOSAL_MARKER` は出力しているが未使用） | `proposal.ts` | [human-loop.md](human-loop.md) の実装でコメントを使わなくなるため、対応しない |
@@ -32,7 +31,7 @@
 ## マイルストーン
 
 ### M1: 契約の詰め・オーケストレーターの修正（sandbox 実装の前提）
-- [ ] Q5 / K2: ループの扱いを契約に追加（`schema.ts`、JSON Schema、フィクスチャ、`fake-sandbox`、[contract.md](contract.md)） (#3)
+- [x] K2: ループの扱いを契約に追加（`schema.ts`、JSON Schema、フィクスチャ、`fake-sandbox`、[contract.md](contract.md)） (#3)
 - [x] K1: baseBranch の設定化 (#4)
 - [x] K3: escalate 時の state 更新 + e2e (#5)
 - [x] K4: 再試行判定の統一 (#6)

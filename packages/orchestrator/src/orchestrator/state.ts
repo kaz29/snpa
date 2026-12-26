@@ -15,6 +15,8 @@ export const RunStateFile = z.object({
   status: z.enum(["running", "retry_wait", "awaiting_approval", "done"]),
   round: z.number().int().default(0), // 提案の往復回数
   retries: z.number().int().default(0),
+  /** 次の起動で request.loopStart に渡すループ番号。人の仕切り直しで 0 に戻す。 */
+  loopStart: z.number().int().min(0).default(0),
   retryAt: z.string().optional(),
   proposalCommentId: z.string().optional(),
   blockers: z.array(Blocker).default([]),

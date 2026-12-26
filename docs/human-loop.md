@@ -198,7 +198,7 @@ sequenceDiagram
 - `ai:ready` の仕切り直しも、2 と 3 を同じ順で行う（`replyId` と `receipts/` は無し）。
 - 1 に失敗したら `retryBackoffMs` を基準に `maxRetries` 回までやり直す。この試行回数は run の再試行回数とは別に、回答ごとに数える。
 - 上限に達したら、`Reply-Key` のコミットがリモートに無いことを確かめ、未 push の反映コミットを捨てて回答を `rejected` にする。人の push と `work/` のコミットが分岐して取り込めないときは、その旨を理由に書く。停止は未解決のままなので、人が書き直せる。リモートにあれば反映済みとして 2 に進む。リモートを確認できなければ却下せず、確認できるまで待つ。
-- `instructions` は、自動再試行や再起動の後も含め、state に残っている間は起動のたびに sandbox へ渡す。渡すには `RunRequest` の拡張が必要（[roadmap.md](roadmap.md) Q5）。
+- `instructions` は、自動再試行や再起動の後も含め、state に残っている間は起動のたびに sandbox へ渡す（`request.instructions`、[contract.md](contract.md)）。
 
 ### state が無い停止への `abort`
 確定点になる state が無いので、状態ラベルをすべて外す → `receipts/<replyId>.json`（`accepted`）→ `stops/<stopId>.closed.json` の順に行う。ラベルを外せなければ回答は未処理のまま残るので、次の tick で最初からやり直す。`receipts/` の後で落ちた分は `recover()` が補う。

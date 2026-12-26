@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "runId": "issue-125",
+  "createdAt": "2026-12-12T14:00:00+09:00",
+  "stopId": "001",
+  "action": "resume",
+  "answers": [
+    {
+      "blockerId": "b1",
+      "answer": "ページサイズは最大100、既定20とする"
+    }
+  ],
+  "instructions": "既存の一覧 API の実装に合わせて進める",
+  "repliedBy": "kaz29"
+}

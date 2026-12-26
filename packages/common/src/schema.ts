@@ -39,8 +39,8 @@ export const EXIT_CODES = {
   cancelled: 130,
 } as const;
 
-const IsoDateTime = z.string().datetime({ offset: true });
-const RunId = z.string().min(1).regex(/^[A-Za-z0-9._-]+$/, "runId は [A-Za-z0-9._-] のみ");
+export const IsoDateTime = z.string().datetime({ offset: true });
+export const RunId = z.string().min(1).regex(/^[A-Za-z0-9._-]+$/, "runId は [A-Za-z0-9._-] のみ");
 const Sha = z.string().regex(/^[0-9a-f]{7,40}$/, "git SHA (7〜40桁の小文字16進)");
 
 /* ------------------------------------------------------------------ */

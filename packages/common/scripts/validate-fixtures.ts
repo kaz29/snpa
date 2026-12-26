@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   RunRequest, Status, OrchestratorEvent, parseEventsJsonl, stateFromExitCode, isRetryable, EXIT_CODES,
 } from "../src/schema.js";
+import { Receipt, Reply, SeqId, Stop, StopClosed, StopDraft } from "../src/human-loop.js";
 
 const read = (p: string) => readFileSync(p, "utf8");
 
@@ -51,6 +52,32 @@ assert.equal(succeeded.runId, req.runId);
 assert.equal(blocked.runId, resume.runId);
 assert.ok(ok.events.every((e) => e.runId === req.runId));
 assert.ok(orch.every((e) => e.runId === resume.runId));
+
+// 人とのやり取り（stops / replies / receipts）
+const json = (p: string) => JSON.parse(read(`fixtures/${p}`));
+const stop = Stop.parse(json("stop.json"));
+const draft = StopDraft.parse(json("stop-draft.json"));
+const closed = StopClosed.parse(json("stop-closed.json"));
+const reply = Reply.parse(json("reply.json"));
+const accepted = Receipt.parse(json("receipt.accepted.json"));
+const rejected = Receipt.parse(json("receipt.rejected.json"));
+assert.equal(stop.runId, blocked.runId);
+assert.equal(reply.runId, stop.runId);
+for (const x of [draft, closed, reply, accepted, rejected]) assert.equal(x.stopId, stop.stopId);
+assert.deepEqual(stop.blockers, blocked.blockers);
+assert.equal(closed.replyId, accepted.replyId);
+
+assert.throws(() => Stop.parse({ ...stop, blockers: [] }), "blocked は質問が必須");
+assert.deepEqual(Stop.parse({ ...stop, kind: "failed", blockers: undefined }).blockers, []);
+assert.throws(() => Stop.parse({ ...stop, allowedActions: [] }));
+for (const reason of ["resumed", "aborted"]) assert.throws(() => StopClosed.parse({ ...closed, reason, replyId: undefined }));
+for (const reason of ["restarted", "superseded", "issue_closed"]) StopClosed.parse({ ...closed, reason, replyId: undefined });
+assert.throws(() => Receipt.parse({ ...rejected, reason: undefined }), "rejected は理由が必須");
+Receipt.parse({ ...rejected, stopId: undefined }); // 回答から stopId を読み取れなかった場合
+for (const repliedBy of ["", "a b", "a\nX: y", "kaz29\n", "あ", "a".repeat(65)]) assert.throws(() => Reply.parse({ ...reply, repliedBy }));
+for (const repliedBy of ["kaz29", "a.b_c-d@example.com", "a".repeat(64)]) Reply.parse({ ...reply, repliedBy });
+for (const id of ["001", "010", "100", "999", "1000"]) SeqId.parse(id);
+for (const id of ["", "1", "01", "000", "0001", "0100", "001\n", "../001"]) assert.throws(() => SeqId.parse(id), id);
 
 // 不正入力は弾く
 assert.throws(() => RunRequest.parse({ ...req, runId: "a b/c" }));

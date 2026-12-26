@@ -1,6 +1,8 @@
 # 人とのやり取り（stops / replies）— ドラフト
 
-> **状態: ドラフト（未実装）**。方針は決定済み（[decisions.md](decisions.md) D4・D8・D9）。現在のコードは issue コメントと `ai:approved` ラベルで動いている（[orchestrator.md](orchestrator.md)「ブロッカー解消フロー」）。項目名は実装時に zod スキーマで確定する。
+> **状態: ドラフト（スキーマとファイルの読み書きのみ実装済み）**。方針は決定済み（[decisions.md](decisions.md) D4・D8・D9）。オーケストレーターはまだこのファイルを使わず、issue コメントと `ai:approved` ラベルで動いている（[orchestrator.md](orchestrator.md)「ブロッカー解消フロー」）。
+>
+> 形式の正は `packages/common/src/human-loop.ts`（zod）、読み書きは `human-loop-io.ts`。JSON Schema は `packages/common/jsonschema/`、サンプルは `packages/common/fixtures/`。
 
 ## 目的
 run が止まったときの質問・回答案・回答を、issue ではなくファイルでやり取りする。issue は依頼と結果だけを読める状態に保つ。
@@ -32,7 +34,10 @@ runs/issue-<N>/
 - factory が読むのは `stops/` / `replies/` / `receipts/` だけ。一覧に必要な情報はすべてここに置く。
 - 書いたファイルは変更も上書きもしない。同じディレクトリの一時ファイル（名前は `.` で始める）に書き切り、`link()` で正式な名前を付けてから一時ファイルを消す。rename は既存のファイルを上書きするので使わない。
 - `link()` が `EEXIST` で失敗したら、回答は次の連番でやり直す。
+- 連番は 001 から始まる 3 桁以上の数字で、1000 以降は桁を増やす。順序は数値で比べる。不正なファイルや、`draft` / `closed` だけが残った番号も使用済みとして数え、再利用しない。
 - 読み手は `<連番>.json` / `<連番>.draft.json` / `<連番>.closed.json` 以外の名前を無視する。
+- 不正なファイルが 1 つあっても、他のファイルは読む。中身の `stopId` / `replyId` がファイル名と違うものも不正とする。`closed.json` は、中身が壊れていても解決済みとみなす。
+- 「`kind=blocked` では必須」のような条件付きの必須は zod でだけ検証し、JSON Schema には出ない。JSON Schema だけで検証する読み書きの実装は、下の表の条件も自分で確かめる。
 - 停止の内容と回答案を分けるのは、回答案の作成を待たずに停止を一覧へ出し、作成に失敗しても人が回答できるようにするため。
 - sandbox は `stops/` / `replies/` / `receipts/` を読み書きしない。オーケストレーターが検証し、`request.json` に入れて渡す（D3 の境界は変えない）。
 

@@ -1,6 +1,6 @@
 # sandbox CLI（asbx）仕様 — ドラフト
 
-> **状態: ドラフト（`run --request` の基盤、コンテナの用意、`stacks` だけ実装済み）**。契約部分（[contract.md](contract.md)）は確定・実装済み。それ以外は方針レベルで、未決事項は「未決」と明記している（一覧は [roadmap.md](roadmap.md)）。
+> **状態: ドラフト（`run --request` の基盤、コンテナの用意と片付け、`stacks` だけ実装済み）**。契約部分（[contract.md](contract.md)）は確定・実装済み。それ以外は方針レベルで、未決事項は「未決」と明記している（一覧は [roadmap.md](roadmap.md)）。
 
 ## 位置づけ
 1 issue 分の開発フローを、Docker コンテナ内の Claude CLI（headless）で実行する CLI。オーケストレーターからも人の手でも起動できる。
@@ -16,7 +16,7 @@
 - `src/redact.ts`: 秘密情報の除去
 - `src/stack.ts`: スタック定義のスキーマと読み込み（`stacks list` / `stacks validate`）
 - `src/container-flow.ts`: コンテナを用意してフローを実行し、最後に消す
-- `src/container.ts`: コンテナと volume の操作、`setup`。`src/image.ts`: 派生イメージ。`src/workspace.ts`: clone の検査と `depDirs` の展開。`src/docker.ts`: `docker` コマンドの実行
+- `src/container.ts`: コンテナと volume の操作、`setup`。`src/image.ts`: 派生イメージ。`src/clean.ts`: 片付け。`src/workspace.ts`: clone の検査と `depDirs` の展開。`src/docker.ts`: `docker` コマンドの実行
 
 オーケストレーターの `sandbox.command` には `node` の実体と `bin/asbx.mjs` を絶対パスで指定する（例: `packages/orchestrator/config.example.json`）。Volta の shim の `node` を挟むと SIGTERM が届かず、CLI が残る。
 
@@ -28,6 +28,7 @@
 | `run --spec <path> --stack <name> [--max-loops N]` | 人用。内部で request を組み立てる（runId・outputDir・ブランチの決め方は要設計） |
 | `status <outputDir>` | `status.json` を人向けに表示 |
 | `stacks list` / `stacks validate [name]` | スタック定義の一覧・検証（実装済み）。`--stacks-dir <dir>` で場所を変えられる（`run` も同じ） |
+| `clean --output-dir <dir>` | run のコンテナと専用 volume を消す（実装済み）。共通キャッシュは残す。成功と「何も無い」は 0、実行中や Docker の失敗は 10、引数の誤りは 30。[container.md](container.md)「片付け」 |
 | `doctor` | 前提（Docker、Claude 認証、git、ディスク等）の点検 |
 
 ## フロー（固定）

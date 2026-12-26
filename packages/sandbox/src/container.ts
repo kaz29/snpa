@@ -12,6 +12,8 @@ const WORK = "/work";
 const HOME = "/home/agent";
 const CACHE = "/cache";
 const LABEL = "agent-sandbox";
+/** run のコンテナと専用 volume に付けるラベル。値は runKey */
+export const RUN_LABEL = `${LABEL}.run`;
 /** setup が成功したときのハッシュ。コンテナから書き換えられないよう、マウントしない outputDir に置く */
 const SETUP_HASH_FILE = "setup-hash";
 
@@ -21,6 +23,12 @@ const short = (s: string) => createHash("sha256").update(s).digest("hex").slice(
 export const runKey = (outputDir: string) => short(realpathSync(outputDir));
 /** 共通キャッシュの volume 名。リポジトリとスタックの組ごとに 1 つ（D17） */
 export const cacheVolume = (repo: string, stack: string) => `asbx-cache-${stack.slice(0, 40)}-${short(JSON.stringify([repo, stack]))}`;
+
+/** run のコンテナをすべて消す。中のプロセスも止まる。 */
+export async function removeRunContainers(key: string): Promise<void> {
+  const ids = await dockerOk("コンテナの確認", ["ps", "-aq", "--filter", `label=${RUN_LABEL}=${key}`]);
+  if (ids) await dockerOk("コンテナの削除", ["rm", "-f", ...ids.split("\n")]);
+}
 
 interface Volume {
   name: string;
@@ -117,13 +125,12 @@ export class Sandbox {
 
   /** この run のコンテナをすべて消す。中のプロセスも止まる。中断の後始末で使うので、中断されていても実行する。 */
   async remove(): Promise<void> {
-    const ids = await dockerOk("コンテナの確認", ["ps", "-aq", "--filter", `label=${LABEL}.run=${this.key}`]);
-    if (ids) await dockerOk("コンテナの削除", ["rm", "-f", ...ids.split("\n")]);
+    await removeRunContainers(this.key);
   }
 
   private labels(kind: string): string[] {
     const { runId, outputDir } = this.opts.req;
-    return [`${LABEL}.kind=${kind}`, `${LABEL}.run=${this.key}`, `${LABEL}.run-id=${runId}`, `${LABEL}.output-dir=${outputDir}`].flatMap((l) => ["--label", l]);
+    return [`${LABEL}.kind=${kind}`, `${RUN_LABEL}=${this.key}`, `${LABEL}.run-id=${runId}`, `${LABEL}.output-dir=${outputDir}`].flatMap((l) => ["--label", l]);
   }
 
   /** 足りない volume を作り、所有者を実行ユーザーに合わせる（作った直後は root のもの）。作ったものの名前を返す。 */

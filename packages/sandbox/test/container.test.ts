@@ -4,7 +4,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFil
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
-import { RunRequest, readStatus } from "@agent-sandbox/common";
+import { RunRequest, readStatus, writeStatusAtomic } from "@agent-sandbox/common";
+import { cleanRun, RunActiveError } from "../src/clean.js";
 import { cacheVolume, mountArg, runKey, Sandbox } from "../src/container.js";
 import { containerFlow } from "../src/container-flow.js";
 import { ensureBase } from "../src/image.js";
@@ -183,6 +184,24 @@ describe("Sandbox（実際の Docker）", { skip: !hasDocker && !process.env.CI 
       await assert.rejects(p.start(), (e: Error) => failsWith("SETUP_FAILED")(e) && /boom/.test(e.message));
       assert.deepEqual(ids(p.key, "ps"), []);
     }
+  });
+
+  it("clean: コンテナと専用 volume だけを消し、他の run と共通キャッシュは残す。実行中なら消さない", async () => {
+    const p = prepare();
+    const other = prepare();
+    await Promise.all([p.start(), other.start().then((s) => s.remove())]); // p のコンテナは残っている
+    await executeRun(p.req, { flow: async () => ({ state: "succeeded" }) });
+    const done = readStatus(p.req.outputDir)!;
+    writeStatusAtomic(p.req.outputDir, { ...done, state: "running", heartbeatAt: new Date().toISOString() });
+    await assert.rejects(cleanRun(p.req.outputDir), RunActiveError);
+    assert.equal(ids(p.key, "volume").length, 2);
+
+    writeStatusAtomic(p.req.outputDir, { ...done, state: "running", heartbeatAt: new Date(Date.now() - 10 * 60_000).toISOString() });
+    assert.equal(await cleanRun(p.req.outputDir), 2, "依存と HOME");
+    assert.deepEqual([ids(p.key, "ps"), ids(p.key, "volume")], [[], []]);
+    assert.equal(ids(other.key, "volume").length, 2);
+    sh("docker", ["volume", "inspect", cacheVolume(inspectClone(p.workdir), "s")]);
+    assert.equal(await cleanRun(p.req.outputDir), 0, "何も無くても失敗しない");
   });
 
   it("run 全体: 準備ができたら、未実装の失敗で終わり、コンテナを残さない", async () => {

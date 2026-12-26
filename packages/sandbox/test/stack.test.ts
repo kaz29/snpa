@@ -104,7 +104,7 @@ describe("asbx stacks（実プロセス）", () => {
   });
 
   it("使い方の誤りは usage を表示して 30", () => {
-    for (const args of [["stacks"], ["stacks", "list", "x"], ["stacks", "validate", "a", "b"], ["run", "--stacks-dir", "x"]]) {
+    for (const args of [["stacks"], ["stacks", "list", "x"], ["stacks", "validate", "a", "b"], ["run", "--stacks-dir", "x"], ["clean"], ["clean", "x", "--output-dir", "x"], ["stacks", "list", "--output-dir", "x"]]) {
       const r = cli(...args);
       assert.equal(r.code, 30, args.join(" "));
       assert.match(r.err, /usage:/);

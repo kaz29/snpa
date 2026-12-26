@@ -3,7 +3,7 @@
 sandbox CLI が、1 つの run（= issue）のために Docker コンテナをどう用意し、依存パッケージをどこに置くかの設計。
 決定の一覧は [decisions.md](decisions.md)（D10, D11, D16〜D23）、CLI 全体の仕様は [cli-spec.md](cli-spec.md)。
 
-> **状態**: コンテナの起動・停止と依存のインストールまで実装済み（#14）。volume を消す `clean` と、コンテナ内で動かすフェーズ（#15〜#18）は未実装。
+> **状態**: コンテナの起動・停止、依存のインストール、volume の片付けまで実装済み（#14）。コンテナ内で動かすフェーズ（#15〜#18）は未実装。
 
 ## 依存パッケージの考え方
 
@@ -23,7 +23,7 @@ flowchart LR
 |---|---|---|---|---|
 | ロックファイル | 使う版を決める設計図 | リポジトリ（git） | — | — |
 | 共通キャッシュ | ダウンロード済みパッケージの倉庫 | 共通キャッシュ volume | リポジトリ × スタック | 自動では消さない |
-| `node_modules` / `vendor` | コードから読まれる完成品 | 専用 volume | run（= issue）だけ | issue のクローズ（`clean`、未実装） |
+| `node_modules` / `vendor` | コードから読まれる完成品 | 専用 volume | run（= issue）だけ | issue のクローズ（`asbx clean`） |
 
 キャッシュは速くするためだけのもの。空でも結果は同じで、ダウンロードが増えて遅くなるだけ。
 
@@ -200,10 +200,25 @@ sequenceDiagram
 - 外向きの通信を制限していない（#49）。コンテナ内の AI は、API キーや対象のコードを外に送れ、ホストや LAN のサービスにも届きうる。用途を限り上限を付けたキー（D16）が前提
 - 共通キャッシュは、同じリポジトリで同じスタックの別の issue から改ざんされうる
 - AI が書いたコード（テストや `package.json` のスクリプトなど）を、**ホスト側で実行してはいけない**
-- 強制終了などで残った volume や、使わなくなった共通キャッシュ・派生イメージは、手で消す必要がある（`docker volume ls --filter label=agent-sandbox.kind`）
+- 使わなくなった共通キャッシュ・派生イメージと、`runs/` を先に消してしまった run の volume は、手で消す必要がある（`docker volume ls --filter label=agent-sandbox.kind`）
 
-## 残りの作業
-- run の volume を消す `clean` と、issue のクローズ時のオーケストレーターからの呼び出し（#14）。runId では特定できないので、`outputDir` で指定する
+## 片付け
+
+```mermaid
+flowchart LR
+  T["オーケストレーター<br/>10 分ごと"] --> Q{"起動したことがあり、<br/>まだ片付けていない run？"}
+  Q -- はい --> C{"issue は<br/>閉じている？"}
+  C -- はい --> X["asbx clean --output-dir …"]
+  X -- 成功 --> D([片付け済みと記録])
+  X -- 失敗 --> R([次の機会にやり直す])
+  C -- いいえ --> K([残す])
+```
+
+- `asbx clean --output-dir <dir>` は、その run のコンテナと専用 volume（依存、`HOME`）を消す。runId はリポジトリが違うと重なるので、`outputDir` で指定する
+- 共通キャッシュ、派生イメージ、`runs/` のファイルは消さない（`runs/` の保持期間は #27）
+- 直近 2 分以内に heartbeat があれば、実行中とみなして消さない
+- 片付けた後に issue を開き直しても、依存を入れ直して続けられる。`HOME` に残っていた Claude のセッションは失われる
+- オーケストレーターから呼ぶには、設定の `sandbox.cleanCommand` が要る。無ければ何も消さない
 
 ## 参考
 - https://code.claude.com/docs/en/devcontainer （root での制約、自動更新の停止、資格情報の注意）

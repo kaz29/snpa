@@ -1,6 +1,7 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { EXIT_CODES, RunRequest } from "@agent-sandbox/common";
+import { cleanRun, RunActiveError } from "./clean.js";
 import { containerFlow } from "./container-flow.js";
 import { createRedactor } from "./redact.js";
 import { executeRun, type RunOptions } from "./run.js";
@@ -10,6 +11,7 @@ const USAGE = `usage:
   asbx run --request <request.json>   オーケストレーターからの依頼を実行する
   asbx stacks list                    スタック定義の一覧を表示する
   asbx stacks validate [name]         スタック定義を検証する（省略時はすべて）
+  asbx clean --output-dir <dir>       run のコンテナと専用 volume を消す（共通キャッシュは残す）
 
 options:
   --stacks-dir <dir>   スタック定義の場所（既定: このリポジトリの stacks/）`;
@@ -28,13 +30,19 @@ export async function main(argv: string[], opts: Partial<RunOptions> = {}): Prom
     const { values, positionals } = parseArgs({
       args: argv,
       allowPositionals: true,
-      options: { request: { type: "string" }, "stacks-dir": { type: "string" }, help: { type: "boolean", short: "h" } },
+      options: { request: { type: "string" }, "stacks-dir": { type: "string" }, "output-dir": { type: "string" }, help: { type: "boolean", short: "h" } },
     });
     if (values.help) {
       console.log(USAGE);
       return 0;
     }
     stacksDir = values["stacks-dir"] ?? DEFAULT_STACKS_DIR;
+    const outputDir = values["output-dir"];
+    if (positionals[0] === "clean") {
+      if (positionals.length !== 1 || !outputDir || values.request !== undefined || values["stacks-dir"] !== undefined) return fail(USAGE);
+      return await cleanCommand(outputDir, (m) => console.log(redact(m)), fail);
+    }
+    if (outputDir !== undefined) return fail(USAGE);
     if (positionals[0] === "stacks" && values.request === undefined) {
       return stacksCommand(positionals.slice(1), stacksDir, (m) => console.log(redact(m)), fail);
     }
@@ -70,6 +78,17 @@ export async function main(argv: string[], opts: Partial<RunOptions> = {}): Prom
   } finally {
     process.off("SIGTERM", stop);
     process.off("SIGINT", stop);
+  }
+}
+
+async function cleanCommand(outputDir: string, print: (m: string) => void, fail: (m: string) => number): Promise<number> {
+  if (!existsSync(outputDir)) return fail(`outputDir がありません: ${outputDir}`);
+  try {
+    print(`volume を ${await cleanRun(outputDir)} 個消しました: ${outputDir}`);
+    return 0;
+  } catch (e) {
+    fail(e instanceof RunActiveError ? e.message : `片付けに失敗しました: ${(e as Error).message}`);
+    return EXIT_CODES.failed_retryable;
   }
 }
 

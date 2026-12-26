@@ -31,6 +31,14 @@ export const Config = z.object({
       .min(1)
       // 再起動時に、残っている sandbox をコマンドラインの request.json のパスで見分ける
       .refine((c) => c.slice(1).some((a) => a.includes("{request}")), "引数に {request} が必要です"),
+    /** 閉じた issue の run の volume などを消すコマンド。{outputDir} を置換。無ければ消さない。例: ["asbx","clean","--output-dir","{outputDir}"] */
+    cleanCommand: z
+      .array(z.string())
+      .min(1)
+      .refine((c) => c.slice(1).some((a) => a.includes("{outputDir}")), "引数に {outputDir} が必要です")
+      .optional(),
+    /** 片付けの対象（閉じた issue の run）を調べる間隔 */
+    cleanIntervalMs: z.number().int().positive().default(10 * 60_000),
     stallTimeoutMs: z.number().int().positive().default(5 * 60_000),
     killGraceMs: z.number().int().positive().default(10_000),
     monitorIntervalMs: z.number().int().positive().default(1_000),

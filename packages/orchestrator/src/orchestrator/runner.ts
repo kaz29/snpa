@@ -1,6 +1,7 @@
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import type { RunRequest } from "@agent-sandbox/common";
 
 export interface RunExit {
@@ -26,10 +27,16 @@ export interface SandboxRunner {
    * 同じ run かどうかを確かめられなければ例外。
    */
   stopOrphan(outputDir: string): boolean;
+  /** 終わった run が残したもの（volume など）を消す。失敗したら例外。 */
+  clean(outputDir: string): Promise<void>;
 }
+
+/** 片付けのコマンドを待つ上限。tick を止め続けないため */
+const CLEAN_TIMEOUT_MS = 60_000;
 
 export interface RunnerOptions {
   command: string[];
+  cleanCommand?: string[];
   stallTimeoutMs: number;
   killGraceMs: number;
   monitorIntervalMs: number;
@@ -88,6 +95,12 @@ export class ProcessRunner implements SandboxRunner {
       if ((e as NodeJS.ErrnoException).code !== "ESRCH") throw e; // 確認の直後に終わったなら、次の呼び出しで片付く
     }
     return true;
+  }
+
+  async clean(outputDir: string): Promise<void> {
+    if (!this.opts.cleanCommand) throw new Error("sandbox.cleanCommand が未設定です");
+    const [cmd, ...rest] = this.opts.cleanCommand;
+    await promisify(execFile)(cmd!, rest.map((a) => a.replaceAll("{outputDir}", outputDir)), { timeout: CLEAN_TIMEOUT_MS });
   }
 
   start(req: RunRequest): RunHandle {

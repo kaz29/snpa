@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "description": "1 issue 分の開発フローをコンテナ内の Claude CLI で実行する CLI",
-  "bin": { "agent-sandbox": "./bin/agent-sandbox.mjs" },
+  "bin": { "asbx": "./bin/asbx.mjs" },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test test/*.test.ts"

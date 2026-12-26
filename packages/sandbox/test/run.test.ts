@@ -11,7 +11,7 @@ import { createRedactor } from "../src/redact.js";
 import { executeRun, type RunOptions } from "../src/run.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const BIN = resolve(here, "../bin/agent-sandbox.mjs");
+const BIN = resolve(here, "../bin/asbx.mjs");
 const HANGING = resolve(here, "hanging-cli.ts");
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -176,7 +176,7 @@ describe("createRedactor", () => {
   });
 });
 
-describe("agent-sandbox CLI（実プロセス）", () => {
+describe("asbx CLI（実プロセス）", () => {
   it("対象リポジトリから起動でき、スタックが無ければ再試行しない失敗で終わる", async () => {
     const s = setup({ stack: "no-such-stack" });
     const { code, output } = await start(process.execPath, [BIN, "run", "--request", s.requestPath], s.workdir).done;

@@ -9,7 +9,7 @@ agent-sandbox（GitHub Issues を起点に、Docker サンドボックス内の 
 | [contract.md](contract.md) | オーケストレーター ⇔ sandbox の契約（request / status / events / 終了コード） | 実装済み（`packages/common`） |
 | [orchestrator.md](orchestrator.md) | オーケストレーターの処理・状態遷移・ブロッカー解消フロー・設定 | 実装済み（`packages/orchestrator`） |
 | [human-loop.md](human-loop.md) | 停止時の質問・回答をファイルでやり取りする仕様（`stops/` / `replies/` / `receipts/`） | 実装済み（試験用リポジトリで確認済み） |
-| [cli-spec.md](cli-spec.md) | sandbox CLI（agent-sandbox）の仕様 | **ドラフト**（`run --request` の基盤、コンテナの用意、`stacks` だけ実装済み） |
+| [cli-spec.md](cli-spec.md) | sandbox CLI（asbx）の仕様 | **ドラフト**（`run --request` の基盤、コンテナの用意、`stacks` だけ実装済み） |
 | [container.md](container.md) | コンテナ実行と、依存パッケージの置き場所（図と具体例） | 実装済み（`clean` とフェーズの実行を除く） |
 | [decisions.md](decisions.md) | 決定済みの方針とその理由 | — |
 | [roadmap.md](roadmap.md) | 未決事項・既知の課題・残作業 | 作業の起点 |

@@ -101,7 +101,7 @@ packages/
     scripts/fake-sandbox.ts  契約だけ実装した偽 CLI（e2e 用）
     test/                    unit / e2e（実 git・実プロセス）
   sandbox/
-    bin/agent-sandbox.mjs    入口
+    bin/asbx.mjs             入口
     src/                     cli（引数）/ run（実行の枠）/ flow（フローの型）/ redact
     test/                    unit / 実プロセス（シグナル）
 docs/                        本設計書

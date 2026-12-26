@@ -7,9 +7,9 @@ import { executeRun, type RunOptions } from "./run.js";
 import { DEFAULT_STACKS_DIR, listStacks, loadStack } from "./stack.js";
 
 const USAGE = `usage:
-  agent-sandbox run --request <request.json>   オーケストレーターからの依頼を実行する
-  agent-sandbox stacks list                    スタック定義の一覧を表示する
-  agent-sandbox stacks validate [name]         スタック定義を検証する（省略時はすべて）
+  asbx run --request <request.json>   オーケストレーターからの依頼を実行する
+  asbx stacks list                    スタック定義の一覧を表示する
+  asbx stacks validate [name]         スタック定義を検証する（省略時はすべて）
 
 options:
   --stacks-dir <dir>   スタック定義の場所（既定: このリポジトリの stacks/）`;

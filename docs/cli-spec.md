@@ -1,4 +1,4 @@
-# sandbox CLI（agent-sandbox）仕様 — ドラフト
+# sandbox CLI（asbx）仕様 — ドラフト
 
 > **状態: ドラフト（`run --request` の基盤、コンテナの用意、`stacks` だけ実装済み）**。契約部分（[contract.md](contract.md)）は確定・実装済み。それ以外は方針レベルで、未決事項は「未決」と明記している（一覧は [roadmap.md](roadmap.md)）。
 
@@ -9,7 +9,7 @@
 ## 実装状況
 `run --request` の入出力・heartbeat・中断・終了処理と、コンテナの用意（依存のインストールまで）は実装済み。開発フロー（下記）は未実装で、コンテナの用意ができると `NOT_IMPLEMENTED`（終了コード 30）で終わる。
 
-- `bin/agent-sandbox.mjs`: 入口。どのディレクトリからでも起動できる
+- `bin/asbx.mjs`: 入口。どのディレクトリからでも起動できる
 - `src/cli.ts`: 引数と request の検証、シグナルの受け取り
 - `src/run.ts`（`executeRun`）: 実行の枠。status / events / heartbeat / 終了コードを一手に書く
 - `src/flow.ts`: フローの型。フェーズの実装は `FlowContext`（`phase` / `update` / `emit` / `signal`）だけを通して報告し、結果を返すか `RunFailure` を投げる
@@ -18,7 +18,7 @@
 - `src/container-flow.ts`: コンテナを用意してフローを実行し、最後に消す
 - `src/container.ts`: コンテナと volume の操作、`setup`。`src/image.ts`: 派生イメージ。`src/workspace.ts`: clone の検査と `depDirs` の展開。`src/docker.ts`: `docker` コマンドの実行
 
-オーケストレーターの `sandbox.command` には `node` の実体と `bin/agent-sandbox.mjs` を絶対パスで指定する（例: `packages/orchestrator/config.example.json`）。Volta の shim の `node` を挟むと SIGTERM が届かず、CLI が残る。
+オーケストレーターの `sandbox.command` には `node` の実体と `bin/asbx.mjs` を絶対パスで指定する（例: `packages/orchestrator/config.example.json`）。Volta の shim の `node` を挟むと SIGTERM が届かず、CLI が残る。
 
 ## コマンド
 

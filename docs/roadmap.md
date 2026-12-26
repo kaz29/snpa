@@ -10,7 +10,7 @@
 | Q2 (#11) | 既存の社内 agent.sandbox CLI の実装言語と現状の入力形式 → `packages/sandbox` に取り込むか、別リポジトリのまま契約対応するか | M2 全体 | — |
 | Q3 (#14) | 依存 volume の単位 | sandbox コンテナ実行 | run=issue ごとの専用 volume + 全 run 共通のパッケージキャッシュ volume |
 | Q4 (#18) | `blocked` / ループ上限超過で止まるとき、積んだコミットを CLI が push するか | sandbox, 人の確認手順 | 常に push してから終了 |
-| Q5 (#3) | ループ回数のリセット/引き継ぎを request でどう表すか（K2） | 契約 | `RunRequest` に `resumeReason: "user_retry" \| "unblocked" \| "auto_retry"` か `loopStart` を追加。人の進め方の指示（`replies/` の `instructions`、[human-loop.md](human-loop.md)）を渡す項目も同時に決める |
+| Q5 (#3) | ループ回数のリセット/引き継ぎを request でどう表すか（K2） | 契約 | `RunRequest` に `resumeReason: "user_retry" \| "unblocked" \| "auto_retry"` か `loopStart` を追加。`blocked` への `resume` 回答は `unblocked`、それ以外の停止への `resume` 回答は `ai:ready` の付け直しと同じ `user_retry` に当たる。人の進め方の指示（`replies/` の `instructions`、[human-loop.md](human-loop.md)）を渡す項目も同時に決める |
 
 ## 既知の課題（コード調査で判明）
 ✅ は対応済み（内容は当時の記録）。
@@ -56,13 +56,13 @@
 - [ ] 契約適合テスト: e2e の `sandbox.command` を実 CLI に差し替えても通る (#20)
 
 ### M3: オーケストレーターの実運用化
-- [ ] 人とのやり取りを `stops/` / `replies/` に移す。スキーマ、停止の記録、回答の取り込み、コメント承認の廃止、e2e（[human-loop.md](human-loop.md)、未起票）
+- [ ] 人とのやり取りを `stops/` / `replies/` / `receipts/` に移す。スキーマ、停止の記録、回答の取り込み、再起動時の復旧、コメント承認の廃止、e2e（停止の記録と回答の適用それぞれの途中で落ちた場合を含む）（[human-loop.md](human-loop.md)、未起票）
 - [ ] `proposer` の実体（`claude -p` を呼ぶ Node ラッパー。入出力は `src/adapters/command-proposer.ts`。結果はオーケストレーターが `stops/<stopId>.draft.json` に保存する） (#21)
 - [ ] GitHub アダプタを実 API で検証（GHES は `repo.apiBase`） (#22)
 - [ ] 早期 Draft PR（ブランチ作成時に開く） (#23)
 - [ ] 事前点検の AI 化（現状は `spec:` 行・`stack:` ラベル・`blocked by #N` の規則ベース）。K7 (#24)
 - [ ] K5: 対応不要。上記の `stops/` / `replies/` への移行が済んだら #25 を閉じる (#25)
-- [ ] `approvers` の廃止（承認できるのは `runs/` に書ける人。[human-loop.md](human-loop.md)）、`runs/` の保持期間と掃除 (#26, #27)
+- [ ] `approvers` の廃止（承認できるのは `runs/` に書ける人。[human-loop.md](human-loop.md)）。`Config` は未知のキーを黙って捨てるため、設定に残っていれば起動時にエラーにし、`config.example.json` からも消す。`runs/` の保持期間と掃除 (#26, #27)
 
 ### M4: 共通・運用（必要になったら）
 - [ ] 各パッケージの README を整備（設計の詳細は docs/ へリンク）

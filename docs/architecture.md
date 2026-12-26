@@ -59,7 +59,7 @@ DB は持たない。現在の実装では、状態は次の 2 か所だけに�
 - **トラッカーのラベル**（`ai:ready` / `ai:running` / `ai:blocked` …）: 人とのインターフェース。人はラベルで指示する。
 - **`runs/<runId>/state.json`**: オーケストレーター内部の進行状態（再試行回数、提案の往復回数、承認済み解消内容など）。再起動時の復旧に使う。
 
-今後、人とのやり取りは issue コメントから `runs/<runId>/stops/`（agent → factory）と `replies/`（factory → agent）に移す（D4・D8、未実装）。詳細は [human-loop.md](human-loop.md)。
+今後、人とのやり取りは issue コメントから `runs/<runId>/` の `stops/`・`receipts/`（agent → factory）と `replies/`（factory → agent）に移す（D4・D8、未実装）。詳細は [human-loop.md](human-loop.md)。
 
 ## ディレクトリ構成（実行時）
 

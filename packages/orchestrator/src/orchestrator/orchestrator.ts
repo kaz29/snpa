@@ -166,6 +166,8 @@ export class Orchestrator {
   private readonly unreadableRuns = new Map<string, StateUnreadableError>();
   /** 前回のオーケストレーターが残した sandbox が、まだ動いている run。消えるまで起動しない */
   private readonly orphans = new Set<string>();
+  /** 片付けの対象を次に調べる時刻(epoch ms) */
+  private nextCleanAt = 0;
   /** shutdown が呼ばれた。以後は sandbox を起動しない */
   private stopping = false;
   private readonly events: OrchestratorEvents;
@@ -298,7 +300,31 @@ export class Orchestrator {
     await this.startDueRetries();
     await this.processReplies();
     await this.dispatchReady();
+    await this.cleanClosed();
     return this.actions;
+  }
+
+  /**
+   * 閉じた issue の run が残した volume などを消す。issue の確認に API を使うので、cleanIntervalMs ごとに行う。
+   * 失敗したら次の機会にやり直す。開き直された issue は、次の起動で依存を入れ直して続けられる。
+   */
+  private async cleanClosed(): Promise<void> {
+    if (this.now().getTime() < this.nextCleanAt) return;
+    this.nextCleanAt = this.now().getTime() + this.cfg.sandbox.cleanIntervalMs;
+    for (const { runId, issueId, needsClean } of listStates(this.cfg.runsRoot).states) {
+      if (this.stopping) return;
+      if (!needsClean || this.running.has(runId) || this.retryQueue.has(runId) || this.orphans.has(runId)) continue;
+      try {
+        if ((await this.d.tracker.getIssue(issueId)).state === "open") continue;
+        await this.d.runner.clean(outDir(this.cfg.runsRoot, runId));
+        const state = this.loadStateOrNull(runId);
+        if (state) saveState(this.cfg.runsRoot, { ...state, needsClean: false });
+        this.actions++;
+        this.log("info", "cleaned up run of closed issue", { runId });
+      } catch (e) {
+        this.log("error", "failed to clean up run; will try again", { runId, error: (e as Error).message });
+      }
+    }
   }
 
   /** 子プロセスを止め、すべて終わるまで待つ（再起動時は recover で再開される）。以後の tick は sandbox を起動しない。 */
@@ -400,6 +426,7 @@ export class Orchestrator {
       state.loopStart = 0;
     }
     state.status = "running";
+    state.needsClean = true;
     state.pendingLabel = { label: this.cfg.labels.running, since: this.now().toISOString() };
   }
 

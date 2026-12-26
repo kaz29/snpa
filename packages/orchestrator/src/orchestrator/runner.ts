@@ -1,6 +1,7 @@
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import type { RunRequest } from "@agent-sandbox/common";
 
 export interface RunExit {
@@ -26,10 +27,16 @@ export interface SandboxRunner {
    * 同じ run かどうかを確かめられなければ例外。
    */
   stopOrphan(outputDir: string): boolean;
+  /** 終わった run が残したもの（volume など）を消す。失敗したら例外。 */
+  clean(outputDir: string): Promise<void>;
 }
 
+/** 片付けのコマンドを待つ上限。tick を止め続けないため */
+const CLEAN_TIMEOUT_MS = 60_000;
+
 export interface RunnerOptions {
-  command: string[];
+  /** sandbox CLI の起動コマンド */
+  cli: string[];
   stallTimeoutMs: number;
   killGraceMs: number;
   monitorIntervalMs: number;
@@ -90,6 +97,11 @@ export class ProcessRunner implements SandboxRunner {
     return true;
   }
 
+  async clean(outputDir: string): Promise<void> {
+    const [cmd, ...rest] = this.opts.cli;
+    await promisify(execFile)(cmd!, [...rest, "clean", "--output-dir", outputDir], { timeout: CLEAN_TIMEOUT_MS });
+  }
+
   start(req: RunRequest): RunHandle {
     mkdirSync(req.outputDir, { recursive: true });
     const requestPath = requestPathOf(req.outputDir);
@@ -97,10 +109,9 @@ export class ProcessRunner implements SandboxRunner {
 
     retireStatus(req.outputDir);
 
-    const [cmd, ...rest] = this.opts.command;
-    const args = rest.map((a) => a.replaceAll("{request}", requestPath));
+    const [cmd, ...rest] = this.opts.cli;
     const logFd = openSync(join(req.outputDir, "cli.log"), "a");
-    const child = spawn(cmd!, args, {
+    const child = spawn(cmd!, [...rest, "run", "--request", requestPath], {
       cwd: req.workdir,
       stdio: ["ignore", logFd, logFd],
       env: { ...process.env, AGENT_SANDBOX_RUN_ID: req.runId },

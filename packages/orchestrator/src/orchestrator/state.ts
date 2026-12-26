@@ -26,6 +26,8 @@ export const RunStateFile = z.object({
   pendingLabel: z.object({ label: z.string().nullable(), since: IsoDateTime }).optional(),
   /** 承認済みの解消内容。再開のたびに sandbox へ渡す。 */
   resolutions: z.array(Resolution).default([]),
+  /** 起動した後、まだ片付けていない（sandbox の volume が残っていることがある）。issue が閉じたら片付けて false に戻す。 */
+  needsClean: z.boolean().default(false),
   /** 適用した回答の instructions。次の停止・仕切り直し・終了まで、起動のたびに sandbox へ渡す。 */
   instructions: z.string().min(1).optional(),
 });

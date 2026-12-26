@@ -8,6 +8,14 @@
   - issue ごとに固定で、再開・再試行でも変わらない。issue 番号から `runs/<runId>/state.json` を引いて進行状態を復元するため、日時などの可変の値は含めない。
   - 許容文字を `issue-<N>` に限定しないのは、人用の `run --spec` で別の runId を使えるようにするため。
 
+## CLI の呼び出し
+オーケストレーターは、設定 `sandbox.cli` のコマンドに次の引数を付けて起動する。別の実装に差し替えるときは、両方に対応すること。
+
+| 引数 | いつ | 終了コード |
+|---|---|---|
+| `run --request <path>` | run の起動 | 下記の契約どおり |
+| `clean --output-dir <dir>` | issue が閉じた後の片付け。何度呼ばれてもよい | 0 = 完了。それ以外は失敗とみなし、後でやり直す |
+
 ## 1. 入力: `request.json`（`RunRequest`）
 オーケストレーターが `<outputDir>/request.json` に書き、CLI に `run --request <path>` で渡す。起動のたびに上書きされる。
 

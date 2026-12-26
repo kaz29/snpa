@@ -69,7 +69,7 @@ export function setup(over: Record<string, unknown> = {}, opts: { now?: () => Da
   const config = Config.parse({
     repo: { owner: "o", name: "r", cloneUrl: remote, ...opts.repo },
     runsRoot: join(root, "runs"),
-    sandbox: { command: [TSX, FAKE, "{request}"], stallTimeoutMs: 120_000, killGraceMs: 500, monitorIntervalMs: 50 },
+    sandbox: { cli: [TSX, FAKE], stallTimeoutMs: 120_000, killGraceMs: 500, monitorIntervalMs: 50 },
     defaultStack: "node",
     retryBackoffMs: 10,
     maxRetries: 1,

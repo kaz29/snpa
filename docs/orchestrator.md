@@ -71,6 +71,7 @@ stateDiagram-v2
 | `lastClosed` | 最後に解決した停止と理由、適用した回答。`receipts/` と `closed.json` を書く前に落ちたとき、ここから補う |
 | `instructions` | 適用した回答の指示。次の停止・仕切り直し・終了で消す |
 | `resolutions` | 承認済み解消内容（累積し、再開のたびに request に入れる） |
+| `needsClean` | 起動した後、まだ片付けていない。issue が閉じて `clean` が成功したら `false` に戻す |
 | `pendingLabel` | issue にまだ反映できていない状態ラベル。`label: null` は「すべて外す」 |
 | `branch`, `baseSha`, `specPath`, `stack`, `issueId`, `issueNumber` | |
 
@@ -127,6 +128,9 @@ issue の取得、`syncBranch`、起動（`launch`）のどれかに失敗した
 - **反映の失敗**: 間隔を空けて `maxRetries` 回までやり直し、上限に達したら後始末をして却下する（`giveUpReply`）
 - **閉じた issue**: `resume` の適用前に確認し、閉じていれば停止を `issue_closed` で閉じる（`closeForIssue`）
 
+## 閉じた issue の片付け（cleanClosed）
+`cleanIntervalMs` ごとに、`needsClean` の run の issue を `getIssue` で確かめ、閉じていれば `sandbox.cli` に `clean --output-dir <out>` を付けて実行する（上限 60 秒）。実行中・再試行待ち・前回の sandbox が残っている run は対象にしない。issue の確認や片付けに失敗したら、次の機会にやり直す。消すものは [container.md](container.md)「片付け」。`runs/` のファイルは消さない（#27）。
+
 ## 再起動復旧（recover）
 `listStates` で全 `state.json` を読み（読めないものは分けて扱い、他の run の復旧を止めない。上記）、`running`（プロセスは失われている）は即時、`retry_wait` は `retryAt` で再試行キューに積む。`waiting_human` と `done` は再開しない。`status` によらず、`lastClosed` と `receipts/` から `closed.json` などの不足を補い、`pendingLabel` のやり直しを予約する。
 
@@ -145,7 +149,9 @@ issue の取得、`syncBranch`、起動（`launch`）のどれかに失敗した
 | `repo.baseBranch` | `main` | 作業ブランチの起点（request.git.baseBranch）。空文字は不可 |
 | `repo.apiBase` | `https://api.github.com` | GHES 用 |
 | `runsRoot` | 必須 | 相対パスは起動した場所から見て、絶対パスに直す |
-| `sandbox.command` | 必須 | `{request}` を request.json のパスに置換。引数に無ければ起動時にエラー |
+| `sandbox.cli` | 必須 | sandbox CLI の起動コマンド。オーケストレーターが `run --request <path>` と `clean --output-dir <dir>` を付ける。どちらかだけ設定を忘れることがないよう、場所だけを書く |
+| `sandbox.command` / `sandbox.cleanCommand` | — | 廃止。残っていれば起動時にエラー |
+| `sandbox.cleanIntervalMs` | 600000 | 片付けの対象を調べる間隔 |
 | `sandbox.stallTimeoutMs` / `killGraceMs` / `monitorIntervalMs` | 300000 / 10000 / 1000 | |
 | `proposer.command` / `timeoutMs` | （main では必須）/ 300000 | stdin JSON → stdout JSON 配列。`claude -p` を使うなら `src/claude-proposer.ts`（下記「差し替え可能なポート」） |
 | `labels.*` | `ai:ready` 等 | |
@@ -167,7 +173,7 @@ issue の取得、`syncBranch`、起動（`launch`）のどれかに失敗した
   - 引数: `--model <名前>`（任意）、`--timeout-ms <ms>`（既定 240000。`proposer.timeoutMs` より短くする。先に外側で止めると `claude` のプロセスが残る）、`--claude-bin <パス>`（既定 `claude`）
   - issue と仕様の本文は信頼できない入力なので、ツール・MCP・ユーザー設定を使わせず、空の一時ディレクトリで動かし、GitHub のトークンを環境変数から除く
   - 出力に全ブロッカーがちょうど 1 回ずつ無ければ失敗とする。妥当な案を出せないブロッカーは `answer` を空にし、人が埋める
-- `SandboxRunner`: `start(req) → RunHandle`。実装は `ProcessRunner`。
+- `SandboxRunner`: `start(req) → RunHandle`、`stopOrphan(outputDir)`、`clean(outputDir)`。実装は `ProcessRunner`。
 
 ## テスト
 - `test/unit.test.ts`: 仕様への追記、`approvers` のエラー、旧 state の検出、issue 本文の解釈、spec パスの検証、GitHubTracker（モック fetch、ページング含む）

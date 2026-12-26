@@ -1,5 +1,5 @@
 {
-  "repo": { "owner": "your-org", "name": "your-repo", "cloneUrl": "https://github.com/your-org/your-repo.git" },
+  "repo": { "owner": "your-org", "name": "your-repo", "cloneUrl": "https://github.com/your-org/your-repo.git", "baseBranch": "main" },
   "runsRoot": "./runs",
   "sandbox": {
     "command": ["agent-sandbox", "run", "--request", "{request}"],

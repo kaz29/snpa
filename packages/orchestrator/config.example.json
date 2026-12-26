@@ -5,7 +5,7 @@
     "command": ["agent-sandbox", "run", "--request", "{request}"],
     "stallTimeoutMs": 300000
   },
-  "proposer": { "command": ["node", "./proposer/claude-proposer.js"] },
+  "proposer": { "command": ["node", "--import", "tsx", "./src/claude-proposer.ts"] },
   "defaultStack": "node-nestjs",
   "concurrency": 3,
   "maxLoops": 5,

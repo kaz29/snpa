@@ -36,6 +36,7 @@ export class CommandProposer implements Proposer {
           reject(new Error(`proposer output invalid: ${(e as Error).message}`));
         }
       });
+      child.stdin.on("error", () => {}); // 入力を読まずに終了した場合。理由は close / error で報告する
       child.stdin.end(JSON.stringify(input));
     });
   }

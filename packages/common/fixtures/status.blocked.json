@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "runId": "gh-125-20261212T1300",
+  "runId": "issue-125",
   "state": "blocked",
   "phase": "spec_analysis",
   "loop": { "current": 0, "max": 5 },

@@ -14,7 +14,7 @@ const resume = RunRequest.parse(JSON.parse(read("fixtures/request.resume.json"))
 assert.equal(resume.resolutions[0]?.blockerId, "b1");
 
 // status
-Status.parse(JSON.parse(read("fixtures/status.succeeded.json")));
+const succeeded = Status.parse(JSON.parse(read("fixtures/status.succeeded.json")));
 const exceeded = Status.parse(JSON.parse(read("fixtures/status.loop_exceeded.json")));
 assert.equal(exceeded.exitCode, EXIT_CODES.loop_exceeded);
 const blocked = Status.parse(JSON.parse(read("fixtures/status.blocked.json")));
@@ -33,6 +33,20 @@ assert.equal(bad.errors.length, 2);
 // events（オーケストレーター側）
 const orch = read("fixtures/orchestrator-events.jsonl").split("\n").filter(Boolean).map((l) => OrchestratorEvent.parse(JSON.parse(l)));
 assert.equal(orch.length, 4);
+
+// runId は issue-<N>（issue 番号・ブランチ・パスと一致し、同じ run のフィクスチャ同士で揃う）
+for (const r of [req, resume]) {
+  assert.match(r.runId, /^issue-\d+$/);
+  assert.equal(r.runId, `issue-${r.issue.id}`);
+  assert.equal(r.git.branch, `ai/${r.runId}`);
+  assert.equal(r.outputDir, `/runs/${r.runId}/out`);
+  assert.equal(r.workdir, `/runs/${r.runId}/work`);
+}
+for (const s of [succeeded, exceeded, blocked]) assert.equal(s.branch, `ai/${s.runId}`);
+assert.equal(succeeded.runId, req.runId);
+assert.equal(blocked.runId, resume.runId);
+assert.ok(ok.events.every((e) => e.runId === req.runId));
+assert.ok(orch.every((e) => e.runId === resume.runId));
 
 // 不正入力は弾く
 assert.throws(() => RunRequest.parse({ ...req, runId: "a b/c" }));

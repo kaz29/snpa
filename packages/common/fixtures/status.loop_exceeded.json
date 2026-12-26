@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "runId": "gh-124-20261212T1000",
+  "runId": "issue-124",
   "state": "loop_exceeded",
   "phase": "review",
   "loop": { "current": 5, "max": 5 },

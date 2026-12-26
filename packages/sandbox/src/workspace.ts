@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, type Stats } from "node:fs";
 import { join, sep } from "node:path";
@@ -50,6 +50,13 @@ export function setupHash(workdir: string, lockfiles: string[], rest: unknown): 
     h.update(`\0${f}\0${readable ? createHash("sha256").update(readFileSync(path)).digest("hex") : "none"}`);
   }
   return h.digest("hex");
+}
+
+/** コミットが HEAD の履歴にあるか。clone に無いコミットも「無い」とする。 */
+export function isInHistory(workdir: string, sha: string): boolean {
+  const r = spawnSync("git", ["merge-base", "--is-ancestor", sha, "HEAD"], { cwd: workdir, encoding: "utf8" });
+  if (r.error) throw r.error;
+  return r.status === 0;
 }
 
 /** コンテナに見せてよい clone か確かめ、リポジトリを見分ける文字列（origin の URL。無ければ workdir）を返す。 */

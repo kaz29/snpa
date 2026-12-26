@@ -135,7 +135,8 @@ CLI が追記する 1 行 1 JSON。共通項目 `schemaVersion, runId, seq, ts`�
 - 秘密情報をログ・イベントに出さない。
 - `blocked` で止まるときは `blockers[]` を 1 件以上入れる（空だとオーケストレーターは needs-human に回す）。
 - `status.loop.current` は `loopStart` から始める。
-- `resume` では `resolutions` を反映した仕様（承認コミット済み）から作業を続ける。
+- `resume` では `resolutions` を反映した仕様（承認コミット済み）から作業を続ける。`loopStart` が 1 以上なら、仕様分析は済んでいるものとして省いてよい。
+- `blockers[].id` に、回答済みの `resolutions[].blockerId` を使わない。
 
 ## 7. 変更手順
 1. `schema.ts` を変更（後方互換が無いなら `SCHEMA_VERSION` を上げる）

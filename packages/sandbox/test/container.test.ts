@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -10,7 +10,7 @@ import { cacheVolume, mountArg, runKey, Sandbox } from "../src/container.js";
 import { containerFlow } from "../src/container-flow.js";
 import { ensureBase } from "../src/image.js";
 import { executeRun } from "../src/run.js";
-import { readSpec, specAnalysisPrompt } from "../src/spec-analysis.js";
+import { checkResolutions, readSpec, renameAnswered, specAnalysisPrompt } from "../src/spec-analysis.js";
 import { Stack } from "../src/stack.js";
 import { expandDepDirs, inspectClone, setupHash } from "../src/workspace.js";
 
@@ -114,6 +114,42 @@ describe("readSpec", () => {
     for (const specPath of ["../outside.md", join(root, "outside.md"), "link.md", "dir/outside.md", "none.md", "empty.md", "."]) {
       assert.throws(() => readSpec({ ...req, specPath }), failsWith("SPEC_INVALID"), specPath);
     }
+  });
+});
+
+describe("再開（resolutions）", () => {
+  const resolution = (blockerId: string, answer: string, specCommit?: string) => ({ blockerId, answer, approvedBy: "kaz29", specCommit });
+
+  it("回答のコミットが履歴にあるか、文面が仕様に残っていれば続ける。どちらも無ければ止める", () => {
+    const { workdir, req } = clone();
+    const commit = (m: string) => {
+      sh("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", m], workdir);
+      return sh("git", ["rev-parse", "HEAD"], workdir).slice(0, 12);
+    };
+    const applied = commit("applied");
+    const dropped = commit("dropped");
+    sh("git", ["reset", "-q", "--hard", applied], workdir);
+    const check = (spec: string, ...resolutions: ReturnType<typeof resolution>[]) => {
+      const warnings: string[] = [];
+      checkResolutions({ ...req, resolutions }, spec, (m) => warnings.push(m));
+      return warnings;
+    };
+    assert.deepEqual(check("書き直した仕様", resolution("a", "最大50", applied), resolution("b", "x")), []);
+    for (const sha of [dropped, "0123456789ab"]) {
+      assert.match(check("上限は最大50", resolution("a", "最大50", sha))[0]!, new RegExp(`a（${sha}）`));
+      assert.throws(
+        () => check("上限は未定", resolution("ok", "y", applied), resolution("a", "最大50", sha)),
+        (e: Error) => failsWith("SPEC_NOT_APPLIED")(e) && e.message.includes(`a（${sha}）`) && !e.message.includes("ok（"),
+      );
+    }
+  });
+
+  it("回答済みの id が再び使われたら、他と重ならない番号を付ける", () => {
+    const b = (id: string) => ({ id, kind: "other" as const, question: "q", evidence: "", impact: "", options: [] });
+    const rename = (ids: string[], answered: string[]) => renameAnswered(ids.map(b), answered.map((id) => resolution(id, "x"))).map((r) => r.id);
+    assert.deepEqual(rename(["max", "new"], ["max"]), ["max-2", "new"]);
+    assert.deepEqual(rename(["max", "max-3"], ["max", "max-2"]), ["max-4", "max-3"]);
+    assert.deepEqual(rename(["max"], []), ["max"]);
   });
 });
 
@@ -240,7 +276,7 @@ describe("Sandbox（実際の Docker）", { skip: !hasDocker && !process.env.CI 
     const flow = containerFlow({ stacksDir: join(p.root, "stacks"), onLine: () => {}, prepareImage: async () => FAKE_IMAGE, claudeTimeoutMs: timeoutMs });
     return {
       ...p,
-      run: (signal?: AbortSignal) => executeRun(p.req, { flow, signal }),
+      run: (signal?: AbortSignal, over: Partial<RunRequest> = {}) => executeRun({ ...p.req, ...over }, { flow, signal }),
       status: () => readStatus(p.req.outputDir)!,
       got: (name: string) => readFileSync(join(p.workdir, `got-${name}`), "utf8"),
       events: () => readFileSync(join(p.req.outputDir, "events.jsonl"), "utf8"),
@@ -287,6 +323,25 @@ describe("Sandbox（実際の Docker）", { skip: !hasDocker && !process.env.CI 
     assert.equal(await p.run(), 30);
     assert.equal(p.status().error!.code, "NOT_IMPLEMENTED");
     assert.match(p.events(), /"type":"phase_finished","phase":"spec_analysis","loop":0,"ok":true/);
+    assert.deepEqual(ids(p.key, "ps"), []);
+  });
+
+  it("再開: 回答と指示を Claude に渡し、回答済みの id は付け替える。ループの途中からなら仕様分析を省く", async () => {
+    const p = prepareAnalysis(ok([blocker]));
+    const resume = {
+      mode: "resume" as const, instructions: "既存に合わせる",
+      resolutions: [{ blockerId: "max", answer: "最大50", approvedBy: "kaz29", specCommit: p.req.git.baseSha }],
+    };
+    assert.equal(await p.run(undefined, resume), 40);
+    assert.deepEqual(p.status().blockers.map((b) => b.id), ["max-2"]);
+    assert.match(p.events(), /"blockerIds":\["max-2"\]/);
+    const input = JSON.parse(p.got("input"));
+    assert.deepEqual([input.resolutions, input.instructions], [[{ blockerId: "max", answer: "最大50" }], "既存に合わせる"]);
+
+    rmSync(join(p.workdir, "got-input"));
+    assert.equal(await p.run(undefined, { ...resume, loopStart: 2 }), 30);
+    assert.deepEqual([p.status().error!.code, p.status().loop.current], ["NOT_IMPLEMENTED", 2]);
+    assert.equal(existsSync(join(p.workdir, "got-input")), false, "Claude を呼ばない");
     assert.deepEqual(ids(p.key, "ps"), []);
   });
 

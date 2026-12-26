@@ -7,7 +7,7 @@
 実装場所は `packages/sandbox`。新規に作る（[decisions.md](decisions.md) の D15）。
 
 ## 実装状況
-`run --request` の入出力・heartbeat・中断・終了処理と、コンテナの用意（依存のインストールまで）、`spec_analysis` は実装済み。不明点があれば `blocked`（40）で終わる。無ければ、`test_impl` 以降が未実装なので `NOT_IMPLEMENTED`（30）で終わる。
+`run --request` の入出力・heartbeat・中断・終了処理と、コンテナの用意（依存のインストールまで）、`spec_analysis` は実装済み。再開（`resume`）では回答を渡して分析し直すか、ループの途中なら分析を省く。不明点があれば `blocked`（40）で終わる。無ければ、`test_impl` 以降が未実装なので `NOT_IMPLEMENTED`（30）で終わる。
 
 - `bin/asbx.mjs`: 入口。どのディレクトリからでも起動できる
 - `src/cli.ts`: 引数と request の検証、シグナルの受け取り
@@ -44,7 +44,7 @@ flowchart LR
   R -->|changes_requested かつ loop = max| L([loop_exceeded 20])
 ```
 
-- **spec_analysis**: 指示書とコードを読み、不明点があれば `blockers[]`（id, kind, question, evidence, impact, options）を出して `blocked`（40）で終了。`resume` では `resolutions` をプロンプトに注入し、承認済み仕様コミットから続ける。
+- **spec_analysis**: 指示書とコードを読み、不明点があれば `blockers[]`（id, kind, question, evidence, impact, options）を出して `blocked`（40）で終了。再開時の扱いは下記「再開（resume）」。
 - **test_impl → prod_impl**: TDD。テスト実行結果は `tests_ran` イベント。
 - **review**: 実装とは**別セッション**の Claude で行う。`review_result` イベントと `status.lastReview` を出す。
 - **ループ**: `request.loopStart` から数える（1 以上なら、そのループをやり直す）。`changes_requested` かつ `loop < maxLoops` なら再実装。上限で `loop_exceeded`（20）、`lastReview` に未解消の指摘数と要約を入れる。
@@ -63,12 +63,13 @@ flowchart LR
 
 - Claude に渡すのは、issue の番号と題名、指示書の本文、スタックの `conventions`。リポジトリの `CLAUDE.md` は自動では読み込まれず、材料として読めるだけ
 - モデルは指定せず、Claude CLI の既定に任せる。使ったモデル、ターン数、API 料金に換算した額を `log` イベントに残す
-- `resolutions` と `instructions` はまだ渡していない（#16）。承認された回答は仕様にコミットされるので、指示書としては読まれる
+- 再開では `resolutions`（回答）と `instructions`（人の指示）も渡す
 
 | エラー | 再試行 | 意味 |
 |---|---|---|
 | `AUTH_MISSING` | しない | 認証情報の環境変数が無い |
 | `SPEC_INVALID` | しない | 指示書が無い、空、または workdir の外を指している（リンクを含む） |
+| `SPEC_NOT_APPLIED` | しない | 承認済みの回答が作業ブランチの仕様に無い（「再開（resume）」） |
 | `CLAUDE_USAGE_LIMIT` | しない | サブスクリプションの利用枠切れ。数分後の自動再試行では直らないことが多いので、人に渡す |
 | `CLAUDE_AUTH_FAILED` | しない | トークンか API キーが無効（401 / 403） |
 | `CLAUDE_REQUEST_REJECTED` | しない | 残高や上限額の不足、使えないモデルなど（408 と 429 を除く、その他の 4xx） |
@@ -77,6 +78,39 @@ flowchart LR
 | `CLAUDE_FAILED` | する | 混雑、一時的な制限、異常終了など |
 
 分類には、Claude CLI の JSON 出力の `api_error` と `api_error_status` を使う。文言では判定しない。
+
+### 再開（resume）
+回答を仕様に追記してコミットし、`loopStart` を決めるのはオーケストレーター（[human-loop.md](human-loop.md)、[contract.md](contract.md)）。CLI は渡された値に従う。
+
+```mermaid
+flowchart TD
+  S([起動]) --> C{"回答のコミットが<br/>HEAD の履歴にある？"}
+  C -- "ある・回答なし" --> L{loopStart}
+  C -- 無い --> T{"回答の文面が<br/>仕様に残っている？"}
+  T -- はい --> W[警告を出す] --> L
+  T -- いいえ --> X([SPEC_NOT_APPLIED 30])
+  L -- 0 --> A["spec_analysis<br/>（回答と指示を渡す）"]
+  L -- 1 以上 --> I["分析を省き、<br/>そのループからやり直す（#17）"]
+  A -- 不明点あり --> B([blocked 40])
+  A -- 不明点なし --> I2[実装のループへ（#17）]
+```
+
+具体例:
+
+| 場面 | `loopStart` | 起きること |
+|---|---|---|
+| 1. 仕様分析が `max-size` を質問し、人が「最大 50」と回答 | 0 | 回答を渡して分析し直す。`max-size` は聞き直さず、残りの不明点が無ければ実装へ進む |
+| 2. 1 の回答から新しい疑問が出て、Claude がまた `max-size` という id を使った | 0 | CLI が `max-size-2` に変えて `blocked` にする |
+| 3. ループ 2 の途中で落ち、自動で再試行 | 2 | 分析を省き、ループ 2 からやり直す |
+| 4. ループの上限で止まり、人が `resume` で回答 | 0 | 指示（`instructions`）を渡して分析からやり直す |
+| 5. 人がブランチを rebase し、回答のコミットの SHA が変わった | — | 文面が仕様に残っていれば、警告だけで続ける |
+
+- **ループの途中で分析を省く理由**: 書きかけの実装を見て新しい質問が出ると、再試行のたびに人を待たせるため。ループ中に見つかった不明点は、実装のフェーズが `blocked` にする（#17）
+- **`loop.current`**: 実装のループに入ったら 1 以上にする（#17）。0 のまま落ちると、次の起動で分析からやり直す
+- **`SPEC_NOT_APPLIED` からの戻し方**: 反映のコミットを取り込むか、回答の文面を仕様に書き戻してから再開する。履歴にあれば文面は調べないので、人が後から仕様を書き直してもよい
+- **id を付け替える理由**: id は run 内で一意で、回答との対応付けに使う。エラーにすると、分析のやり直しで利用枠を無駄に使う
+
+**分かっている制限**: 再開後の分析は、新しい不明点を見落とすことがある。2026-12-27 に、小さなサンプルで 5 件の不明点のうち 4 件だけに回答を渡し、本物の Claude（`claude-sonnet-5-6`）で試したところ、残りの 1 件を質問したのは 3 回中 2 回だった（回答済みの聞き直しは無し）。分析を通っても不明点が無いとは限らないので、実装のフェーズでも、決まっていないことに気づいたら推測で進めずに `blocked` にする（#17）。
 
 ## 契約との対応
 

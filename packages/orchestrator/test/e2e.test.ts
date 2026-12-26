@@ -19,7 +19,24 @@ const FAKE = resolve(here, "../scripts/fake-sandbox.ts");
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const sh = (cwd: string, ...a: string[]) => execFileSync("git", a, { cwd, encoding: "utf8" }).trim();
 
-function setup(over: Record<string, unknown> = {}) {
+/** 指定した回数だけ syncBranch を失敗させられる GitOps */
+class FlakyGit extends GitOps {
+  private left = 0;
+  private only = "";
+  failSync(count: number, only = "") {
+    this.left = count;
+    this.only = only;
+  }
+  override async syncBranch(workdir: string, branch: string) {
+    if (this.left > 0 && branch.includes(this.only)) {
+      this.left--;
+      throw new Error("syncBranch failed");
+    }
+    return super.syncBranch(workdir, branch);
+  }
+}
+
+function setup(over: Record<string, unknown> = {}, now?: () => Date) {
   const root = mkdtempSync(join(tmpdir(), "orch-"));
   const remote = join(root, "remote.git");
   sh(root, "init", "--bare", "-b", "main", remote);
@@ -43,11 +60,11 @@ function setup(over: Record<string, unknown> = {}) {
   });
   const tracker = new FakeTracker();
   const proposer = new FakeProposer();
-  const make = () =>
-    new Orchestrator({ config, tracker, proposer, git: new GitOps(config.git), runner: new ProcessRunner(config.sandbox) });
+  const git = new FlakyGit(config.git);
+  const make = () => new Orchestrator({ config, tracker, proposer, git, runner: new ProcessRunner(config.sandbox), now });
   const remoteFile = (ref: string, path: string) => execFileSync("git", ["--git-dir", remote, "show", `${ref}:${path}`], { encoding: "utf8" });
   const remoteLog = (ref: string) => execFileSync("git", ["--git-dir", remote, "log", "--format=%B", ref], { encoding: "utf8" });
-  return { root, config, tracker, proposer, orch: make(), make, remoteFile, remoteLog };
+  return { root, config, tracker, proposer, git, orch: make(), make, remoteFile, remoteLog };
 }
 
 /** 静かになるまで tick を回す */
@@ -326,6 +343,100 @@ describe("orchestrator e2e（実git・実プロセス・偽sandbox）", () => {
     orch2.recover();
     await settle(orch2);
     await assertParkedUntilReady(s, 35);
+  });
+
+  /** flaky な issue を 1 回失敗させ、再試行待ちにする */
+  async function untilRetryWait(s: ReturnType<typeof setup>, n: number) {
+    await s.orch.tick();
+    while (loadState(s.config.runsRoot, `issue-${n}`)!.status !== "retry_wait") {
+      await sleep(20);
+      await s.orch.tick();
+    }
+  }
+  /** 再試行だけを遅らせる（時刻を進めるまで起動しない）ための時計 */
+  const clock = () => {
+    const c = { ms: Date.now(), now: () => new Date(c.ms) };
+    return c;
+  };
+
+  for (const [name, fail] of [
+    ["getIssue", (s) => s.tracker.failNext("getIssue", 1)],
+    ["syncBranch", (s) => s.git.failSync(1)],
+    ["ラベル変更", (s) => s.tracker.failNext("setLabels", 1)],
+  ] as [string, (s: ReturnType<typeof setup>) => void][]) {
+    it(`再試行の起動が一時的に失敗（${name}）したら、バックオフして再試行する（#9）`, T, async () => {
+      const c = clock();
+      const s = setup({ maxRetries: 2, retryBackoffMs: 1_000 }, c.now);
+      s.tracker.add({ number: 40, title: "[flaky]", body, labels: ["ai:ready"] });
+      await untilRetryWait(s, 40);
+
+      fail(s);
+      c.ms += 1_000;
+      await s.orch.tick();
+      const st = loadState(s.config.runsRoot, "issue-40")!;
+      assert.equal(st.status, "retry_wait");
+      assert.equal(st.retries, 2, "起動の失敗も再試行に数える");
+      assert.equal(Date.parse(st.retryAt!) - c.ms, 2_000, "retryBackoffMs × 2^(retries-1)");
+      assert.equal(s.orch.pendingRetries, 1);
+
+      c.ms += 1_999;
+      await s.orch.tick();
+      assert.equal(s.orch.runningCount, 0, "時刻が来るまで起動しない");
+      c.ms += 1;
+      await settle(s.orch);
+      assert.deepEqual(s.tracker.labelsOf("40"), ["ai:review"]);
+      assert.equal(readFileSync(join(s.config.runsRoot, "issue-40", "out", "attempt.txt"), "utf8"), "2", "二重に起動しない");
+    });
+  }
+
+  it("再試行の起動失敗が上限に達したら needs-human に回す（#9）", T, async () => {
+    const c = clock();
+    const s = setup({}, c.now);
+    s.tracker.add({ number: 41, title: "[flaky]", body, labels: ["ai:ready"] });
+    await untilRetryWait(s, 41); // retries = 1 = maxRetries
+    s.git.failSync(1);
+    c.ms += 10;
+    await settle(s.orch);
+    assert.match(s.tracker.lastComment("41")!.body, /再試行を起動できませんでした（再試行 1回後）: syncBranch failed/);
+    await assertParkedUntilReady(s, 41);
+  });
+
+  it("recover した run の起動失敗も再試行し、上限で needs-human に回す（#9）", T, async () => {
+    const s = setup();
+    for (const n of [42, 43]) s.tracker.add({ number: n, title: "[cancelled]", body, labels: ["ai:ready"] });
+    await settle(s.orch);
+    for (const n of [42, 43]) {
+      const st = loadState(s.config.runsRoot, `issue-${n}`)!;
+      saveState(s.config.runsRoot, { ...st, status: "running" }); // 実行中に落ちた想定
+      const issue = s.tracker.issues.get(String(n))!;
+      issue.title = "[ok]";
+      issue.labels = ["ai:running"];
+    }
+    s.git.failSync(2, "issue-42");
+    const orch2 = s.make();
+    orch2.recover();
+    await settle(orch2);
+    assert.deepEqual(s.tracker.labelsOf("43"), ["ai:review"], "他の run は進む");
+    await assertParkedUntilReady(s, 42);
+  });
+
+  it("上限到達時の needs-human 自体が失敗しても、他の run を止めず、後で伝え直す（#9）", T, async () => {
+    const c = clock();
+    const s = setup({}, c.now);
+    for (const n of [44, 45]) s.tracker.add({ number: n, title: "[flaky]", body, labels: ["ai:ready"] });
+    await untilRetryWait(s, 44);
+    await untilRetryWait(s, 45);
+    // 44 が先に処理される。起動もラベル変更も失敗させる
+    s.git.failSync(1, "issue-44");
+    s.tracker.failNext("setLabels", 1);
+    c.ms += 10;
+    await s.orch.tick();
+    assert.equal(loadState(s.config.runsRoot, "issue-44")!.status, "done");
+    assert.deepEqual(s.tracker.labelsOf("44"), ["ai:running"]); // まだ伝えられていない
+    assert.equal(s.orch.runningCount, 1, "45 は起動している");
+    await settle(s.orch);
+    assert.deepEqual(s.tracker.labelsOf("45"), ["ai:review"]);
+    await assertParkedUntilReady(s, 44);
   });
 
   it("事前点検の needs-human は、state が無くても壊れていても動く（K3）", T, async () => {

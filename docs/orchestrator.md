@@ -19,7 +19,7 @@ GITHUB_TOKEN=... pnpm --filter @agent-sandbox/orchestrator start <config.json>
 
 1. **flushEscalations**: 前回までに伝えられなかった needs-human を伝え直す（下記）。
 2. **drainFinished**: 終了した子プロセスの結果を振り分ける（`handleExit`）。shutdown で止めたもの（`cancelledByUs`）は何もしない。
-3. **startDueRetries**: 再試行待ちのうち時刻が来たものを `resume` で再起動（同時実行数の範囲内）。`ai:needs-human` が付いている issue は再開せず、state を `done` にする。
+3. **startDueRetries**: 再試行待ちのうち時刻が来たものを `resume` で再起動（同時実行数の範囲内）。`ai:needs-human` が付いている issue は再開せず、state を `done` にする。起動の失敗も再試行として数える（下記）。
 4. **processApprovals**: `ai:blocked` かつ `ai:approved` の issue を承認処理する。
 5. **dispatchReady**: `ai:ready` の issue を事前点検し、空きがあれば起動する。
 
@@ -36,6 +36,7 @@ stateDiagram-v2
   running --> running: failed（再試行可。無応答も含む）
   running --> blocked: blocked（回答案を投稿）
   running --> needs_human: cancelled / 提案失敗 / 提案往復上限
+  running --> needs_human: 再試行の起動失敗が上限に到達
   blocked --> needs_human: 承認内容の反映に失敗
   blocked --> running: 人が回答を編集し approved（承認者チェックOK）
   blocked --> blocked: 権限なし・回答空 → approved を外す
@@ -86,6 +87,9 @@ stateDiagram-v2
 | failed | 再試行可能なら `retry_wait`（バックオフ `retryBackoffMs × 2^(retries-1)`、上限 `maxRetries`）。不可なら `done` + `ai:failed` + 理由と `cli.log` の場所をコメント |
 
 再試行可否: 無応答、または「終了コードが 30 でなく、`status.error.retryable` が `false` でない」。
+
+### 再試行の起動に失敗したとき（startDueRetries）
+issue の取得、`syncBranch`、起動（`startRun`）のどれかに失敗したら、これも 1 回の再試行として `retries` に数え、同じバックオフで `retry_wait` に戻す。`retries` が `maxRetries` に達していれば needs-human に引き渡す。`recover()` で拾った run も同じ。1 件の失敗で他の run の処理は止めない。
 
 ## 無応答検知（ProcessRunner）
 - `monitorIntervalMs`（既定 1 秒）ごとに `out/status.json` と `out/events.jsonl` の mtime を見て、最終更新から `stallTimeoutMs`（既定 5 分）経過で SIGTERM、`killGraceMs`（既定 10 秒）後に SIGKILL。
@@ -154,5 +158,5 @@ sequenceDiagram
 
 ## テスト
 - `test/unit.test.ts`: 提案コメントの render/parse、issue 本文の解釈、spec パスの検証、GitHubTracker（モック fetch、ページング含む）
-- `test/e2e.test.ts`: 実 git（bare リポジトリ）・実プロセス・`fake-sandbox.ts`・`FakeTracker`/`FakeProposer` で、正常系、ループ超過、ブロッカー承認（権限なし却下含む）、空回答、再試行、無応答、依存、spec 不足、spec パスの外部参照（`..` / `.git` / シンボリックリンク）、同時実行数、再起動復旧、needs-human にした run が再起動で再開しないことを検証
+- `test/e2e.test.ts`: 実 git（bare リポジトリ）・実プロセス・`fake-sandbox.ts`・`FakeTracker`/`FakeProposer` で、正常系、ループ超過、ブロッカー承認（権限なし却下含む）、空回答、再試行、無応答、依存、spec 不足、spec パスの外部参照（`..` / `.git` / シンボリックリンク）、同時実行数、再起動復旧、needs-human にした run が再起動で再開しないこと、再試行の起動失敗を検証
 - 偽 CLI は issue タイトルの `[ok|loop|blocked|blocked_empty|cancelled|flaky|stall]` で挙動を切り替える

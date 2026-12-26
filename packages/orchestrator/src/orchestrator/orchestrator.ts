@@ -291,15 +291,7 @@ export class Orchestrator {
       default: {
         // failed
         const retryable = exit.stalled || (code !== EXIT_CODES.failed_fatal && status?.error?.retryable !== false);
-        if (retryable && state.retries < this.cfg.maxRetries) {
-          state.retries++;
-          const wait = this.cfg.retryBackoffMs * 2 ** (state.retries - 1);
-          state.status = "retry_wait";
-          state.retryAt = new Date(this.now().getTime() + wait).toISOString();
-          saveState(this.cfg.runsRoot, state);
-          this.retryQueue.set(state.runId, this.now().getTime() + wait);
-          this.log("warn", "run failed; retry scheduled", { runId: state.runId, retries: state.retries, wait });
-        } else {
+        if (!retryable || !this.scheduleRetry(state, "run failed")) {
           state.status = "done";
           saveState(this.cfg.runsRoot, state);
           await this.moveTo(issue.id, L.failed);
@@ -310,27 +302,59 @@ export class Orchestrator {
     }
   }
 
+  /** 次の再試行を予約する（retryBackoffMs × 2^(retries-1) 後）。上限に達していれば何もせず false を返す。 */
+  private scheduleRetry(state: RunStateFile, reason: string): boolean {
+    if (state.retries >= this.cfg.maxRetries) return false;
+    state.retries++;
+    const wait = this.cfg.retryBackoffMs * 2 ** (state.retries - 1);
+    const at = this.now().getTime() + wait;
+    state.status = "retry_wait";
+    state.retryAt = new Date(at).toISOString();
+    this.retryQueue.set(state.runId, at); // 保存に失敗しても見失わないよう先に積む
+    saveState(this.cfg.runsRoot, state);
+    this.log("warn", `${reason}; retry scheduled`, { runId: state.runId, retries: state.retries, wait });
+    return true;
+  }
+
   private async startDueRetries(): Promise<void> {
     for (const [runId, at] of [...this.retryQueue]) {
       if (this.running.size >= this.cfg.concurrency) return;
       if (at > this.now().getTime()) continue;
-      this.retryQueue.delete(runId);
-      const state = loadState(this.cfg.runsRoot, runId);
-      if (!state) continue;
+      // 1 件の失敗で他の run を止めない。キューから外すのは、起動・終了・引き渡しのいずれかが済んでから
       try {
-        const issue = await this.d.tracker.getIssue(state.issueId);
-        if (issue.labels.includes(this.cfg.labels.needsHuman)) {
-          // 人の対応待ち（state の更新に失敗した場合など）。ready が付け直されるまで動かさない
-          state.status = "done";
-          saveState(this.cfg.runsRoot, state);
-          this.log("info", "issue needs human; not resuming", { runId });
-          continue;
-        }
-        await this.d.git.syncBranch(workDir(this.cfg.runsRoot, runId), state.branch);
-        await this.startRun(issue, state, "resume");
+        await this.startRetry(runId);
       } catch (e) {
-        this.log("error", "retry failed to start", { runId, error: (e as Error).message });
+        this.retryQueue.set(runId, this.now().getTime() + this.cfg.retryBackoffMs);
+        this.log("error", "retry could not be processed; will try again", { runId, error: (e as Error).message });
       }
+    }
+  }
+
+  private async startRetry(runId: string): Promise<void> {
+    const state = loadState(this.cfg.runsRoot, runId);
+    if (!state) {
+      this.retryQueue.delete(runId);
+      return;
+    }
+    try {
+      const issue = await this.d.tracker.getIssue(state.issueId);
+      if (issue.labels.includes(this.cfg.labels.needsHuman)) {
+        // 人の対応待ち（state の更新に失敗した場合など）。ready が付け直されるまで動かさない
+        state.status = "done";
+        saveState(this.cfg.runsRoot, state);
+        this.retryQueue.delete(runId);
+        this.log("info", "issue needs human; not resuming", { runId });
+        return;
+      }
+      await this.d.git.syncBranch(workDir(this.cfg.runsRoot, runId), state.branch);
+      await this.startRun(issue, state, "resume");
+      this.retryQueue.delete(runId);
+    } catch (e) {
+      // 起動の失敗も 1 回の再試行として数える
+      const error = (e as Error).message;
+      this.log("error", "retry failed to start", { runId, error });
+      if (this.scheduleRetry(state, "retry failed to start")) return;
+      await this.escalate({ id: state.issueId }, runId, `再試行を起動できませんでした（再試行 ${state.retries}回後）: ${error}`);
     }
   }
 

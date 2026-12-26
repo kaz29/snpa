@@ -164,6 +164,10 @@ export class Orchestrator {
   private readonly recoveredStops = new Set<string>();
   /** 起動時に state.json を読めなかった run（次の tick で issue を確認して引き渡す） */
   private readonly unreadableRuns = new Map<string, StateUnreadableError>();
+  /** 前回のオーケストレーターが残した sandbox が、まだ動いている run。消えるまで起動しない */
+  private readonly orphans = new Set<string>();
+  /** shutdown が呼ばれた。以後は sandbox を起動しない */
+  private stopping = false;
   private readonly events: OrchestratorEvents;
   private readonly log: Logger;
   private readonly now: () => Date;
@@ -197,6 +201,7 @@ export class Orchestrator {
     const byRun = new Map(states.map((s) => [s.runId, s]));
     const unreadable = new Set(broken.map((b) => b.runId));
     for (const runId of new Set([...byRun.keys(), ...listRunIds(this.cfg.runsRoot)])) {
+      if (this.orphanAlive(runId)) this.orphans.add(runId);
       try {
         this.recoverRun(runId, byRun.get(runId) ?? null, unreadable.has(runId));
       } catch (e) {
@@ -204,6 +209,18 @@ export class Orchestrator {
       }
     }
     if (this.retryQueue.size) this.log("info", "recovered runs", { runs: [...this.retryQueue.keys()] });
+  }
+
+  /** 残っている sandbox に終了を求め、まだ動いているかを返す。確かめられなければ、二重に動かさないよう「動いている」とみなす。 */
+  private orphanAlive(runId: string): boolean {
+    try {
+      const alive = this.d.runner.stopOrphan(outDir(this.cfg.runsRoot, runId));
+      if (alive) this.log("warn", "sandbox from a previous orchestrator is still running; stopping it", { runId });
+      return alive;
+    } catch (e) {
+      this.log("error", "cannot tell whether a previous sandbox is still running; not starting", { runId, error: (e as Error).message });
+      return true;
+    }
   }
 
   /** 1 件の run を復旧する。順序は docs/human-loop.md「再起動時の復旧」 */
@@ -273,6 +290,7 @@ export class Orchestrator {
   /** 1回分のポーリング。何か処理したら件数を返す（0 なら静か）。 */
   async tick(): Promise<number> {
     this.actions = 0;
+    for (const runId of [...this.orphans]) if (!this.orphanAlive(runId)) this.orphans.delete(runId);
     await this.flushLabels();
     await this.stopUnreadableRuns();
     await this.checkRecoveredStops();
@@ -283,20 +301,23 @@ export class Orchestrator {
     return this.actions;
   }
 
-  /** 子プロセスを止める（再起動時は recover で再開される） */
-  shutdown(): void {
-    for (const r of this.running.values()) r.handle.cancel();
+  /** 子プロセスを止め、すべて終わるまで待つ（再起動時は recover で再開される）。以後の tick は sandbox を起動しない。 */
+  async shutdown(): Promise<void> {
+    this.stopping = true;
+    const handles = [...this.running.values()].map((r) => r.handle);
+    for (const h of handles) h.cancel();
+    await Promise.all(handles.map((h) => h.done));
   }
 
   /* ---------------------------- dispatch ---------------------------- */
 
   private async dispatchReady(): Promise<void> {
     const L = this.cfg.labels;
-    if (this.running.size >= this.cfg.concurrency) return;
+    if (this.stopping || this.running.size >= this.cfg.concurrency) return;
     for (const listed of await this.d.tracker.listByLabel(L.ready)) {
       if (this.running.size >= this.cfg.concurrency) break;
       const runId = runIdFor(listed);
-      if (this.running.has(runId) || this.retryQueue.has(runId)) continue;
+      if (this.running.has(runId) || this.retryQueue.has(runId) || this.orphans.has(runId)) continue;
       if (this.pendingLabels.has(runId)) continue; // 残っていた ready で再開しないよう、ラベルの反映を先に済ませる
 
       // GitHub の一覧は数秒遅れることがある。外したはずの ready で二重に着手しないよう、最新の状態で確かめる
@@ -385,6 +406,7 @@ export class Orchestrator {
   /** 保存済みの state で sandbox を起動する。ラベルの更新に失敗しても起動し、ラベルは次の tick でやり直す。例外は投げない。 */
   private async launch(issue: Issue, state: RunStateFile, mode: "new" | "resume"): Promise<void> {
     const { runId } = state;
+    if (this.stopping) return; // state は running で保存済み。次の起動で recover が再開する
     this.actions++;
     this.unreadableRuns.delete(runId);
     const since = state.pendingLabel?.since ?? this.now().toISOString();
@@ -521,7 +543,7 @@ export class Orchestrator {
   private async startDueRetries(): Promise<void> {
     for (const [runId, at] of [...this.retryQueue]) {
       if (this.running.size >= this.cfg.concurrency) return;
-      if (at > this.now().getTime()) continue;
+      if (at > this.now().getTime() || this.orphans.has(runId)) continue;
       // 1 件の失敗で他の run を止めない。キューから外すのは、起動・終了・停止のいずれかが済んでから
       try {
         await this.startRetry(runId);
@@ -750,7 +772,7 @@ export class Orchestrator {
     this.closeAccepted(runId);
 
     const issue = { id: state?.issueId ?? issueIdFrom(runId)! };
-    const active = this.running.has(runId) || this.retryQueue.has(runId);
+    const active = this.running.has(runId) || this.retryQueue.has(runId) || this.orphans.has(runId);
     last = readStops(dir).at(-1);
     if (last && !last.closed && !last.stop.ok && !active) {
       await this.recordStop(issue, runId, {

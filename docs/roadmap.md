@@ -6,7 +6,6 @@
 ## 未決事項（先に決める）
 | ID | 論点 | 影響先 | 案 |
 |---|---|---|---|
-| Q1 (#10) | Claude CLI の認証方式（API キー / Bedrock / `~/.claude` の資格情報）とコンテナへの渡し方 | sandbox, `doctor` | — |
 | Q3 (#14) | 依存 volume の単位 | sandbox コンテナ実行 | run=issue ごとの専用 volume + 全 run 共通のパッケージキャッシュ volume |
 | Q4 (#18) | `blocked` / ループ上限超過で止まるとき、積んだコミットを CLI が push するか | sandbox, 人の確認手順 | 常に push してから終了。push しないと、`ai:ready` の付け直しで `prepareWorkspace` の `checkout -B` が未 push のコミットを捨て、人が push していれば `resume` 時の `syncBranch` も分岐で失敗する |
 
@@ -39,10 +38,10 @@
 - [x] GitHub Actions（`pnpm install --frozen-lockfile && pnpm typecheck && pnpm test`） (#8)
 - [x] 再試行の起動に失敗すると run が `ai:running` のまま止まる問題の修正（`startDueRetries`） (#9)
 - [ ] K10: run 終了時の通知失敗の伝え直し (#33)
-- [ ] オーケストレーターの終了時に sandbox の終了を待つ（再起動時の二重実行を防ぐ）。#14 より前に直す (#45)
+- [x] オーケストレーターの終了時に sandbox の終了を待つ（再起動時の二重実行を防ぐ）。強制終了で残った sandbox も、次の起動で止めてから再開する (#45)
 - [x] K11: 壊れた `state.json` があっても起動できるようにする (#34)
 
-### M2: sandbox CLI（`packages/sandbox`）— 残る未決は Q1・Q3・Q4（Q2 は D15 で決定）
+### M2: sandbox CLI（`packages/sandbox`）— 残る未決は Q3・Q4（Q1 は D16、Q2 は D15 で決定）
 仕様: [cli-spec.md](cli-spec.md)
 - [x] `run --request` の基盤: `RunRequest` で入力を検証し、`writeStatusAtomic` / `JsonlEventWriter` で出力。heartbeat、SIGTERM→130、秘密情報の除去。フローは未実装で、`NOT_IMPLEMENTED`（30）で終わる。コンテナの停止は #14 で中断の合図につなぐ (#12)
 - [ ] スタック定義 `stacks/<name>/stack.yaml` のスキーマと `stacks list|validate` (#13)

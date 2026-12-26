@@ -52,22 +52,27 @@ try {
 }
 
 let stopping = false;
+let ticking: Promise<void> = Promise.resolve();
+const tick = async () => {
+  try {
+    await orchestrator.tick();
+  } catch (e) {
+    log("error", "tick failed", { error: (e as Error).message });
+  }
+};
 const loop = async () => {
   while (!stopping) {
-    try {
-      await orchestrator.tick();
-    } catch (e) {
-      log("error", "tick failed", { error: (e as Error).message });
-    }
+    await (ticking = tick());
     await new Promise((r) => setTimeout(r, config.pollIntervalMs));
   }
 };
-for (const sig of ["SIGINT", "SIGTERM"] as const) {
-  process.on(sig, () => {
-    stopping = true;
-    log("info", `received ${sig}; stopping children`);
-    orchestrator.shutdown();
-    setTimeout(() => process.exit(0), 3_000);
-  });
-}
+const stop = async (sig: string) => {
+  if (stopping) return; // sandbox の終了待ち。killGraceMs を過ぎれば SIGKILL されるので、必ず終わる
+  stopping = true;
+  log("info", `received ${sig}; stopping children`);
+  // 処理中の tick は 3 秒だけ待つ（途中で終わっても、次の起動で続きから処理する）
+  await Promise.all([orchestrator.shutdown(), Promise.race([ticking, new Promise((r) => setTimeout(r, 3_000))])]);
+  process.exit(0);
+};
+for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => void stop(sig));
 void loop();

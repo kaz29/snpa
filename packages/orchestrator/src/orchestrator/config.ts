@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { z } from "zod";
 
 export const Labels = z.object({
@@ -21,10 +22,15 @@ export const Config = z.object({
     baseBranch: z.string().min(1).default("main"),
     apiBase: z.string().default("https://api.github.com"),
   }),
-  runsRoot: z.string(),
+  /** 相対パスは起動した場所から見る。sandbox は別の場所で動くので、絶対パスに直して渡す */
+  runsRoot: z.string().min(1).transform((p) => resolve(p)),
   sandbox: z.object({
     /** 例: ["agent-sandbox","run","--request","{request}"]。{request} は request.json のパスに置換。 */
-    command: z.array(z.string()).min(1),
+    command: z
+      .array(z.string())
+      .min(1)
+      // 再起動時に、残っている sandbox をコマンドラインの request.json のパスで見分ける
+      .refine((c) => c.slice(1).some((a) => a.includes("{request}")), "引数に {request} が必要です"),
     stallTimeoutMs: z.number().int().positive().default(5 * 60_000),
     killGraceMs: z.number().int().positive().default(10_000),
     monitorIntervalMs: z.number().int().positive().default(1_000),

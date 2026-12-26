@@ -1,5 +1,5 @@
-import { spawn } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { RunRequest } from "@agent-sandbox/common";
 
@@ -21,6 +21,11 @@ export interface RunHandle {
 
 export interface SandboxRunner {
   start(req: RunRequest): RunHandle;
+  /**
+   * 前回のオーケストレーターが強制終了して残った sandbox を止める。まだ動いていれば true（消えるまで繰り返し呼ぶ）。
+   * 同じ run かどうかを確かめられなければ例外。
+   */
+  stopOrphan(outputDir: string): boolean;
 }
 
 export interface RunnerOptions {
@@ -36,13 +41,58 @@ export function retireStatus(outputDir: string): void {
   if (existsSync(p)) renameSync(p, join(outputDir, "status.prev.json"));
 }
 
+const requestPathOf = (outputDir: string) => join(outputDir, "request.json");
+const pidPathOf = (outputDir: string) => join(outputDir, "sandbox.pid");
+
+/** 動いているプロセスのコマンドライン。無ければ null */
+export function commandLineOf(pid: number): string | null {
+  if (existsSync("/proc/self/cmdline")) {
+    try {
+      return readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\0", " ");
+    } catch (e) {
+      if (["ENOENT", "ESRCH"].includes((e as NodeJS.ErrnoException).code ?? "")) return null;
+      throw e;
+    }
+  }
+  try {
+    return execFileSync("ps", ["-ww", "-o", "command=", "-p", String(pid)], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  } catch (e) {
+    if ((e as { status?: number | null }).status === 1) return null; // 該当なし
+    throw e;
+  }
+}
+
 /** agent.sandbox CLI を子プロセスとして起動する。契約: request.json を渡し、status.json / events.jsonl を読む。 */
 export class ProcessRunner implements SandboxRunner {
+  /** 残っていた sandbox に SIGTERM を送った時刻（outputDir ごと） */
+  private readonly orphans = new Map<string, number>();
+
   constructor(private readonly opts: RunnerOptions) {}
+
+  stopOrphan(outputDir: string): boolean {
+    const pidPath = pidPathOf(outputDir);
+    if (!existsSync(pidPath)) return false;
+    const pid = Number(readFileSync(pidPath, "utf8"));
+    // PID は使い回されるので、コマンドラインにこの run の request.json があるものだけを止める
+    if (!(Number.isInteger(pid) && pid > 1) || !commandLineOf(pid)?.includes(requestPathOf(outputDir))) {
+      rmSync(pidPath, { force: true });
+      this.orphans.delete(outputDir);
+      return false;
+    }
+    const since = this.orphans.get(outputDir);
+    if (since === undefined) this.orphans.set(outputDir, Date.now());
+    else if (Date.now() - since < this.opts.killGraceMs) return true;
+    try {
+      process.kill(pid, since === undefined ? "SIGTERM" : "SIGKILL");
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ESRCH") throw e; // 確認の直後に終わったなら、次の呼び出しで片付く
+    }
+    return true;
+  }
 
   start(req: RunRequest): RunHandle {
     mkdirSync(req.outputDir, { recursive: true });
-    const requestPath = join(req.outputDir, "request.json");
+    const requestPath = requestPathOf(req.outputDir);
     writeFileSync(requestPath, JSON.stringify(req, null, 2));
 
     retireStatus(req.outputDir);
@@ -56,6 +106,7 @@ export class ProcessRunner implements SandboxRunner {
       env: { ...process.env, AGENT_SANDBOX_RUN_ID: req.runId },
     });
     closeSync(logFd);
+    if (child.pid) writeFileSync(pidPathOf(req.outputDir), String(child.pid)); // 強制終了された後の再起動で使う
 
     const startedAt = Date.now();
     let stalled = false;
@@ -91,6 +142,7 @@ export class ProcessRunner implements SandboxRunner {
       const finish = (exitCode: number | null, signal: string | null) => {
         clearInterval(monitor);
         if (killTimer) clearTimeout(killTimer);
+        rmSync(pidPathOf(req.outputDir), { force: true });
         resolve({ runId: req.runId, exitCode, signal, stalled, cancelledByUs });
       };
       child.on("close", (code, signal) => finish(code, signal));

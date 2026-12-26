@@ -84,7 +84,7 @@ reviewPoints: ["セキュリティ", "テストの網羅性", ...]
 - `depDirs` には named volume を重ねて I/O 性能を確保。ロックファイルのハッシュが変わったら再インストール。
 - volume の単位は**未決**（案: run=issue ごとの専用 volume + 全 run 共通のパッケージキャッシュ volume）。issue クローズ時に専用 volume を削除。
 - UID/権限: ホストのファイル所有者と合わせる（要設計）。
-- Claude CLI の認証方式（API キー / Bedrock / `~/.claude` の資格情報）とコンテナへの渡し方は**未決**。
+- Claude CLI の認証は API キー（[decisions.md](decisions.md) の D16）。ホストの `ANTHROPIC_API_KEY` をコンテナの環境変数として渡す。`docker` の引数に値を書くと、ホストのプロセス一覧から見えるので、`-e ANTHROPIC_API_KEY`（名前だけ）で渡す。コンテナ内の AI からは読めるので、用途を限り上限を付けたキーを使う。
 - GitHub 認証情報はコンテナに渡さない。push と PR 作成はホスト側の CLI プロセスで行う。
 
 ## 契約上の義務

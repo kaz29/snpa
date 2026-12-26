@@ -75,6 +75,7 @@ DB は持たない。現在の実装では、状態は次の 2 か所だけに�
       status.prev.json         # 前回 attempt の status（再起動時に退避）
       events.jsonl             # sandbox イベント（attempt をまたいで追記、seq 継続）
       cli.log                  # sandbox の stdout/stderr
+      sandbox.pid              # 実行中の sandbox の PID（オーケストレーターが書き、終われば消す）
 ```
 
 ## Git の流れ

@@ -1,0 +1,148 @@
+import assert from "node:assert/strict";
+import { spawn, type ChildProcess } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { after, describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+import { Config } from "../src/orchestrator/config.js";
+import { ProcessRunner, commandLineOf } from "../src/orchestrator/runner.js";
+import { T, body, dirOf, settle, setup, sleep, stateOf, type Setup } from "./helpers.js";
+
+const MAIN = resolve(dirname(fileURLToPath(import.meta.url)), "../src/main.ts");
+const until = async (cond: () => boolean, what: string, ms = 30_000) => {
+  const deadline = Date.now() + ms;
+  while (!cond()) {
+    if (Date.now() > deadline) throw new Error(`timeout: ${what}`);
+    await sleep(30);
+  }
+};
+const alive = (pid: number) => commandLineOf(pid) !== null;
+const lifecycle = (s: Setup, n: number) => {
+  const p = join(dirOf(s, n), "out", "lifecycle.log");
+  return existsSync(p) ? readFileSync(p, "utf8").trim().split("\n") : [];
+};
+const children: ChildProcess[] = [];
+after(() => children.forEach((c) => c.kill("SIGKILL")));
+
+/** FakeTracker を GitHub の REST API として見せる（main.ts を別プロセスで動かすため） */
+async function serve(s: Setup) {
+  const server = createServer(async (req, res) => {
+    let text = "";
+    for await (const c of req) text += c;
+    const url = new URL(req.url!, "http://x");
+    const [, id, sub, name] = /\/issues(?:\/(\d+))?(?:\/(\w+))?(?:\/(.+))?$/.exec(url.pathname) ?? [];
+    const gh = (i: { number: number; title: string; body: string; url: string; state: string; labels: string[] }) => ({ ...i, html_url: i.url });
+    const send = (b: unknown) => res.setHeader("Content-Type", "application/json").end(JSON.stringify(b));
+    if (!id) return send((await s.tracker.listByLabel(url.searchParams.get("labels")!)).map(gh));
+    if (!sub) return send(gh(await s.tracker.getIssue(id)));
+    if (sub === "events") return send([]);
+    if (sub === "comments") return send({ id: 1, body: "", user: null, html_url: "http://x" });
+    await s.tracker.setLabels(id, req.method === "DELETE" ? { remove: [decodeURIComponent(name!)] } : { add: JSON.parse(text).labels });
+    send([]);
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  after(() => server.close());
+  const configPath = join(s.root, "config.json");
+  const { repo, ...rest } = s.config;
+  writeFileSync(configPath, JSON.stringify({
+    ...rest, repo: { ...repo, apiBase: `http://127.0.0.1:${(server.address() as AddressInfo).port}` },
+    proposer: { command: ["true"] }, pollIntervalMs: 100, sandbox: { ...s.config.sandbox, killGraceMs: 8_000 },
+  }));
+  return () => {
+    const child = spawn(process.execPath, ["--import", "tsx", MAIN, configPath], { env: { ...process.env, GITHUB_TOKEN: "dummy-token" }, stdio: ["ignore", "pipe", "inherit"] });
+    children.push(child);
+    child.stdout!.resume();
+    return { child, exited: new Promise<number | null>((r) => child.on("close", (code) => r(code))) };
+  };
+}
+
+describe("オーケストレーターの終了と再起動", { concurrency: true }, () => {
+  it("shutdown は後始末の終わりを待ち、以後は起動しない", T, async () => {
+    const s = setup({ sandbox: { ...setup().config.sandbox, killGraceMs: 8_000 } });
+    s.tracker.add({ number: 1, title: "[slow_stop]", body, labels: ["ai:ready"] });
+    await s.orch.tick();
+    await until(() => lifecycle(s, 1).length === 1, "start");
+    s.tracker.add({ number: 2, title: "[ok]", body, labels: ["ai:ready"] });
+    await s.orch.shutdown();
+    assert.deepEqual(lifecycle(s, 1), ["start 1", "end 1"]);
+    await s.orch.tick();
+    assert.deepEqual(s.tracker.labelsOf("2"), ["ai:ready"]);
+    assert.equal(stateOf(s, 1).status, "running", "次の起動で再開する");
+  });
+
+  for (const sig of ["SIGTERM", "SIGKILL"] as const) {
+    it(`main.ts を ${sig} で止めてすぐ再起動しても、sandbox は同時に 2 つ動かない`, T, async () => {
+      const s = setup();
+      s.tracker.add({ number: 1, title: "[slow_stop]", body, labels: ["ai:ready"] });
+      const start = await serve(s);
+      const first = start();
+      await until(() => lifecycle(s, 1).length === 1, "start");
+      first.child.kill(sig);
+      const code = await first.exited;
+      if (sig === "SIGTERM") {
+        assert.equal(code, 0);
+        assert.deepEqual(lifecycle(s, 1), ["start 1", "end 1"], "sandbox の後に終わる");
+      }
+      const second = start();
+      await until(() => s.tracker.labelsOf("1").includes("ai:review"), "review");
+      assert.deepEqual(lifecycle(s, 1), ["start 1", "end 1", "start 2"]);
+      second.child.kill("SIGTERM");
+      assert.equal(await second.exited, 0);
+    });
+  }
+
+  it("残った sandbox が SIGTERM で止まらなければ SIGKILL し、無関係なプロセスには触れない", T, async () => {
+    const out = join(mkdtempSync(join(tmpdir(), "orphan-")), "out");
+    mkdirSync(out);
+    const runner = new ProcessRunner({ command: ["x"], stallTimeoutMs: 1, killGraceMs: 300, monitorIntervalMs: 1 });
+    assert.equal(runner.stopOrphan(out), false, "記録が無い");
+
+    const hold = (...args: string[]) => {
+      const c = spawn(process.execPath, ["-e", "process.on('SIGTERM',()=>{});setInterval(()=>{},1000);console.log(1)", ...args], { stdio: ["ignore", "pipe", "ignore"] });
+      children.push(c);
+      return new Promise<number>((r) => c.stdout!.once("data", () => r(c.pid!)));
+    };
+    const orphan = await hold(join(out, "request.json"));
+    writeFileSync(join(out, "sandbox.pid"), String(orphan));
+    assert.equal(runner.stopOrphan(out), true);
+    await sleep(100);
+    assert.equal(runner.stopOrphan(out), true);
+    assert.equal(alive(orphan), true, "猶予の間は SIGKILL しない");
+    await sleep(300);
+    await until(() => !runner.stopOrphan(out), "killed", 5_000);
+    assert.equal(existsSync(join(out, "sandbox.pid")), false);
+
+    const other = await hold("unrelated"); // PID が使い回された想定
+    writeFileSync(join(out, "sandbox.pid"), String(other));
+    assert.equal(runner.stopOrphan(out), false);
+    await sleep(100);
+    assert.equal(alive(other), true);
+  });
+
+  it("残った sandbox の有無を確かめられない間は起動しない", T, async () => {
+    const s = setup();
+    s.tracker.add({ number: 3, title: "[ok]", body, labels: ["ai:ready"] });
+    mkdirSync(dirOf(s, 3), { recursive: true });
+    const original = s.runner.stopOrphan.bind(s.runner);
+    s.runner.stopOrphan = () => { throw new Error("ps がない"); };
+    s.orch.recover();
+    await s.orch.tick();
+    assert.deepEqual(s.tracker.labelsOf("3"), ["ai:ready"]);
+    s.runner.stopOrphan = original;
+    await settle(s.orch);
+    assert.deepEqual(s.tracker.labelsOf("3"), ["ai:review"]);
+  });
+});
+
+describe("設定", () => {
+  const base = { repo: { owner: "o", name: "r", cloneUrl: "x" }, runsRoot: "./runs", sandbox: { command: ["cli", "{request}"] } };
+  it("相対パスの runsRoot を絶対パスに直す（sandbox は別の場所で動くため）", () => {
+    assert.equal(Config.parse(base).runsRoot, resolve("runs"));
+  });
+  it("sandbox.command に {request} が無ければエラーにする", () => {
+    assert.match(Config.safeParse({ ...base, sandbox: { command: ["cli"] } }).error!.message, /\{request\}/);
+  });
+});

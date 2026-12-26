@@ -56,7 +56,7 @@
 - [ ] 契約適合テスト: e2e の `sandbox.command` を実 CLI に差し替えても通る (#20)
 
 ### M3: オーケストレーターの実運用化
-- [ ] 人とのやり取りを `stops/` / `replies/` / `receipts/` に移す。スキーマ、停止の記録、回答の取り込み、状態ラベルの再送（`pendingLabel`）、再起動時の復旧、旧 `state.json` が残っていれば起動時にエラーにする確認、コメント承認の廃止、e2e（停止の記録と回答の適用それぞれの途中で落ちた場合を含む）（[human-loop.md](human-loop.md)、未起票）
+- [ ] 人とのやり取りを `stops/` / `replies/` / `receipts/` に移す。スキーマ、停止の記録、回答の取り込み、状態ラベルの再送（`pendingLabel`）、再起動時の復旧、旧 `state.json` が残っていれば起動時にエラーにする確認、コメント承認の廃止、e2e（停止の記録と回答の適用それぞれの途中で落ちた場合を含む）（[human-loop.md](human-loop.md)） (#37)
 - [ ] `proposer` の実体（`claude -p` を呼ぶ Node ラッパー。入出力は `src/adapters/command-proposer.ts`。結果はオーケストレーターが `stops/<stopId>.draft.json` に保存する） (#21)
 - [ ] GitHub アダプタを実 API で検証（GHES は `repo.apiBase`） (#22)
 - [ ] 早期 Draft PR（ブランチ作成時に開く） (#23)

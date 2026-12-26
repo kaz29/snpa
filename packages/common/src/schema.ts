@@ -92,6 +92,11 @@ export const RunRequest = z.object({
   stack: z.string().min(1),
   /** ループ（実装→レビュー）の上限回数 */
   maxLoops: z.number().int().min(1).max(50),
+  /**
+   * 開始するループ番号。0 は最初から数える（新規・人の仕切り直し）。
+   * 1 以上なら、中断したそのループをやり直すところから続ける。CLI は status.loop.current をこの値から始める。
+   */
+  loopStart: z.number().int().min(0).default(0),
   /** 成果物（status.json / events.jsonl 等）の出力先ディレクトリ */
   outputDir: z.string().min(1),
   /** 作業ディレクトリ（リポジトリのチェックアウト先） */
@@ -111,7 +116,9 @@ export const RunRequest = z.object({
   }),
   /** mode=resume 時: 承認済みブロッカー解消の内容 */
   resolutions: z.array(Resolution).default([]),
-});
+  /** 人が再開時に付けた進め方の指示。仕様の変更はここではなく仕様ドキュメントに書く。 */
+  instructions: z.string().min(1).optional(),
+}).refine((r) => r.loopStart <= r.maxLoops, { path: ["loopStart"], message: "loopStart は maxLoops 以下" });
 export type RunRequest = z.infer<typeof RunRequest>;
 
 /* ------------------------------------------------------------------ */

@@ -30,7 +30,7 @@ flowchart LR
 - **spec_analysis**: 指示書とコードを読み、不明点があれば `blockers[]`（id, kind, question, evidence, impact, options）を出して `blocked`（40）で終了。`resume` では `resolutions` をプロンプトに注入し、承認済み仕様コミットから続ける。
 - **test_impl → prod_impl**: TDD。テスト実行結果は `tests_ran` イベント。
 - **review**: 実装とは**別セッション**の Claude で行う。`review_result` イベントと `status.lastReview` を出す。
-- **ループ**: `changes_requested` かつ `loop < maxLoops` なら再実装。上限で `loop_exceeded`（20）、`lastReview` に未解消の指摘数と要約を入れる。
+- **ループ**: `request.loopStart` から数える（1 以上なら、そのループをやり直す）。`changes_requested` かつ `loop < maxLoops` なら再実装。上限で `loop_exceeded`（20）、`lastReview` に未解消の指摘数と要約を入れる。
 - **finalize**: ホスト側プロセスで push → Draft PR 作成 → `pushed` / `pr_created`。
 
 ## 契約との対応

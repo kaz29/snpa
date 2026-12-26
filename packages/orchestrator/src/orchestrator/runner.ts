@@ -30,6 +30,12 @@ export interface RunnerOptions {
   monitorIntervalMs: number;
 }
 
+/** 前回 attempt の status.json を退避する（最終状態やループ回数を今回のものとして誤読しないため）。無ければ何もしない。 */
+export function retireStatus(outputDir: string): void {
+  const p = join(outputDir, "status.json");
+  if (existsSync(p)) renameSync(p, join(outputDir, "status.prev.json"));
+}
+
 /** agent.sandbox CLI を子プロセスとして起動する。契約: request.json を渡し、status.json / events.jsonl を読む。 */
 export class ProcessRunner implements SandboxRunner {
   constructor(private readonly opts: RunnerOptions) {}
@@ -39,9 +45,7 @@ export class ProcessRunner implements SandboxRunner {
     const requestPath = join(req.outputDir, "request.json");
     writeFileSync(requestPath, JSON.stringify(req, null, 2));
 
-    // 前回 attempt の status.json が最終状態として誤読されないよう退避する
-    const statusPath = join(req.outputDir, "status.json");
-    if (existsSync(statusPath)) renameSync(statusPath, join(req.outputDir, "status.prev.json"));
+    retireStatus(req.outputDir);
 
     const [cmd, ...rest] = this.opts.command;
     const args = rest.map((a) => a.replaceAll("{request}", requestPath));

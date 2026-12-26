@@ -61,6 +61,7 @@ stateDiagram-v2
 |---|---|
 | `status` | `running` / `retry_wait` / `awaiting_approval` / `done` |
 | `retries`, `retryAt` | 再試行回数と次回時刻 |
+| `loopStart` | 次の起動で `request.loopStart` に渡すループ番号（[contract.md](contract.md)） |
 | `round` | ブロッカー提案の往復回数 |
 | `proposalCommentId` | 承認待ちの提案コメント |
 | `blockers` | 承認待ちのブロッカー |
@@ -72,7 +73,7 @@ stateDiagram-v2
 1. `running` / 再試行待ちにある run、`ai:blocked` 併記の issue は除外
 2. 事前点検（規則ベース）: spec 行・stack が無い、または spec パスが不正（上記）なら needs-human。`blocked by #N` が open ならスキップ（ラベルは ready のまま）
 3. `GitOps.prepareWorkspace`: clone → fetch → 作業ブランチをリモートから再利用 or base から作って push
-4. 既存 state があれば（= 人が付け直した）`syncBranch` で人の push を取り込み、`retries` と `round` を 0 に戻して **resume**。無ければ `branch_created` を記録して **new**
+4. 既存 state があれば（= 人が付け直した）`syncBranch` で人の push を取り込み、`retries`・`round`・`loopStart` を 0 に戻して **resume**。無ければ `branch_created` を記録して **new**
 5. `startRun`: `RunRequest` を組み立て、state を `running` にし、ラベルを `ai:running` にして `ProcessRunner.start`
 
 ## 終了時の振り分け（handleExit）
@@ -162,4 +163,4 @@ sequenceDiagram
 ## テスト
 - `test/unit.test.ts`: 提案コメントの render/parse、issue 本文の解釈、spec パスの検証、GitHubTracker（モック fetch、ページング含む）
 - `test/e2e.test.ts`: 実 git（bare リポジトリ）・実プロセス・`fake-sandbox.ts`・`FakeTracker`/`FakeProposer` で、正常系、main 以外の baseBranch、ループ超過、ブロッカー承認（権限なし却下含む）、空回答、再試行、無応答、依存、spec 不足、spec パスの外部参照（`..` / `.git` / シンボリックリンク）、同時実行数、再起動復旧、needs-human にした run が再起動で再開しないこと、再試行の起動失敗を検証
-- 偽 CLI は issue タイトルの `[ok|loop|blocked|blocked_empty|cancelled|flaky|crash|fatal10|stall]` で挙動を切り替える
+- 偽 CLI は issue タイトルの `[ok|loop|blocked|blocked_empty|cancelled|flaky|crash|fatal10|stall|loop_blocked|loop_crash]` で挙動を切り替える

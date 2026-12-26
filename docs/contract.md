@@ -20,6 +20,7 @@
 | `specPath` | string | 指示書のパス（workdir からの相対 or 絶対） |
 | `stack` | string | 技術スタック名（例 `node-nestjs`）。イメージ・フローの切替キー |
 | `maxLoops` | int 1〜50 | 実装→レビューのループ上限 |
+| `loopStart` | int 0〜`maxLoops`（既定 0） | 開始するループ番号。0 は最初から。1 以上なら、中断したそのループをやり直すところから続ける（下記） |
 | `outputDir` | string | status / events 等の出力先 |
 | `workdir` | string | リポジトリのチェックアウト先 |
 | `git.baseBranch` | string（既定 `main`） | |
@@ -27,6 +28,19 @@
 | `git.baseSha` | SHA | 作成時点の base。resume 時のずれ検知用 |
 | `git.draftPr` | bool（既定 `true`） | |
 | `resolutions[]` | `Resolution` | 承認済みのブロッカー解消（累積）。`{ blockerId, answer, approvedBy, specCommit? }` |
+| `instructions` | string（任意） | 人が再開時に付けた進め方の指示。オーケストレーターが値を入れるのは #37 から（[human-loop.md](human-loop.md)） |
+
+### ループ番号の引き継ぎ（`loopStart`）
+
+| 起動のきっかけ | `mode` | `loopStart` |
+|---|---|---|
+| 新規 | `new` | 0 |
+| 人の仕切り直し（`ai:ready` の付け直し） | `resume` | 0 |
+| ブロッカー解消後の再開、自動再試行、オーケストレーターの再起動後の復旧 | `resume` | 前回の `status.loop.current` |
+
+- 決めるのはオーケストレーター。CLI は `status.prev.json` から推測せず、この値に従う。
+- 前回の attempt が `status.json` を書かずに落ちたときは、最後に分かっているループ番号を使う。
+- `maxLoops` を超える値は `maxLoops` に丸める。
 
 ## 2. 出力: `status.json`（`Status`）
 CLI が書く現在状態。**常に原子的に上書き**（tmp に書いて rename。`writeStatusAtomic`）。読み手は `readStatus`（壊れている・契約違反なら `null`）。
@@ -109,6 +123,7 @@ CLI が追記する 1 行 1 JSON。共通項目 `schemaVersion, runId, seq, ts`�
 - SIGTERM を受けたらコンテナを止め、`cancelled` を書いて 130 で終了する（猶予後 SIGKILL される。既定 10 秒）。
 - 秘密情報をログ・イベントに出さない。
 - `blocked` で止まるときは `blockers[]` を 1 件以上入れる（空だとオーケストレーターは needs-human に回す）。
+- `status.loop.current` は `loopStart` から始める。
 - `resume` では `resolutions` を反映した仕様（承認コミット済み）から作業を続ける。
 
 ## 7. 変更手順

@@ -10,8 +10,12 @@ const read = (p: string) => readFileSync(p, "utf8");
 const req = RunRequest.parse(JSON.parse(read("fixtures/request.json")));
 assert.equal(req.git.draftPr, true); // default 適用
 assert.deepEqual(req.resolutions, []);
+assert.equal(req.loopStart, 0);
+assert.equal(req.instructions, undefined);
 const resume = RunRequest.parse(JSON.parse(read("fixtures/request.resume.json")));
 assert.equal(resume.resolutions[0]?.blockerId, "b1");
+assert.equal(resume.loopStart, 2);
+assert.ok(resume.instructions);
 
 // status
 const succeeded = Status.parse(JSON.parse(read("fixtures/status.succeeded.json")));
@@ -51,6 +55,10 @@ assert.ok(orch.every((e) => e.runId === resume.runId));
 // 不正入力は弾く
 assert.throws(() => RunRequest.parse({ ...req, runId: "a b/c" }));
 assert.throws(() => RunRequest.parse({ ...req, maxLoops: 0 }));
+assert.equal(RunRequest.parse({ ...req, loopStart: req.maxLoops }).loopStart, req.maxLoops);
+assert.throws(() => RunRequest.parse({ ...req, loopStart: req.maxLoops + 1 }), "loopStart は maxLoops 以下");
+assert.throws(() => RunRequest.parse({ ...req, loopStart: -1 }));
+assert.throws(() => RunRequest.parse({ ...req, instructions: "" }));
 assert.throws(() => RunRequest.parse({ ...req, schemaVersion: 2 }));
 assert.throws(() => RunRequest.parse({ ...req, git: { ...req.git, branch: "" } }), "branch は必須");
 assert.throws(() => RunRequest.parse({ ...req, git: { ...req.git, baseSha: "zzz" } }), "SHA 形式");

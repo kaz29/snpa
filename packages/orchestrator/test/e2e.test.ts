@@ -10,7 +10,7 @@ import { GitOps } from "../src/orchestrator/git.js";
 import { Orchestrator } from "../src/orchestrator/orchestrator.js";
 import { ProcessRunner } from "../src/orchestrator/runner.js";
 import { loadState, saveState } from "../src/orchestrator/state.js";
-import { OrchestratorEvent } from "@agent-sandbox/common";
+import { OrchestratorEvent, RunRequest } from "@agent-sandbox/common";
 import { FakeProposer, FakeTracker } from "./fakes.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -120,6 +120,74 @@ describe("orchestrator e2e（実git・実プロセス・偽sandbox）", () => {
     assert.deepEqual(s.tracker.labelsOf("2"), ["ai:loop-exceeded"]);
     assert.match(s.tracker.lastComment("2")!.body, /上限（5回）/);
     assert.match(s.tracker.lastComment("2")!.body, /指摘が解消しない/);
+  });
+
+  const requestOf = (s: ReturnType<typeof setup>, n: number) =>
+    RunRequest.parse(JSON.parse(readFileSync(join(s.config.runsRoot, `issue-${n}`, "out", "request.json"), "utf8")));
+
+  it("ready の付け直しは、ループを最初から数え直して再開する（#3）", T, async () => {
+    const s = setup();
+    s.tracker.add({ number: 60, title: "[loop]", body, labels: ["ai:ready"] });
+    await settle(s.orch);
+    assert.equal(requestOf(s, 60).mode, "new");
+    assert.equal(requestOf(s, 60).loopStart, 0);
+    s.tracker.issues.get("60")!.title = "[ok]";
+    s.tracker.humanLabels("60", "ai:ready", "kaz29");
+    await settle(s.orch);
+    assert.deepEqual(s.tracker.labelsOf("60"), ["ai:review"]);
+    assert.equal(requestOf(s, 60).mode, "resume");
+    assert.equal(requestOf(s, 60).loopStart, 0);
+  });
+
+  it("ブロッカー解消後の再開は、ループ番号を引き継ぐ（#3）", T, async () => {
+    const s = setup();
+    s.tracker.add({ number: 61, title: "[loop_blocked]", body, labels: ["ai:ready"] });
+    await settle(s.orch);
+    s.tracker.humanLabels("61", "ai:approved", "kaz29");
+    await settle(s.orch);
+    assert.deepEqual(s.tracker.labelsOf("61"), ["ai:review"]);
+    assert.equal(requestOf(s, 61).loopStart, 3);
+  });
+
+  it("自動再試行は、続けて落ちてもループ番号を引き継ぐ（#3）", T, async () => {
+    const s = setup({ maxRetries: 2 });
+    s.tracker.add({ number: 62, title: "[loop_crash]", body, labels: ["ai:ready"] });
+    await settle(s.orch);
+    assert.deepEqual(s.tracker.labelsOf("62"), ["ai:review"]);
+    assert.equal(readFileSync(join(s.config.runsRoot, "issue-62", "out", "attempt.txt"), "utf8"), "3");
+    assert.equal(requestOf(s, 62).loopStart, 3);
+  });
+
+  it("途中で maxLoops を下げても、loopStart は上限を超えない（#3）", T, async () => {
+    const s = setup();
+    s.tracker.add({ number: 63, title: "[loop_blocked]", body, labels: ["ai:ready"] });
+    await settle(s.orch);
+    s.config.maxLoops = 2;
+    s.tracker.humanLabels("63", "ai:approved", "kaz29");
+    await settle(s.orch);
+    assert.deepEqual(s.tracker.labelsOf("63"), ["ai:review"]);
+    assert.equal(requestOf(s, 63).loopStart, 2);
+  });
+
+  it("仕切り直しの保存後、起動前に落ちても、古いループ番号を引き継がない（#3）", T, async () => {
+    const s = setup();
+    s.tracker.add({ number: 64, title: "[loop]", body, labels: ["ai:ready"] });
+    await settle(s.orch);
+    s.tracker.issues.get("64")!.title = "[ok]";
+    s.tracker.humanLabels("64", "ai:ready", "kaz29");
+    // ラベル変更で止まったまま落ちた想定（以後この orch は使わない）
+    const setLabels = s.tracker.setLabels;
+    s.tracker.setLabels = () => new Promise(() => {});
+    void s.orch.tick();
+    while (loadState(s.config.runsRoot, "issue-64")!.status !== "running") await sleep(20);
+    s.tracker.setLabels = setLabels;
+
+    s.tracker.issues.get("64")!.labels = ["ai:running"];
+    const orch2 = s.make();
+    orch2.recover();
+    await settle(orch2);
+    assert.deepEqual(s.tracker.labelsOf("64"), ["ai:review"]);
+    assert.equal(requestOf(s, 64).loopStart, 0);
   });
 
   it("ブロッカー: 提案→権限なし承認は却下→人が編集して承認→仕様コミット→再開→完了", T, async () => {

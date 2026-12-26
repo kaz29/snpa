@@ -6,7 +6,7 @@ import { OrchestratorEvents } from "./events.js";
 import type { GitOps } from "./git.js";
 import type { Issue, Logger, Proposer, Tracker } from "./ports.js";
 import { parseAnswers, renderProposal, renderSpecAddendum } from "./proposal.js";
-import type { RunExit, RunHandle, SandboxRunner } from "./runner.js";
+import { retireStatus, type RunExit, type RunHandle, type SandboxRunner } from "./runner.js";
 import {
   RunStateFile,
   listStates,
@@ -188,7 +188,7 @@ export class Orchestrator {
               runId, issueId: issue.id, issueNumber: issue.number, branch, baseSha, specPath, stack, status: "running",
             });
         if (!existing) this.events.emit(runId, { type: "branch_created", branch, baseSha });
-        await this.startRun(issue, state, existing ? "resume" : "new");
+        await this.startRun(issue, state, existing ? "restart" : "new");
         capacity--;
       } catch (e) {
         await this.escalate(issue, runId, `ワークスペースの準備に失敗しました: ${(e as Error).message}`);
@@ -196,7 +196,22 @@ export class Orchestrator {
     }
   }
 
-  private async startRun(issue: Issue, state: RunStateFile, mode: "new" | "resume"): Promise<void> {
+  /**
+   * sandbox を起動する。
+   * - new: 新規 / restart: 人の仕切り直し。どちらもループを最初から数える
+   * - continue: 承認後の再開・自動再試行・再起動復旧。前回のループ番号を引き継ぐ
+   */
+  private async startRun(issue: Issue, state: RunStateFile, start: "new" | "restart" | "continue"): Promise<void> {
+    const mode = start === "new" ? "new" : "resume";
+    const out = outDir(this.cfg.runsRoot, state.runId);
+    if (start === "continue") {
+      // status.json は起動のたびに退避するので、あれば直前の attempt のもの。書かずに落ちたなら state の値のまま
+      state.loopStart = Math.max(state.loopStart, readStatus(out)?.loop.current ?? 0);
+    } else {
+      // state の保存より先に退避する。保存後・起動前に落ちても、復旧時に古いループ番号を引き継がないため
+      retireStatus(out);
+      state.loopStart = 0;
+    }
     const req = RunRequest.parse({
       schemaVersion: SCHEMA_VERSION,
       runId: state.runId,
@@ -205,7 +220,8 @@ export class Orchestrator {
       specPath: state.specPath,
       stack: state.stack,
       maxLoops: this.cfg.maxLoops,
-      outputDir: outDir(this.cfg.runsRoot, state.runId),
+      loopStart: Math.min(state.loopStart, this.cfg.maxLoops), // 途中で maxLoops を下げた場合
+      outputDir: out,
       workdir: workDir(this.cfg.runsRoot, state.runId),
       git: { baseBranch: this.cfg.repo.baseBranch, branch: state.branch, baseSha: state.baseSha },
       resolutions: state.resolutions,
@@ -347,7 +363,7 @@ export class Orchestrator {
         return;
       }
       await this.d.git.syncBranch(workDir(this.cfg.runsRoot, runId), state.branch);
-      await this.startRun(issue, state, "resume");
+      await this.startRun(issue, state, "continue");
       this.retryQueue.delete(runId);
     } catch (e) {
       // 起動の失敗も 1 回の再試行として数える
@@ -451,7 +467,7 @@ export class Orchestrator {
         state.resolutions.push(...resolutions);
         this.events.emit(runId, { type: "proposal_approved", blockerIds: state.blockers.map((b) => b.id), approvedBy, url: comment.url });
         this.events.emit(runId, { type: "resumed", fromSha: sha.slice(0, 12) });
-        await this.startRun(issue, state, "resume");
+        await this.startRun(issue, state, "continue");
       } catch (e) {
         await this.escalate(issue, runId, `承認内容の反映に失敗しました: ${(e as Error).message}`);
       }

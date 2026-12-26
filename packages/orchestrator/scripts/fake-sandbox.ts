@@ -1,6 +1,6 @@
 /**
  * テスト用の偽 agent.sandbox CLI。契約（request.json → status.json / events.jsonl / 終了コード）だけを実装する。
- * issue タイトルの [scenario] で挙動を切り替える: ok | loop | blocked | blocked_empty | cancelled | flaky | crash | fatal10 | stall
+ * issue タイトルの [scenario] で挙動を切り替える: ok | loop | blocked | blocked_empty | cancelled | flaky | crash | fatal10 | stall | loop_blocked | loop_crash
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -31,7 +31,7 @@ const writeStatus = (p: Partial<Status> & Pick<Status, "state" | "exitCode">) =>
     schemaVersion: SCHEMA_VERSION,
     runId: req.runId,
     phase: null,
-    loop: { current: 0, max: req.maxLoops },
+    loop: { current: req.loopStart, max: req.maxLoops },
     branch: req.git.branch,
     headSha: head,
     pushedSha: null,
@@ -71,6 +71,12 @@ switch (scenario) {
     finishOk();
     break;
 
+  case "loop_crash": // 1 回目は 3 周目で、2 回目は最初の status を書いた直後に落ちる
+    if (attempt === 1) writeStatus({ state: "running", exitCode: null, phase: "review", loop: { current: 3, max: req.maxLoops } });
+    if (attempt <= 2) process.exit(1);
+    finishOk();
+    break;
+
   case "fatal10": // 終了コードは 10 だが、status は再試行不可
     writeStatus({ state: "failed", exitCode: EXIT_CODES.failed_retryable, error: { code: "BAD_CONFIG", message: "設定が不正", retryable: false } });
     process.exit(EXIT_CODES.failed_retryable);
@@ -97,6 +103,7 @@ switch (scenario) {
     process.exit(EXIT_CODES.blocked);
     break;
 
+  case "loop_blocked": // 3 周目で不明点が見つかる
   case "blocked":
     if (req.resolutions.length === 0) {
       emit({ type: "blocked", blockerIds: ["b1"] });
@@ -104,6 +111,7 @@ switch (scenario) {
         state: "blocked",
         exitCode: EXIT_CODES.blocked,
         phase: "spec_analysis",
+        ...(scenario === "loop_blocked" ? { loop: { current: 3, max: req.maxLoops } } : {}),
         blockers: [
           {
             id: "b1",

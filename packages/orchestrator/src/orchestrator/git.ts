@@ -13,6 +13,9 @@ const parseReplyKeys = (log: string) =>
     return { sha: sha!, keys };
   });
 
+/** clone の中に仕込まれたコマンド（hooks、fsmonitor）を、ホストの権限で実行しないための設定 */
+const SAFE_CONFIG = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"];
+
 /** git CLI の薄いラッパ。作業ブランチの作成・同期・コミット・push だけを担う。 */
 export class GitOps {
   constructor(private readonly ident: { userName: string; userEmail: string }) {}
@@ -21,7 +24,7 @@ export class GitOps {
     const { stdout } = await execFileP(
       "git",
       // パスは issue 本文から来る。`*` などを pathspec として展開させない
-      ["--literal-pathspecs", "-c", `user.name=${this.ident.userName}`, "-c", `user.email=${this.ident.userEmail}`, ...args],
+      ["--literal-pathspecs", ...SAFE_CONFIG, "-c", `user.name=${this.ident.userName}`, "-c", `user.email=${this.ident.userEmail}`, ...args],
       { cwd, maxBuffer: 16 * 1024 * 1024 },
     );
     return stdout.trim();

@@ -1,0 +1,176 @@
+import { createHash } from "node:crypto";
+import { readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { RunRequest } from "@agent-sandbox/common";
+import { docker, dockerOk } from "./docker.js";
+import { RunFailure } from "./flow.js";
+import { prepareClaudeImage, type PrepareImage } from "./image.js";
+import type { Stack } from "./stack.js";
+import { createMountPoints, expandDepDirs, inspectClone, setupHash } from "./workspace.js";
+
+const WORK = "/work";
+const HOME = "/home/agent";
+const CACHE = "/cache";
+const LABEL = "agent-sandbox";
+/** setup が成功したときのハッシュ。コンテナから書き換えられないよう、マウントしない outputDir に置く */
+const SETUP_HASH_FILE = "setup-hash";
+
+const short = (s: string) => createHash("sha256").update(s).digest("hex").slice(0, 12);
+
+/** run の識別子。runId はリポジトリが違うと重なるので、出力先の絶対パスから作る。 */
+export const runKey = (outputDir: string) => short(realpathSync(outputDir));
+/** 共通キャッシュの volume 名。リポジトリとスタックの組ごとに 1 つ（D17） */
+export const cacheVolume = (repo: string, stack: string) => `asbx-cache-${stack.slice(0, 40)}-${short(JSON.stringify([repo, stack]))}`;
+
+interface Volume {
+  name: string;
+  target: string;
+  kind: "deps" | "home" | "cache";
+}
+
+/** --mount の値。パスのカンマや引用符で項目を足されないよう、CSV として書く */
+export function mountArg(fields: Record<string, string | true>): string {
+  return Object.entries(fields)
+    .map(([k, v]) => (v === true ? k : `${k}=${v}`))
+    .map((f) => (/[",\r\n]/.test(f) ? `"${f.replaceAll('"', '""')}"` : f))
+    .join(",");
+}
+
+export interface SandboxOptions {
+  req: RunRequest;
+  stack: Stack;
+  signal: AbortSignal;
+  /** コンテナや docker の出力 */
+  onLine: (line: string) => void;
+  /** 進み具合 */
+  log: (message: string) => void;
+  prepareImage?: PrepareImage;
+}
+
+export interface ExecOptions {
+  /** ホストの環境変数のうち、このコマンドにだけ渡すものの名前 */
+  passEnv?: string[];
+}
+
+/** 1 回の run で使うコンテナ。start したら、必ず remove する。 */
+export class Sandbox {
+  private constructor(
+    private readonly opts: SandboxOptions,
+    private readonly key: string,
+    readonly name: string,
+  ) {}
+
+  static async start(opts: SandboxOptions): Promise<Sandbox> {
+    const { req, stack, signal } = opts;
+    const uid = process.getuid?.() ?? 0;
+    const gid = process.getgid?.() ?? 0;
+    if (uid === 0) throw new RunFailure("ROOT_USER", "root では実行できません（Claude CLI が root での自動実行を拒否します）", false);
+    const repo = inspectClone(req.workdir);
+    await dockerOk("Docker への接続", ["version", "--format", "{{.Server.Version}}"], { signal });
+
+    const key = runKey(req.outputDir);
+    const sandbox = new Sandbox(opts, key, `asbx-${req.runId.slice(0, 40)}-${key}`);
+    await sandbox.remove(); // CLI が強制終了されると残る
+
+    const image = await (opts.prepareImage ?? prepareClaudeImage)({ base: stack.image, stack: req.stack, uid, gid, signal, onLine: opts.onLine });
+    const depDirs = expandDepDirs(req.workdir, stack.depDirs);
+    createMountPoints(req.workdir, depDirs);
+    const deps = depDirs.map((d): Volume => ({ name: `asbx-deps-${key}-${short(d)}`, target: `${WORK}/${d}`, kind: "deps" }));
+    const volumes: Volume[] = [
+      ...deps,
+      { name: `asbx-home-${key}`, target: HOME, kind: "home" },
+      { name: cacheVolume(repo, req.stack), target: CACHE, kind: "cache" },
+    ];
+    const created = await sandbox.ensureVolumes(volumes, image, uid, gid);
+
+    const mounts: Record<string, string | true>[] = [
+      { type: "bind", source: realpathSync(req.workdir), target: WORK },
+      // 書き込めると、hooks や config に仕込んだコマンドが、ホスト側の git で実行される（D21）
+      { type: "bind", source: realpathSync(join(req.workdir, ".git")), target: `${WORK}/.git`, readonly: true },
+      ...volumes.map((v) => ({ type: "volume", source: v.name, target: v.target })),
+    ];
+    const env = { ...stack.env, HOME, DISABLE_AUTOUPDATER: "1" };
+    try {
+      signal.throwIfAborted();
+      // 途中で docker コマンドだけを止めると、後からコンテナができて残るので、signal は渡さない
+      await dockerOk("コンテナの起動", [
+        "run", "-d", "--init", "--name", sandbox.name, ...sandbox.labels("container"),
+        "--user", `${uid}:${gid}`, "--workdir", WORK, "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+        ...mounts.flatMap((m) => ["--mount", mountArg(m)]),
+        ...Object.entries(env).flatMap(([k, v]) => ["-e", `${k}=${v}`]),
+        "--entrypoint", "sleep", image, "infinity",
+      ]);
+      await sandbox.setup(image, depDirs, volumes.some((v) => v.kind !== "cache" && created.has(v.name)));
+    } catch (e) {
+      await sandbox.remove().catch((err: Error) => opts.log(err.message)); // 元の失敗を隠さない
+      throw e;
+    }
+    return sandbox;
+  }
+
+  /** シェルのコマンドを実行し、終了コードと出力の末尾を返す。 */
+  async exec(command: string, opts: ExecOptions = {}): Promise<{ code: number; tail: string }> {
+    // 値を引数に書くと、ホストのプロセス一覧から見える（D16）
+    const env = (opts.passEnv ?? []).flatMap((name) => ["-e", name]);
+    return docker(["exec", ...env, this.name, "sh", "-c", command], { signal: this.opts.signal, onLine: this.opts.onLine });
+  }
+
+  /** この run のコンテナをすべて消す。中のプロセスも止まる。中断の後始末で使うので、中断されていても実行する。 */
+  async remove(): Promise<void> {
+    const ids = await dockerOk("コンテナの確認", ["ps", "-aq", "--filter", `label=${LABEL}.run=${this.key}`]);
+    if (ids) await dockerOk("コンテナの削除", ["rm", "-f", ...ids.split("\n")]);
+  }
+
+  private labels(kind: string): string[] {
+    const { runId, outputDir } = this.opts.req;
+    return [`${LABEL}.kind=${kind}`, `${LABEL}.run=${this.key}`, `${LABEL}.run-id=${runId}`, `${LABEL}.output-dir=${outputDir}`].flatMap((l) => ["--label", l]);
+  }
+
+  /** 足りない volume を作り、所有者を実行ユーザーに合わせる（作った直後は root のもの）。作ったものの名前を返す。 */
+  private async ensureVolumes(volumes: Volume[], image: string, uid: number, gid: number): Promise<Set<string>> {
+    const { signal } = this.opts;
+    const existing = new Set((await dockerOk("volume の確認", ["volume", "ls", "-q"], { signal })).split("\n"));
+    const created = volumes.filter((v) => !existing.has(v.name));
+    for (const v of created) {
+      // 共通キャッシュは run のものではないので、run のラベルを付けない（run の掃除で消さないため）
+      const labels = v.kind === "cache" ? ["--label", `${LABEL}.kind=cache`] : this.labels(v.kind);
+      await dockerOk("volume の作成", ["volume", "create", ...labels, v.name], { signal });
+    }
+    // 前回、作成と所有者の変更の間で落ちていることがあるので、毎回合わせる
+    await dockerOk("volume の所有者の変更", [
+      "run", "--rm", "--network", "none", "--user", "0:0", "--cap-drop", "ALL", "--cap-add", "CHOWN", "--security-opt", "no-new-privileges",
+      ...this.labels("chown"),
+      ...volumes.flatMap((v, i) => ["--mount", mountArg({ type: "volume", source: v.name, target: `/asbx/${i}` })]),
+      "--entrypoint", "chown", image, `${uid}:${gid}`, ...volumes.map((_, i) => `/asbx/${i}`),
+    ], { signal });
+    return new Set(created.map((v) => v.name));
+  }
+
+  /** 依存をインストールする。前回の成功時から何も変わっていなければ省く。 */
+  private async setup(image: string, depDirs: string[], fresh: boolean): Promise<void> {
+    const { req, stack, log } = this.opts;
+    if (stack.setup.length === 0) return;
+    const path = join(req.outputDir, SETUP_HASH_FILE);
+    const hash = () => setupHash(req.workdir, stack.lockfiles, [image, stack.setup, stack.env, depDirs]);
+    if (!fresh && stack.lockfiles.length > 0 && readOrNull(path) === hash()) {
+      log("依存は前回のままなので、setup を省略します");
+      return;
+    }
+    rmSync(path, { force: true }); // 途中で失敗したら、次回やり直す
+    for (const command of stack.setup) {
+      log(`setup: ${command}`);
+      const r = await this.exec(command);
+      if (r.code !== 0) throw new RunFailure("SETUP_FAILED", `setup に失敗しました（終了コード ${r.code}）: ${command}\n${r.tail}`, true);
+    }
+    writeFileSync(path, hash()); // setup がロックファイルを書き換えることもあるので、終わった後の内容で記録する
+  }
+}
+
+function readOrNull(path: string): string | null {
+  try {
+    return readFileSync(path, "utf8");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw e;
+  }
+}

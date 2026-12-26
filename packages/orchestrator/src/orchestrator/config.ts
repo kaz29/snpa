@@ -25,7 +25,7 @@ export const Config = z.object({
   /** 相対パスは起動した場所から見る。sandbox は別の場所で動くので、絶対パスに直して渡す */
   runsRoot: z.string().min(1).transform((p) => resolve(p)),
   sandbox: z.object({
-    /** 例: ["agent-sandbox","run","--request","{request}"]。{request} は request.json のパスに置換。 */
+    /** 例: ["asbx","run","--request","{request}"]。{request} は request.json のパスに置換。 */
     command: z
       .array(z.string())
       .min(1)

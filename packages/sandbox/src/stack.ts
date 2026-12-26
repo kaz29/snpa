@@ -14,6 +14,16 @@ const InnerPath = Text.refine(
   "`.` や `..` を含まない相対パスにしてください（末尾の / も不可）",
 );
 
+/** 重ねる場所を起動前に決められるよう、`*` は途中の階層だけに使える。`.git` は別に保護する */
+const DepDir = InnerPath.refine((p) => !p.includes("**") && !p.split("/").at(-1)!.includes("*"), "`*` は途中の階層にだけ使えます（`**` は不可）")
+  .refine((p) => !p.split("/").includes(".git"), ".git は指定できません");
+/** CLI が決めるものと、秘密情報 */
+const RESERVED_ENV = ["HOME", "DISABLE_AUTOUPDATER", "ANTHROPIC_API_KEY"];
+const Env = z.record(
+  z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "環境変数の名前が不正です").refine((k) => !RESERVED_ENV.includes(k), "この環境変数は指定できません"),
+  z.string(),
+);
+
 /** stacks/<name>/stack.yaml。書き間違いに気づけるよう、知らない項目はエラーにする。 */
 export const Stack = z.strictObject({
   /** コンテナのイメージ */
@@ -22,8 +32,12 @@ export const Stack = z.strictObject({
   setup: z.array(Text).default([]),
   test: Text,
   lint: Text.optional(),
-  /** named volume を重ねるディレクトリ（clone からの相対パス。glob 可） */
-  depDirs: z.array(InnerPath).default([]),
+  /** named volume を重ねるディレクトリ（clone からの相対パス。途中の階層に `*` 可） */
+  depDirs: z.array(DepDir).default([]),
+  /** 内容が変わったら setup をやり直すファイル（clone からの相対パス）。空なら毎回 setup を実行する */
+  lockfiles: z.array(InnerPath).default([]),
+  /** コンテナ全体に渡す環境変数。秘密情報は書かない */
+  env: Env.default({}),
   /** フェーズごとのプロンプト（スタックのディレクトリからの相対パス）。省略したフェーズは標準のものを使う */
   prompts: z
     .strictObject({ spec_analysis: InnerPath, test_impl: InnerPath, prod_impl: InnerPath, review: InnerPath })

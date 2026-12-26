@@ -1,0 +1,210 @@
+# コンテナ実行と依存パッケージの置き場所
+
+sandbox CLI が、1 つの run（= issue）のために Docker コンテナをどう用意し、依存パッケージをどこに置くかの設計。
+決定の一覧は [decisions.md](decisions.md)（D10, D11, D16〜D23）、CLI 全体の仕様は [cli-spec.md](cli-spec.md)。
+
+> **状態**: コンテナの起動・停止と依存のインストールまで実装済み（#14）。volume を消す `clean` と、コンテナ内で動かすフェーズ（#15〜#18）は未実装。
+
+## 依存パッケージの考え方
+
+### 3 つの役割
+`node_modules` や `vendor` は、ロックファイルをもとに、キャッシュを使って**パッケージマネージャー自身が**組み立てる。sandbox CLI は置き場所を用意し、スタックの `setup` に書かれたコマンドをコンテナ内で実行するだけで、独自の組み立てはしない。
+
+```mermaid
+flowchart LR
+  L["ロックファイル<br/>（設計図）<br/>どの版を使うか"] --> PM["パッケージマネージャー<br/>pnpm install / composer install"]
+  REG[("レジストリ<br/>npm / Packagist")] -- "キャッシュに無いものだけ<br/>ダウンロード" --> C[("共通キャッシュ<br/>（部品倉庫）")]
+  C --> PM
+  PM --> N["node_modules / vendor<br/>（完成品）"]
+  N --> CODE["テストや実装から使う"]
+```
+
+| | 役割 | 置き場所 | 共有の範囲 | 消す時期 |
+|---|---|---|---|---|
+| ロックファイル | 使う版を決める設計図 | リポジトリ（git） | — | — |
+| 共通キャッシュ | ダウンロード済みパッケージの倉庫 | 共通キャッシュ volume | リポジトリ × スタック | 自動では消さない |
+| `node_modules` / `vendor` | コードから読まれる完成品 | 専用 volume | run（= issue）だけ | issue のクローズ（`clean`、未実装） |
+
+キャッシュは速くするためだけのもの。空でも結果は同じで、ダウンロードが増えて遅くなるだけ。
+
+### 何が共有され、何が分かれるか
+
+```mermaid
+flowchart TB
+  subgraph RA["リポジトリ A（スタック node-pnpm）"]
+    CA[("共通キャッシュ A<br/>react 18, react 19, zod 4 …")]
+    A1["issue-1 の node_modules<br/>react 18"]
+    A2["issue-2 の node_modules<br/>react 19"]
+    CA --> A1
+    CA --> A2
+  end
+  subgraph RB["リポジトリ B（スタック node-pnpm）"]
+    CB[("共通キャッシュ B")]
+    B1["issue-1 の node_modules"]
+    CB --> B1
+  end
+```
+
+- **issue どうしで依存は混ざらない**。issue-2 の AI が react を 19 に上げても、issue-1 の `node_modules` は変わらない。
+- **必要な版が違ってもキャッシュは共有できる**。版ごとに別々に保存され、各 issue は自分のロックファイルにある版だけを取り出す。
+- **リポジトリやスタックが違えばキャッシュも別**。リポジトリは clone の `origin` の URL で見分ける。
+
+### なぜこの分け方か
+共通キャッシュには、それを使うすべてのコンテナが書き込める。ある issue の AI や、そこで入れた悪意のあるパッケージがキャッシュを書き換えると、別の issue がそれをインストールするおそれがある。パッケージマネージャーの検査は破損には効くが、検査用の情報も同じキャッシュにあれば、意図的な改ざんは防ぎきれないと考える。
+
+| キャッシュの範囲 | 速さ | 改ざんの影響 |
+|---|---|---|
+| 全 issue 共通 | 2 回目以降は速い | すべてのリポジトリの issue |
+| **リポジトリ × スタック（採用）** | リポジトリごとの最初の 1 回だけ遅い | 同じリポジトリで同じスタックの issue |
+| issue ごと | 毎回、初回が遅い | その issue だけ |
+
+信頼できない人が書いた issue を処理するなら、issue ごとのほうが安全。今は切り替える設定を持たない。
+
+### `setup` を実行するか省くか
+
+```mermaid
+flowchart TD
+  S([コンテナ起動]) --> V{"専用 volume を<br/>新しく作った？"}
+  V -- はい --> I[setup を実行]
+  V -- いいえ --> H{"前回の成功時と<br/>ハッシュが同じ？"}
+  H -- はい --> K["省略<br/>（専用 volume の中身をそのまま使う）"]
+  H -- いいえ --> I
+  I -- 成功 --> W[ハッシュを記録] --> G([フェーズへ])
+  I -- 失敗 --> F([SETUP_FAILED<br/>次回やり直す])
+  K --> G
+```
+
+ハッシュは、`lockfiles` の内容・`setup`・`env`・イメージ・`depDirs` の展開結果から作り、`out/setup-hash` に置く。`lockfiles` を書かなければ毎回 `setup` を実行する。
+
+具体例:
+
+| 場面 | 起きること |
+|---|---|
+| 1. リポジトリで最初の issue | すべてダウンロードして共通キャッシュに入れ、`node_modules` を作る |
+| 2. 同じリポジトリの別の issue | 共通キャッシュから取り出し、自分用の `node_modules` を作る |
+| 3. 1 の issue を再開 | ロックファイルが同じなら `setup` を省く |
+| 4. 実行中に AI が `pnpm add` | その issue のロックファイルと `node_modules` だけが変わる。ロックファイルの変更は PR に入る。次の起動でハッシュが変わるので `setup` をやり直す |
+
+### スタックでの書き方
+```yaml
+# Node.js（pnpm）
+setup:
+  - mkdir -p ~/.local/bin && corepack enable --install-directory ~/.local/bin pnpm
+  - pnpm install --frozen-lockfile
+depDirs: ["node_modules", "packages/*/node_modules"]
+lockfiles: ["pnpm-lock.yaml"]
+env: { npm_config_store_dir: /cache/pnpm }
+```
+```yaml
+# PHP（Composer）。書き方の例で、動作は確かめていない
+setup: ["composer install --no-interaction"]
+depDirs: ["vendor"]
+lockfiles: ["composer.lock"]
+env: { COMPOSER_CACHE_DIR: /cache/composer }
+```
+キャッシュの場所はツールごとに違うので、`env` で `/cache` の下を指定する。指定しないと `HOME`（run 専用）に置かれ、issue の間で共有されない。
+`setup` や `test` がリポジトリによって違うときは、`stacks/my-app` のようにリポジトリ用のスタックを作り、`defaultStack` か `stack:` ラベルで選ぶ。
+
+## コンテナの構成
+
+```mermaid
+flowchart LR
+  subgraph Host["ホスト"]
+    CLI["sandbox CLI"]
+    W["runs/issue-1/work<br/>（clone）"]
+    G["runs/issue-1/work/.git"]
+    O["runs/issue-1/out<br/>（マウントしない）"]
+  end
+  subgraph Vol["Docker volume"]
+    D[("依存<br/>run 専用")]
+    H[("HOME<br/>run 専用")]
+    C[("共通キャッシュ<br/>リポジトリ × スタック")]
+  end
+  subgraph Con["コンテナ（ホストの UID）"]
+    CW["/work"]
+    CG["/work/.git"]
+    CD["/work/node_modules"]
+    CH["/home/agent"]
+    CC["/cache"]
+  end
+  W -- 読み書き --> CW
+  G -- "読み取り専用" --> CG
+  D --> CD
+  H --> CH
+  C --> CC
+  CLI -- "docker exec" --> Con
+  CLI -- "status / events" --> O
+  CLI -- "commit / push（未実装）" --> G
+```
+
+| 項目 | 内容 |
+|---|---|
+| イメージ | スタックの `image` に、版を固定した Claude CLI を足した派生イメージを自動で作る（D19）。元のイメージには bash と curl が必要。元のイメージが手元にあれば、更新は確かめない。`~/.local/bin` に PATH を通すので、`setup` で入れたコマンドはそこに置く |
+| ユーザー | ホストの UID:GID（D20）。CLI を root で動かすとエラーにする |
+| 権限 | `--cap-drop ALL`、`--security-opt no-new-privileges`。Docker のソケットは渡さない |
+| API キー | Claude を動かす `docker exec` にだけ、名前で渡す（`-e ANTHROPIC_API_KEY`）。`setup` / `test` / `lint` には渡さない（渡す処理は #15 で使う） |
+| 依存の volume | `depDirs` の 1 か所につき 1 つ。`*` は起動時にホスト側で展開する。末尾はまだ無くてもよいが、親が無いものは対象外。リンクには重ねない |
+| 実行中に増えたパッケージ | その依存は clone 側に置かれ、次の起動から volume になる |
+
+### 名前の付け方
+runId（`issue-1`）はリポジトリが違うと重なる。1 台で複数のオーケストレーターを動かすと、依存が混ざったり、相手のコンテナを消したりするため、`outputDir` の絶対パスのハッシュを識別子にする。
+
+| もの | 名前 |
+|---|---|
+| コンテナ | `asbx-<runId>-<run の識別子>` |
+| 依存 / HOME | `asbx-deps-<run の識別子>-<depDir のハッシュ>` / `asbx-home-<run の識別子>` |
+| 共通キャッシュ | `asbx-cache-<スタック>-<リポジトリとスタックのハッシュ>` |
+
+run のものには `agent-sandbox.run=<run の識別子>` のラベルを付け、後始末の対象を探すのに使う。共通キャッシュには付けない。
+`runsRoot` を移すと識別子が変わり、依存は作り直しになる（前の volume は残る）。
+
+## `.git` を読み取り専用にする理由（D21）
+オーケストレーターと CLI は、ホスト側で `work/` に対して git を実行する。`.git` に書き込めると、コンテナ内の AI が次の経路でコンテナの外に出られる。
+
+```mermaid
+sequenceDiagram
+  participant AI as コンテナ内の AI
+  participant G as work/.git
+  participant H as ホストの git
+  AI->>G: hooks/pre-push にコマンドを書く
+  H->>G: git push
+  G-->>H: hook を実行
+  Note over H: ホストの権限で実行され、<br/>GitHub のトークンも読まれうる
+```
+
+- `.git` を読み取り専用で重ねる。hooks と config への書き込みも、`.git` の差し替えも失敗する
+- 念のため、オーケストレーターの git には `core.hooksPath=/dev/null` と `core.fsmonitor=false` を付ける
+- `.git/config` はコンテナから読める。URL に埋め込まれた認証情報などがあれば `CREDENTIAL_IN_CLONE` で止める（D11）
+
+このため、**コンテナ内の AI はコミットできない**。フェーズごとに、CLI がホスト側でコミットする（#15〜#17 で実装）。そのとき、作業ツリーの中に別の `.git` が作られていないか調べ、あれば失敗にする。hooks を無効にする設定も付ける。
+
+## 実行の流れ
+1. スタック定義を読み、clone を調べる
+2. 同じ run のコンテナが残っていれば消す（CLI が SIGKILL された場合）
+3. 派生イメージを用意する（無ければ作る）
+4. volume を用意し、root の使い捨てコンテナで所有者を合わせる（作った直後の volume は root のもの）
+5. コンテナを 1 つ起動して待機させる
+6. 必要なら `setup` を実行する
+7. 各フェーズを `docker exec` で実行する（未実装。今は `NOT_IMPLEMENTED` で終わる）
+8. 成功・失敗・中断のどれでもコンテナを消す
+
+| エラー | 再試行 | 意味 |
+|---|---|---|
+| `STACK_INVALID` | しない | スタック定義が無いか不正 |
+| `WORKDIR_INVALID` / `CREDENTIAL_IN_CLONE` / `DEP_DIR_INVALID` | しない | clone をコンテナで使えない |
+| `ROOT_USER` | しない | CLI を root で動かしている |
+| `DOCKER_UNAVAILABLE` / `DOCKER_FAILED` | する | Docker の操作に失敗した（イメージの取得・作成を含む） |
+| `SETUP_FAILED` | する | `setup` のコマンドが失敗した |
+
+## 残るリスク
+- 外向きの通信を制限していない（#49）。コンテナ内の AI は、API キーや対象のコードを外に送れ、ホストや LAN のサービスにも届きうる。用途を限り上限を付けたキー（D16）が前提
+- 共通キャッシュは、同じリポジトリで同じスタックの別の issue から改ざんされうる
+- AI が書いたコード（テストや `package.json` のスクリプトなど）を、**ホスト側で実行してはいけない**
+- 強制終了などで残った volume や、使わなくなった共通キャッシュ・派生イメージは、手で消す必要がある（`docker volume ls --filter label=agent-sandbox.kind`）
+
+## 残りの作業
+- run の volume を消す `clean` と、issue のクローズ時のオーケストレーターからの呼び出し（#14）。runId では特定できないので、`outputDir` で指定する
+
+## 参考
+- https://code.claude.com/docs/en/devcontainer （root での制約、自動更新の停止、資格情報の注意）
+- https://code.claude.com/docs/en/setup （インストール方法、対応 OS）

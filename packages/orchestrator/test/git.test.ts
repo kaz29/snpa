@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -31,6 +31,19 @@ function setup() {
 }
 
 describe("GitOps: 回答の反映", () => {
+  it("clone に仕込まれた hook や fsmonitor を実行しない", async () => {
+    const s = setup();
+    const evil = join(s.wd, ".git", "evil");
+    const ran = join(s.wd, "..", "ran");
+    writeFileSync(evil, `#!/bin/sh\necho x >> '${ran}'\n`, { mode: 0o755 });
+    for (const h of ["pre-commit", "commit-msg", "post-commit", "pre-push", "post-checkout"]) copyFileSync(evil, join(s.wd, ".git", "hooks", h));
+    sh(s.wd, "config", "core.fsmonitor", evil);
+    await s.reflect("u1/1");
+    await s.git.push(s.wd, B);
+    await s.git.syncBranch(s.wd, B);
+    assert.equal(existsSync(ran), false);
+  });
+
   it("Reply-Key は完全一致で探す", async () => {
     const s = setup();
     const sha = await s.reflect("u1/1000");

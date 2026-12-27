@@ -157,7 +157,7 @@ issue の取得、`syncBranch`、起動（`launch`）のどれかに失敗した
 | `sandbox.command` / `sandbox.cleanCommand` | — | 廃止。残っていれば起動時にエラー |
 | `sandbox.cleanIntervalMs` | 600000 | 片付けの対象を調べる間隔 |
 | `sandbox.stallTimeoutMs` / `killGraceMs` / `monitorIntervalMs` | 300000 / 10000 / 1000 | |
-| `proposer.command` / `timeoutMs` | （main では必須）/ 300000 | stdin JSON → stdout JSON 配列。`claude -p` を使うなら `src/claude-proposer.ts`（下記「差し替え可能なポート」） |
+| `proposer.command` / `timeoutMs` | （main では必須）/ 300000 | stdin JSON → stdout JSON 配列。同梱のコマンドは `src/proposer/claude.ts` と `src/proposer/copilot.ts`（下記「差し替え可能なポート」） |
 | `labels.*` | `ai:ready` 等 | |
 | `concurrency` | 3 | 同時実行数 |
 | `pollIntervalMs` | 30000 | |
@@ -173,11 +173,28 @@ issue の取得、`syncBranch`、起動（`launch`）のどれかに失敗した
 ## 差し替え可能なポート（`ports.ts`）
 - `Tracker`: `listByLabel` / `getIssue` / `addComment` / `setLabels` / `labeledAt`。実装は `GitHubTracker`（REST。github.com の実 API で確認済み、GHES は未確認）。一覧系（`listByLabel` / `labeledAt` のイベント）は Link ヘッダーの `rel="next"` を辿って全ページ取得する。イベントは古い順なので、1 ページ目だけでは最後に付いた時刻を取れない。100 ページを超えたとき、または API と別オリジンの URL を指されたときは例外にする（トークンを外に送らない）
 - `Proposer`: `propose({ issue, blockers, specText }) → BlockerProposal[]`。実装は `CommandProposer`（外部コマンド）。
-  - 同梱のコマンド `src/claude-proposer.ts` は、ホストの `claude -p` で回答案を作る。認証はホストの `claude` のログイン状態や環境変数に従う（`CLAUDE_CODE_OAUTH_TOKEN` があれば `ANTHROPIC_API_KEY` は渡さない。D16）。`command` の相対パスは `packages/orchestrator`（`pnpm ... start` の実行場所）から見たもの
-  - 引数: `--model <名前>`（任意）、`--timeout-ms <ms>`（既定 240000。`proposer.timeoutMs` より短くする。先に外側で止めると `claude` のプロセスが残る）、`--claude-bin <パス>`（既定 `claude`）
-  - issue と仕様の本文は信頼できない入力なので、ツール・MCP・ユーザー設定を使わせず、空の一時ディレクトリで動かし、GitHub のトークンを環境変数から除く
+  - 同梱のコマンドは 2 つ。どちらもホストの CLI で回答案を作る。`command` の相対パスは `packages/orchestrator`（`pnpm ... start` の実行場所）から見たもの
+
+    | | `src/proposer/claude.ts` | `src/proposer/copilot.ts` |
+    |---|---|---|
+    | 使う CLI | `claude -p` | Copilot CLI（`copilot`） |
+    | 認証 | ホストの `claude` のログイン状態や環境変数。`CLAUDE_CODE_OAUTH_TOKEN` があれば `ANTHROPIC_API_KEY` は渡さない（D16） | 下記「Copilot CLI の認証とモデル」 |
+    | 出力の形 | JSON Schema で指定する | 指示で伝える（指定する機能が見当たらない）。守られる保証は無い |
+    | CLI の場所 | `--claude-bin <パス>`（既定 `claude`） | `--copilot-bin <パス>`（既定 `copilot`） |
+
+  - 共通の引数: `--model <名前>`（任意）、`--timeout-ms <ms>`（既定 240000。`proposer.timeoutMs` より短くする。先に外側で止めると CLI のプロセスが残る）
+  - issue と仕様の本文は信頼できない入力なので、ツール・MCP・ユーザー設定を使わせず、空の一時ディレクトリで動かし、オーケストレーター用の GitHub のトークンを環境変数から除く。Copilot では `COPILOT_HOME` も空の一時ディレクトリにし、ツールを自動で許可する `COPILOT_ALLOW_ALL` も除く
   - 出力に全ブロッカーがちょうど 1 回ずつ無ければ失敗とする。妥当な案を出せないブロッカーは `answer` を空にし、人が埋める
 - `SandboxRunner`: `start(req) → RunHandle`、`stopOrphan(outputDir)`、`clean(outputDir)`。実装は `ProcessRunner`。
+
+### Copilot CLI の認証とモデル
+2026-12-27 に Copilot CLI 1.0.130-12（macOS）で確認した内容と、その版の `copilot help` による。
+
+- `GH_TOKEN` / `GITHUB_TOKEN` は Copilot CLI の認証にも使われる。オーケストレーター用のトークンを使わせないよう除くので、Copilot 用のトークンは `COPILOT_GITHUB_TOKEN` で渡す。使えるのは、「Copilot Requests」の権限を付けた fine-grained PAT など。classic PAT（`ghp_`）は使えない
+- `COPILOT_GITHUB_TOKEN` が無ければ、`copilot login` で保存した認証を使う。`COPILOT_HOME` を空にしても認証は通った。ただし、OS の資格情報ストアを使えず `~/.copilot/` に平文で保存した環境では、読めなくなるはず（未確認）。その場合は `COPILOT_GITHUB_TOKEN` を使う
+- 指定したトークンを確認できないと、`gh` のログインも試す。`COPILOT_GITHUB_TOKEN` を設定しても、期限切れなどのときは `gh` のアカウントで動くことがある
+- 既定のモデルは Claude Sonnet 5.5 だった。別のモデルを使うなら `--model` で指定する。環境変数 `COPILOT_MODEL` でも変わる
+- 質問 2 件の回答案で、約 6 秒、約 1.2 AI クレジットだった
 
 ## テスト
 - `test/unit.test.ts`: 仕様への追記、`approvers` のエラー、旧 state の検出、issue 本文の解釈、spec パスの検証、GitHubTracker（モック fetch、ページング含む）
@@ -189,4 +206,4 @@ issue の取得、`syncBranch`、起動（`launch`）のどれかに失敗した
 - `test/replies.test.ts`（回答の検証）、`test/git.test.ts`（反映コミットの検索と後始末）、`test/reply-script.test.ts`（`scripts/reply.ts`）
 - `test/real/e2e.test.ts`: `e2e.test.ts` と同じ本体を、本物の sandbox CLI で動かす（`pnpm test:real`。Docker が必要。[contract-test.md](contract-test.md)）
 - 偽 CLI は issue タイトルの `[ok|loop|blocked|blocked_empty|cancelled|slow_stop|flaky|crash|fatal|fatal10|stall|hang|loop_blocked|loop_crash]` で挙動を切り替える
-- `test/claude-proposer.test.ts`: `claude -p` のラッパー（偽の `claude`。出力の検証、異常終了、タイムアウト、トークンを渡さないこと）
+- `test/proposer.test.ts`: 回答案を作るコマンド（偽の `claude` と `copilot`。出力の検証、異常終了、タイムアウト、トークンを渡さないこと。`copilot` は、子プロセスと一時ディレクトリが残らないことも）

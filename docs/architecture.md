@@ -17,7 +17,7 @@ flowchart LR
   end
   subgraph Host["ホスト"]
     O[orchestrator<br/>packages/orchestrator]
-    P[proposer<br/>claude -p ラッパー]
+    P[proposer<br/>AI の CLI のラッパー]
     S[sandbox CLI<br/>packages/sandbox]
     FS[(runs/&lt;runId&gt;/<br/>state.json / work / out)]
   end
@@ -43,7 +43,7 @@ flowchart LR
 | common | `packages/common` | 契約スキーマ（zod）、JSON Schema、I/O ヘルパ、フィクスチャ | 実装済み |
 | orchestrator | `packages/orchestrator` | Issue のポーリング、workspace/ブランチ準備、sandbox 起動・監視、結果に応じたラベル遷移、停止の記録と回答による再開 | 実装済み |
 | sandbox CLI | `packages/sandbox` | 1 issue 分の開発フロー実行（コンテナ内 Claude）、push・PR 作成 | 実装済み（[cli-spec.md](cli-spec.md)） |
-| proposer | `packages/orchestrator/src/claude-proposer.ts`（外部コマンド） | ブロッカーへの回答案生成（`claude -p`） | 実装済み |
+| proposer | `packages/orchestrator/src/proposer/`（外部コマンド） | ブロッカーへの回答案生成（`claude -p` か Copilot CLI） | 実装済み |
 
 ## 境界（疎結合の原則）
 オーケストレーターと sandbox は **CLI 境界のみ**で繋がる。互いのコードを import しない。共有するのは `@agent-sandbox/common` の契約だけ。
@@ -98,6 +98,7 @@ packages/
     src/main.ts              エントリポイント（ポーリングループ・シグナル処理）
     src/orchestrator/        本体（orchestrator / runner / git / state / replies / proposal / config / ports / events）
     src/adapters/            GitHubTracker（REST）、CommandProposer
+    src/proposer/            回答案を作るコマンド（claude / copilot）と共通部分
     scripts/fake-sandbox.ts  契約だけ実装した偽 CLI（e2e 用）
     test/                    unit / e2e（実 git・実プロセス）
   sandbox/

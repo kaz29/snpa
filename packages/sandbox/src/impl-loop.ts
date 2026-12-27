@@ -193,7 +193,7 @@ export class ImplLoop {
   }
 
   private commands() {
-    return { testCommand: this.o.stack.test, lintCommand: this.o.stack.lint };
+    return { testCommand: this.o.stack.test, lintCommand: this.o.stack.lint, allowHosts: this.o.stack.allowHosts };
   }
 
   private ask<T>(phase: ImplPhase, output: z.ZodType<T>, extra: Record<string, unknown>): Promise<T> {

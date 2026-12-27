@@ -21,7 +21,7 @@ flowchart LR
   O -- "sandbox.cli" --> A["本物の asbx"]
   subgraph D["本物の Docker"]
     W["作業用コンテナ<br/><b>偽の claude</b>"]
-    P["中継用コンテナ<br/>（起動だけ。通信は来ない）"]
+    P["中継用・出口コンテナ<br/>（起動だけ。通信は来ない）"]
   end
   A --> W
   A --> P
@@ -40,7 +40,7 @@ flowchart LR
   B["テスト用イメージ<br/>node:22.24.0-alpine<br/>＋ 偽の curl / bash<br/>＋ 偽の claude"] -- "本番の Dockerfile<br/>（変更なし）" --> C["偽の bash が<br/>claude を置く"] --> I["派生イメージ<br/>/usr/local/bin/claude"]
 ```
 
-元のイメージは中継用と同じなので、新しい取得は増えない。
+元のイメージは中継用・出口と同じなので、新しい取得は増えない。
 
 | 案 | 本番のコードをどこまで通るか | 判断 |
 |---|---|---|

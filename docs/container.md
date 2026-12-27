@@ -1,7 +1,7 @@
 # コンテナ実行と依存パッケージの置き場所
 
 sandbox CLI が、1 つの run（= issue）のために Docker コンテナをどう用意し、依存パッケージをどこに置くかの設計。
-決定の一覧は [decisions.md](decisions.md)（D10, D11, D16〜D23, D25）、CLI 全体の仕様は [cli-spec.md](cli-spec.md)。
+決定の一覧は [decisions.md](decisions.md)（D10, D11, D16〜D22, D25, D32）、CLI 全体の仕様は [cli-spec.md](cli-spec.md)。
 
 > **状態**: コンテナの起動・停止、依存のインストール、volume の片付け（#14）と、`spec_analysis`（#15）、再開（#16）、実装のループ（#17）、finalize（#18）まで実装済み。
 
@@ -93,6 +93,7 @@ setup:
   - pnpm install --frozen-lockfile
 depDirs: ["node_modules", "packages/*/node_modules"]
 lockfiles: ["pnpm-lock.yaml"]
+allowHosts: ["registry.npmjs.org"]
 env: { npm_config_store_dir: /cache/pnpm }
 ```
 ```yaml
@@ -100,6 +101,7 @@ env: { npm_config_store_dir: /cache/pnpm }
 setup: ["composer install --no-interaction"]
 depDirs: ["vendor"]
 lockfiles: ["composer.lock"]
+allowHosts: ["repo.packagist.org", "api.github.com", "codeload.github.com"]
 env: { COMPOSER_CACHE_DIR: /cache/composer }
 ```
 キャッシュの場所はツールごとに違うので、`env` で `/cache` の下を指定する。指定しないと `HOME`（run 専用）に置かれ、issue の間で共有されない。
@@ -143,7 +145,7 @@ flowchart LR
 | ユーザー | ホストの UID:GID（D20）。CLI を root で動かすとエラーにする |
 | 権限 | `--cap-drop ALL`、`--security-opt no-new-privileges`。Docker のソケットは渡さない |
 | Claude の認証情報 | 選んだ 1 つだけを、中継用コンテナに標準入力で渡す（D25、[impl-loop.md](impl-loop.md)「認証情報の中継」）。作業用コンテナには仮の値だけを渡す |
-| ネットワーク | run 専用のネットワークを作り、作業用と中継用のコンテナをつなぐ。外向きの通信は制限していない（#49） |
+| ネットワーク | run 専用の、外に出られないネットワークに作業用コンテナを置く。外へは、中継用コンテナと、許可した宛先だけにつなぐ出口コンテナを通す（[egress.md](egress.md)） |
 | 依存の volume | `depDirs` の 1 か所につき 1 つ。`*` は起動時にホスト側で展開する。末尾はまだ無くてもよいが、親が無いものは対象外。リンクには重ねない |
 | 実行中に増えたパッケージ | その依存は clone 側に置かれ、次の起動から volume になる |
 
@@ -193,7 +195,7 @@ runId（`issue-1`）はリポジトリが違うと重なる。1 台で複数の�
 
 | もの | 名前 |
 |---|---|
-| 作業用 / 中継用コンテナ | `asbx-<runId>-<run の識別子>` / `asbx-proxy-<run の識別子>` |
+| 作業用 / 中継用 / 出口コンテナ | `asbx-<runId>-<run の識別子>` / `asbx-proxy-<run の識別子>` / `asbx-egress-<run の識別子>` |
 | ネットワーク | `asbx-net-<run の識別子>` |
 | 依存 / HOME | `asbx-deps-<run の識別子>-<depDir のハッシュ>` / `asbx-home-<run の識別子>` |
 | 共通キャッシュ | `asbx-cache-<スタック>-<リポジトリとスタックのハッシュ>` |
@@ -226,8 +228,8 @@ sequenceDiagram
 2. 同じ run のコンテナが残っていれば消す（CLI が SIGKILL された場合）
 3. 派生イメージを用意する（無ければ作る）
 4. volume を用意し、root の使い捨てコンテナで所有者を合わせる（作った直後の volume は root のもの）
-5. run 専用のネットワークを作り、作業用コンテナを起動して待機させる
-6. 必要なら `setup` を実行し、中継用コンテナを起動する
+5. run 専用のネットワークを作り、作業用・中継用・出口コンテナを同時に起動する
+6. 必要なら `setup` を実行する
 7. 各フェーズを `docker exec` で実行する（[impl-loop.md](impl-loop.md)）
 8. 成功・失敗・中断のどれでも、コンテナとネットワークを消す
 9. 中断でなければ、コミットを push する。承認されていれば Draft PR を作る（[finalize.md](finalize.md)）
@@ -238,11 +240,12 @@ sequenceDiagram
 | `WORKDIR_INVALID` / `CREDENTIAL_IN_CLONE` / `DEP_DIR_INVALID` | しない | clone をコンテナで使えない |
 | `ROOT_USER` | しない | CLI を root で動かしている |
 | `DOCKER_UNAVAILABLE` / `DOCKER_FAILED` | する | Docker の操作に失敗した（イメージの取得・作成を含む） |
-| `PROXY_FAILED` | する | 中継用コンテナが起動しない |
+| `DOCKER_UNSUPPORTED` | しない | Docker が 28.0 より古く、外への通信を制限できない |
+| `PROXY_FAILED` | する | 中継用か出口コンテナが起動しない |
 | `SETUP_FAILED` | する | `setup` のコマンドが失敗した |
 
 ## 残るリスク
-- 外向きの通信を制限していない（#49）。コンテナ内の AI は、対象のコードを外に送れ、ホストや LAN のサービスにも届きうる。Claude の認証情報は中継用コンテナにしか無いので送れない
+- 許可した宛先を通して、対象のコードを外に送れる場合がある（[egress.md](egress.md)「残るリスク」）。Claude の認証情報は中継用コンテナにしか無いので送れない
 - 共通キャッシュは、同じリポジトリで同じスタックの別の issue から改ざんされうる
 - run の実行中は、作業用コンテナの中のプログラムが、中継を通して Claude の利用枠を使える
 - AI が書いたコード（テストや `package.json` のスクリプトなど）を、**ホスト側で実行してはいけない**

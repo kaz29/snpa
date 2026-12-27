@@ -38,7 +38,7 @@ describe("loadStack", () => {
   it("省略した項目に既定値を入れる", () => {
     assert.deepEqual(loadStack(stacks({ a: MINIMAL }), "a"), {
       ok: true,
-      stack: { image: "node:22", test: "pnpm test", setup: [], depDirs: [], lockfiles: [], env: {}, prompts: {}, reviewPoints: [] },
+      stack: { image: "node:22", test: "pnpm test", setup: [], depDirs: [], lockfiles: [], allowHosts: [], env: {}, prompts: {}, reviewPoints: [] },
     });
   });
 
@@ -56,6 +56,10 @@ describe("loadStack", () => {
     ["depDirs が .git", `${MINIMAL}depDirs: [".git/hooks"]\n`, /^depDirs\.0: /],
     ["env でトークンを渡す", `${MINIMAL}env: { CLAUDE_CODE_OAUTH_TOKEN: x }\n`, /^env\.CLAUDE_CODE_OAUTH_TOKEN: /],
     ["env で API キーを渡す", `${MINIMAL}env: { ANTHROPIC_API_KEY: x }\n`, /^env\.ANTHROPIC_API_KEY: /],
+    ["env で出口を変える", `${MINIMAL}env: { https_proxy: x }\n`, /^env\.https_proxy: /],
+    ...["https://a.example", "a.example:443", "*.a.example", "localhost", "10.0.0.1", "0x7f.1", "[::1]", "a..example", "a.example."].map(
+      (h) => [`allowHosts が ${h}`, `${MINIMAL}allowHosts: ["${h}"]\n`, /^allowHosts\.0: /] as const,
+    ),
     ["参照先のファイルが無い", `${MINIMAL}prompts: { review: r.md }\nconventions: c.md\n`, /prompts\.review: ファイルがありません.*\nconventions: ファイルがありません/],
   ] as const) {
     it(`不正: ${name}`, () => assert.match(errorsOf(stacks({ a: yaml })), expected));

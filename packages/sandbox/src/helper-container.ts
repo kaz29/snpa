@@ -1,0 +1,83 @@
+import { spawn } from "node:child_process";
+import { dockerOk } from "./docker.js";
+import { RunFailure } from "./flow.js";
+import { ensureImage } from "./image.js";
+
+/** 中継と出口を動かすイメージ。スタックのイメージには Node.js があるとは限らず、中身も信用しない */
+export const HELPER_IMAGE = "node:22.24.0-alpine";
+export const HELPER_PORT = 8080;
+const READY_TIMEOUT_MS = 30_000;
+
+/** 外に出るためのネットワーク。run ごとに作ると、Docker のアドレスの枠（既定で 30 個ほど）を倍の速さで使い切るので、標準のものを共用する */
+const EXTERNAL = "bridge";
+
+export interface HelperOptions {
+  name: string;
+  /** 作業用コンテナがいる、外に出られないネットワーク */
+  network: string;
+  /** run の片付けで消すためのラベル（docker の引数） */
+  labels: string[];
+  signal: AbortSignal;
+  onLine: (line: string) => void;
+}
+
+interface Helper extends HelperOptions {
+  /** 失敗の説明に使う名前 */
+  what: string;
+  /** 内部のネットワークでの名前 */
+  alias: string;
+  /** コンテナの中で動かす ES モジュール */
+  source: string;
+  /** 標準入力の 1 行目に渡す設定。待ち受ける場所（host と port）は足して渡す */
+  config: Record<string, unknown>;
+}
+
+/**
+ * 作業用コンテナと外の間に立つコンテナを起動し、使えるようになるまで待つ。戻り値を呼ぶと止まる（コンテナは run の片付けで消す）。
+ * 設定は標準入力で渡す。引数や環境変数に書くと、ps や docker inspect から見える。
+ */
+export async function startHelper(opts: Helper): Promise<() => void> {
+  const { what, name, network, signal, onLine } = opts;
+  await ensureImage(HELPER_IMAGE, { signal, onLine });
+  signal.throwIfAborted();
+  // 途中で docker コマンドだけを止めると、後からコンテナができて残るので、signal は渡さない
+  await dockerOk(`${what}コンテナの作成`, [
+    "create", "-i", "--init", "--name", name, "--network", EXTERNAL, ...opts.labels,
+    "--user", "65534:65534", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+    "--entrypoint", "node", HELPER_IMAGE, "--input-type=module", "-e", opts.source,
+  ]);
+  await dockerOk(`${what}コンテナのネットワークへの接続`, ["network", "connect", "--alias", opts.alias, network, name]);
+  const child = spawn("docker", ["start", "-ai", name], { stdio: ["pipe", "pipe", "pipe"] });
+  const stop = () => void child.stdin.end();
+  child.stdin.on("error", () => {}); // 先に終わった場合。理由は close で分かる
+  // 内部のネットワークのアドレスだけで待つ。EXTERNAL には無関係のコンテナもいて、すべてで待つと中継を使われる
+  child.stdin.write(`${JSON.stringify({ host: opts.alias, port: HELPER_PORT, ...opts.config })}\n`);
+
+  let output = "";
+  await new Promise<void>((resolve, reject) => {
+    const failed = (why: string) => reject(new RunFailure("PROXY_FAILED", `${what}コンテナを用意できません: ${why}\n${output.slice(-2_000)}`, true));
+    const timer = setTimeout(() => failed(`${READY_TIMEOUT_MS / 1000} 秒以内に起動しませんでした`), READY_TIMEOUT_MS);
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    let ready = false;
+    const receive = (chunk: string) => {
+      if (ready) return chunk.split("\n").filter(Boolean).forEach(onLine);
+      output += chunk;
+      if (!/^ready \d+$/m.test(output)) return;
+      ready = true;
+      settled();
+      resolve();
+    };
+    const settled = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", onAbort);
+    };
+    for (const stream of [child.stdout, child.stderr]) stream.setEncoding("utf8").on("data", receive);
+    child.on("error", (e) => (settled(), failed(e.message)));
+    child.on("close", (code) => (settled(), failed(`終了コード ${code}`))); // 起動した後なら、何も起きない
+  }).catch((e) => {
+    stop();
+    throw e;
+  });
+  return stop;
+}

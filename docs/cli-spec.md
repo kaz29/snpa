@@ -22,6 +22,7 @@
 - `src/spec-analysis.ts`: 仕様分析のプロンプト、結果の形、指示書の読み込み。`src/claude.ts`: コンテナ内の Claude の起動と、失敗の分類
 - `src/impl-loop.ts`: テスト → 実装 → レビューの繰り返しと、テストの実行。`src/impl-prompts.ts`: そのプロンプトと結果の形。`src/findings.ts`: レビューの指摘の保存と判定
 - `src/proxy.ts`: 中継用コンテナの起動。`src/proxy-server.mjs`: その中で動く本体
+- `src/egress.ts`: 出口コンテナの起動。`src/egress-server.mjs`: その中で動く本体。起動の共通部分は `src/helper-container.ts`
 - `src/work-tree.ts`: ホスト側の git の操作（書きかけの退避、コミット、指示書の保護）
 - `src/container.ts`: コンテナと volume の操作、`setup`。`src/image.ts`: 派生イメージ。`src/clean.ts`: 片付け。`src/workspace.ts`: clone の検査と `depDirs` の展開。`src/docker.ts`: `docker` コマンドの実行
 
@@ -144,6 +145,7 @@ test: "pnpm test"
 lint: "pnpm lint"
 depDirs: ["node_modules", "packages/*/node_modules"]  # 専用 volume を重ねるディレクトリ
 lockfiles: ["pnpm-lock.yaml"]        # 変わったら setup をやり直す
+allowHosts: ["registry.npmjs.org"]   # コンテナから通信してよい宛先
 env: { npm_config_store_dir: /cache/pnpm }  # コンテナ全体に渡す環境変数
 prompts:
   spec_analysis: prompts/spec_analysis.md
@@ -160,7 +162,8 @@ reviewPoints: ["セキュリティ", "テストの網羅性", ...]
 - `depDirs` は clone からの相対パス、`prompts` と `conventions` はスタックのディレクトリからの相対パス。`.` と `..` は使えない。
 - `depDirs` の `*` は途中の階層だけに使える（`**` は不可）。
 - `lockfiles` を省略すると、毎回 `setup` を実行する。
-- `env` に秘密情報を書かない。`HOME`・`DISABLE_AUTOUPDATER` と、Claude の認証情報（`CLAUDE_CODE_OAUTH_TOKEN`・`ANTHROPIC_API_KEY`・`ANTHROPIC_AUTH_TOKEN`）は指定できない。
+- `allowHosts` はホスト名だけ。通せるのは HTTPS の 443 番だけで、省略すると Claude の API 以外には通信できない（[egress.md](egress.md)）。
+- `env` に秘密情報を書かない。`HOME`・`DISABLE_AUTOUPDATER` と、Claude の認証情報（`CLAUDE_CODE_OAUTH_TOKEN`・`ANTHROPIC_API_KEY`・`ANTHROPIC_AUTH_TOKEN`）、プロキシの指定（`HTTPS_PROXY` など）は指定できない。
 - `prompts` は省略でき、省略したフェーズは標準のプロンプトを使う。差し替わるのは「進め方」（`spec_analysis` では「挙げるもの・挙げないもの」も）の部分だけで、役割、材料に含まれる指示に従わないこと、出力の決まりは常に付く。
 - `stacks validate` は、`prompts` と `conventions` のファイルがあることも確かめる。不正な定義が 1 つでもあるか、定義が 1 つも無ければ 30、問題なければ 0 で終わる。イメージの有無やコマンドが動くかは確かめない。
 - `stacks list` は不正な定義もその旨を付けて表示し、0 で終わる。

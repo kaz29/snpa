@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { statfsSync } from "node:fs";
 import { basename } from "node:path";
 import { selectAuth } from "./auth.js";
-import { docker } from "./docker.js";
+import { docker, isSupportedDocker, MIN_DOCKER } from "./docker.js";
 import { listStacks, loadStack } from "./stack.js";
 import { resolveIdent } from "./work-tree.js";
 
@@ -99,7 +99,8 @@ async function checkDocker(): Promise<Check> {
   const name = "Docker";
   try {
     const r = await docker(["version", "--format", "{{.Server.Version}} {{.Server.Os}}/{{.Server.Arch}}"], { signal: AbortSignal.timeout(15_000) });
-    return r.code === 0 ? ok(name, r.stdout) : ng(name, `接続できません。Docker を起動してください: ${r.tail.trim()}`);
+    if (r.code !== 0) return ng(name, `接続できません。Docker を起動してください: ${r.tail.trim()}`);
+    return isSupportedDocker(r.stdout) ? ok(name, r.stdout) : ng(name, `${r.stdout} では外への通信を制限できません。${MIN_DOCKER} 以上にしてください`);
   } catch (e) {
     return ng(name, (e as Error).name === "AbortError" ? "応答がありません。Docker を再起動してください" : (e as Error).message);
   }

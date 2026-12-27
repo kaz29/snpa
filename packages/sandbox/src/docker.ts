@@ -22,6 +22,10 @@ export interface DockerResult {
   tail: string;
 }
 
+/** 作業用コンテナから外とホストに届かなくするネットワーク（gateway_mode=isolated）に必要な版 */
+export const MIN_DOCKER = 28;
+export const isSupportedDocker = (serverVersion: string) => Number.parseInt(serverVersion, 10) >= MIN_DOCKER;
+
 const DEFAULT_TAIL_LINES = 20;
 /** これより長い行は途中で切る。改行の無い大量の出力でメモリを使い切らないため */
 const MAX_LINE = 8_192;

@@ -15,7 +15,8 @@ import { FakeProposer, FakeTracker } from "./fakes.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const TSX = resolve(here, "../node_modules/.bin/tsx");
-export const FAKE = resolve(here, "../scripts/fake-sandbox.ts");
+/** 偽 sandbox の起動コマンド。tsx コマンドは、混んでいて SIGTERM への応答が遅れた子を SIGKILL するので、本物の CLI と同じく間に挟まない */
+export const FAKE_CLI = [process.execPath, "--import", import.meta.resolve("tsx"), resolve(here, "../scripts/fake-sandbox.ts")];
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export const sh = (cwd: string, ...a: string[]) => execFileSync("git", a, { cwd, encoding: "utf8" }).trim();
 
@@ -69,7 +70,7 @@ export function setup(over: Record<string, unknown> = {}, opts: { now?: () => Da
   const config = Config.parse({
     repo: { owner: "o", name: "r", cloneUrl: remote, ...opts.repo },
     runsRoot: join(root, "runs"),
-    sandbox: { cli: [TSX, FAKE], stallTimeoutMs: 120_000, killGraceMs: 500, monitorIntervalMs: 50 },
+    sandbox: { cli: FAKE_CLI, stallTimeoutMs: 120_000, killGraceMs: 500, monitorIntervalMs: 50 },
     defaultStack: "node",
     retryBackoffMs: 10,
     maxRetries: 1,

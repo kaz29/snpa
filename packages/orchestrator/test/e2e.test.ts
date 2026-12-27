@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { FAKE, T, TSX, attemptsOf, body, closings, dirOf, lastStop, receiptOf, reply, requestOf, settle, setup, sh, sleep, stateOf } from "./helpers.js";
+import { FAKE_CLI, T, attemptsOf, body, closings, dirOf, lastStop, receiptOf, reply, requestOf, settle, setup, sh, sleep, stateOf } from "./helpers.js";
 
 describe("orchestrator e2e（実git・実プロセス・偽sandbox）", () => {
   it("正常系: ready → 実行 → PR完了で ai:review", T, async () => {
@@ -142,7 +142,7 @@ describe("orchestrator e2e（実git・実プロセス・偽sandbox）", () => {
   it("無応答は強制終了され、再試行上限で ai:failed", T, async () => {
     const s = setup({
       maxRetries: 0,
-      sandbox: { cli: [TSX, FAKE], stallTimeoutMs: 1_500, killGraceMs: 300, monitorIntervalMs: 50 },
+      sandbox: { cli: FAKE_CLI, stallTimeoutMs: 1_500, killGraceMs: 300, monitorIntervalMs: 50 },
     });
     s.tracker.add({ number: 6, title: "[stall]", body, labels: ["ai:ready"] });
     await settle(s.orch);

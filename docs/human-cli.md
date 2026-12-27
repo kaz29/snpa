@@ -3,7 +3,7 @@
 オーケストレーターを使わず、人が手元から 1 つの指示書を実装させるためのコマンドの設計（#19）。
 フローそのものは [impl-loop.md](impl-loop.md) と [finalize.md](finalize.md)、契約は [contract.md](contract.md)。
 
-> **状態: `status` と `doctor` は実装済み。`run --spec` は設計が確定、未実装**。
+> **状態: `status`・`doctor` と、契約の `issue.id` の変更は実装済み。`run --spec` は設計が確定、未実装**。
 
 ## 要点
 1. **人の作業ディレクトリには触らない**。専用の clone を作り、その中で実装する
@@ -105,9 +105,9 @@ flowchart TD
 
 ## 決めること 4: issue が無いこと
 
-今は `issue.id` が必須で、コミットの題名に `(#N)`、PR に `Closes #N` が入る。人用では番号が無い。
+オーケストレーターの run では、コミットの題名に `(#N)`、PR に `Closes #N` が入る。人用では番号が無い。
 
-- 契約の `issue.id` を任意にする。無ければ、`(#N)` と `Closes #N` を書かない
+- 契約の `issue.id` を任意にした。無ければ、`(#N)` と `Closes #N` を書かない
 - `issue.title` には、指示書の最初の `# 見出し` を使う。無ければファイル名
 - 省略を許すだけなので、`schemaVersion` は 1 のまま。オーケストレーターは今までどおり必ず渡す
 - runId を `issue.id` に入れる案は不採用。`Closes #spec-paging-a6d676` のような、意味の無い参照ができる
@@ -189,7 +189,7 @@ run が始まった後は契約のまま（0 / 10 / 20 / 30 / 40 / 130）。始�
 | PR | 内容 | 確認 |
 |---|---|---|
 | 1（実装済み） | `status`、`doctor` の 2 項目 | フィクスチャの `status.*.json` の表示、壊れたファイル、制御文字、古い heartbeat |
-| 2 | 契約の `issue.id` を任意に。コミットと PR の文面 | 番号の有無それぞれの文面。`pnpm test:real` |
+| 2（実装済み） | 契約の `issue.id` を任意に。コミットと PR の文面 | 番号の有無それぞれの文面。`pnpm test:real` |
 | 3 | `run --spec`、実行中の表示 | 実際の git（ローカルの bare リポジトリ）と偽の GitHub API で、具体例 1〜6 |
 
 - `run --spec` の準備は `src/prepare.ts` に置く。オーケストレーターの `git.ts` とは import し合わない（D3）

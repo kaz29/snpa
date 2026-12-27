@@ -1,6 +1,7 @@
 import type { RunRequest } from "@agent-sandbox/common";
 import type { Finding, Findings } from "./findings.js";
 import { RunFailure } from "./flow.js";
+import { issueTitle } from "./work-tree.js";
 
 /* Draft PR の作成（docs/finalize.md） */
 
@@ -109,16 +110,14 @@ function failure(r: Reply): RunFailure {
 export const noChanges = (detail: string) => new RunFailure("NO_CHANGES", `承認されましたが、base との差分がありません: ${detail}`, false);
 
 export function pullRequestText(issue: RunRequest["issue"], review: Findings, commits: string): Pick<PullRequestInput, "title" | "body"> {
-  const suffix = ` (#${issue.id})`;
-  const title = issue.title.replace(/\s+/g, " ").trim().slice(0, TITLE_CHARS) + suffix;
   const should = review.findings.filter((f) => f.severity === "should");
   const sections = [
-    `Closes #${issue.id}`,
+    issue.id !== undefined && `Closes #${issue.id}`,
     `## レビューの要約\n${codeBlock(review.summary)}`,
     should.length > 0 && `## 直すかを人が決める指摘\n${codeBlock(should.map(line).join("\n"))}`,
     `## コミット\n${codeBlock(commits)}`,
   ];
-  return { title, body: sections.filter(Boolean).join("\n\n") + "\n" };
+  return { title: issueTitle(issue, TITLE_CHARS), body: sections.filter(Boolean).join("\n\n") + "\n" };
 }
 
 const line = (f: Finding) => `- ${f.file ? `${f.file}${f.line ? `:${f.line}` : ""}: ` : ""}${f.problem}${f.suggestion ? `\n  案: ${f.suggestion}` : ""}`;

@@ -76,6 +76,13 @@ describe("pullRequestText", () => {
     assert.equal(body, `Closes #12\n\n## レビューの要約\n\`\`\`\`\`text\n${summary}\n\`\`\`\`\`\n\n## 直すかを人が決める指摘\n\`\`\`text\n- a.ts:1: 名前\n  案: 変える\n\`\`\`\n\n## コミット\n\`\`\`text\nabc test: x\n\`\`\`\n`);
   });
 
+  it("issue 番号が無ければ、題名にも本文にも番号を書かない", () => {
+    const { title, body } = pullRequestText({ title: "上限を付ける" }, { loop: 1, summary: "よい", findings: [] }, "abc test: x");
+    assert.equal(title, "上限を付ける");
+    assert.match(body, /^## レビューの要約\n/);
+    assert.doesNotMatch(body, /Closes|#undefined/);
+  });
+
   it("長くても GitHub の上限に収める", () => {
     const long = "あ".repeat(70_000);
     const { title, body } = pullRequestText({ id: "1", title: long }, { loop: 1, summary: long, findings: [{ ...must, severity: "should", problem: long }] }, long);

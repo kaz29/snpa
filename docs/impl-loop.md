@@ -199,6 +199,7 @@ Snpa-Phase: test_impl
 |---|---|---|
 | `BASELINE_TESTS_FAILED` | しない | 実装を始める前から、テストが通らない |
 | `PROXY_FAILED` | する | 中継を用意できない |
+| `SERVICE_FAILED` | する | テストに必要なサービスが起動しないか、テストの間に落ちた（[services.md](services.md)） |
 | `NESTED_GIT` | しない | 作業ツリーの中に別の `.git` がある |
 | `REPO_UNSUPPORTED` | しない | submodule か、Git LFS などの `filter` を使っている |
 | `GIT_IDENT_MISSING` | しない | コミットする人の名前が決まらない |

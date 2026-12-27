@@ -55,7 +55,7 @@ allowHosts:
 
 - 書けるのはホスト名だけ。URL、ポート、IP アドレス、`*` は使えない。省略すると、Claude の API 以外には通信できない
 - Claude の API は書かなくてよい
-- 作業用コンテナには `HTTP_PROXY`、`HTTPS_PROXY`、`NO_PROXY`（大文字と小文字）を渡す。スタックの `env` では変えられない。`localhost` への通信は出口を通らない
+- 作業用コンテナには `HTTP_PROXY`、`HTTPS_PROXY`、`NO_PROXY`（大文字と小文字）を渡す。スタックの `env` では変えられない。`localhost` と、スタックの `services` に書いたサービスへの通信は、出口を通らない
 - `NODE_USE_ENV_PROXY=1` も渡す。Node.js の `fetch` と corepack は、これが無いと出口を使わない。node を起動するたびに警告が stderr に出るので、`stacks/node-pnpm` では `NODE_OPTIONS` で消している。この変数は `env` で変えられる
 
 ### 宛先が足りないとき

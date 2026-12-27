@@ -196,7 +196,8 @@ export class ImplLoop {
   }
 
   private commands() {
-    return { testCommand: this.o.stack.test, lintCommand: this.o.stack.lint, allowHosts: this.o.stack.allowHosts };
+    const { test, lint, allowHosts, services } = this.o.stack;
+    return { testCommand: test, lintCommand: lint, allowHosts, services: Object.entries(services).map(([name, { image }]) => ({ name, image })) };
   }
 
   private ask<T>(phase: ImplPhase, output: z.ZodType<T>, extra: Record<string, unknown>): Promise<T> {
@@ -233,7 +234,9 @@ export class ImplLoop {
     } else {
       for (const name of commands) {
         const command = stack[name]!;
+        if (name === "test") await sandbox.resetServices(); // Claude や前のテストが残したデータで、合否が変わらないようにする
         const r = await sandbox.exec(command, limits);
+        if (name === "test") await sandbox.assertServicesRunning();
         const result = toCheck(command, r, limits.timeoutMs);
         results.push(result);
         log(`${name}: ${result.ok ? "成功" : `失敗（${result.note ?? `終了コード ${r.code}`}）`}: ${command}`);

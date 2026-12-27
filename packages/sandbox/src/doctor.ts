@@ -3,7 +3,7 @@ import { statfsSync } from "node:fs";
 import { basename } from "node:path";
 import { selectAuth } from "./auth.js";
 import { docker, isSupportedDocker, MIN_DOCKER } from "./docker.js";
-import { describeStackErrors, listStacks, loadStack, originLabel, unsupportedReason } from "./stack.js";
+import { describeStackErrors, listStacks, loadStack, originLabel } from "./stack.js";
 import { resolveIdent } from "./work-tree.js";
 
 export interface Check {
@@ -163,13 +163,14 @@ async function checkStacks({ stacksDir, stack }: DoctorOptions, dockerOk: boolea
       const name = `スタック ${n}`;
       const r = loadStack(stacksDir, n);
       if (!r.ok) return ng(name, describeStackErrors(r));
-      const { image } = r.stack;
+      const images = [...new Set([r.stack.image, ...Object.values(r.stack.services).map((s) => s.image)])];
       const label = originLabel(r.source);
-      const unsupported = unsupportedReason(r.stack);
-      if (unsupported) return ng(name, `${label}: ${unsupported}`);
-      if (!dockerOk) return warn(name, `${label}: 定義は正しいです。イメージは、Docker につながらないため確かめていません: ${image}`);
-      const local = (await docker(["image", "inspect", "--format", "{{.Id}}", image])).code === 0;
-      return ok(name, `${label}: ${image}${local ? "" : "（手元に無いので、最初の run で取得します）"}`);
+      if (!dockerOk) return warn(name, `${label}: 定義は正しいです。イメージは、Docker につながらないため確かめていません: ${images.join("、")}`);
+      const details = await Promise.all(images.map(async (image) => {
+        const local = (await docker(["image", "inspect", "--format", "{{.Id}}", image])).code === 0;
+        return `${image}${local ? "" : "（手元に無いので、最初の run で取得します）"}`;
+      }));
+      return ok(name, `${label}: ${details.join("、")}`);
     }),
   );
 }

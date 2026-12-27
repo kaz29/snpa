@@ -214,6 +214,7 @@ runId（`issue-1`）はリポジトリが違うと重なる。1 台で複数の�
 | もの | 名前 |
 |---|---|
 | 作業用 / 中継用 / 出口コンテナ | `snpa-<runId>-<run の識別子>` / `snpa-proxy-<run の識別子>` / `snpa-egress-<run の識別子>` |
+| サービスのコンテナ | `snpa-svc-<run の識別子>-<サービス名>` |
 | ネットワーク | `snpa-net-<run の識別子>` |
 | 依存 / HOME | `snpa-deps-<run の識別子>-<depDir のハッシュ>` / `snpa-home-<run の識別子>` |
 | 共通キャッシュ | `snpa-cache-<スタック>-<リポジトリとスタックのハッシュ>` |
@@ -247,20 +248,21 @@ sequenceDiagram
 3. 派生イメージを用意する（無ければ作る）
 4. volume を用意し、root の使い捨てコンテナで所有者を合わせる（作った直後の volume は root のもの）
 5. run 専用のネットワークを作り、作業用・中継用・出口コンテナを同時に起動する
-6. 必要なら `setup` を実行する
+6. 必要なら `setup` を実行する。`services` があれば、その後に起動する（[services.md](services.md)）
 7. 各フェーズを `docker exec` で実行する（[impl-loop.md](impl-loop.md)）
 8. 成功・失敗・中断のどれでも、コンテナとネットワークを消す
 9. 中断でなければ、コミットを push し、Draft PR を用意する。レビューの前にも、コンテナを動かしたまま同じことをする（[finalize.md](finalize.md)）
 
 | エラー | 再試行 | 意味 |
 |---|---|---|
-| `STACK_INVALID` | しない | スタック定義が無いか不正。`services` がある場合も、起動が未実装の間は含む（#98） |
+| `STACK_INVALID` | しない | スタック定義が無いか不正 |
 | `WORKDIR_INVALID` / `CREDENTIAL_IN_CLONE` / `DEP_DIR_INVALID` | しない | clone をコンテナで使えない |
 | `ROOT_USER` | しない | CLI を root で動かしている |
 | `DOCKER_UNAVAILABLE` / `DOCKER_FAILED` | する | Docker の操作に失敗した（イメージの取得・作成を含む） |
 | `DOCKER_UNSUPPORTED` | しない | Docker が 28.0 より古く、外への通信を制限できない |
 | `PROXY_FAILED` | する | 中継用か出口コンテナが起動しない |
 | `SETUP_FAILED` | する | `setup` のコマンドが失敗した |
+| `SERVICE_FAILED` | する | サービスが起動しないか、CLI のテストの間に落ちた（[services.md](services.md)「失敗したとき」） |
 
 ## 残るリスク
 - 許可した宛先を通して、対象のコードを外に送れる場合がある（[egress.md](egress.md)「残るリスク」）。Claude の認証情報は中継用コンテナにしか無いので送れない
@@ -281,7 +283,7 @@ flowchart LR
   C -- いいえ --> K([残す])
 ```
 
-- `snpa clean --output-dir <dir>` は、その run のコンテナ、ネットワーク、専用 volume（依存、`HOME`）を消す。runId はリポジトリが違うと重なるので、`outputDir` で指定する
+- `snpa clean --output-dir <dir>` は、その run のコンテナ（サービスとそのデータを含む）、ネットワーク、専用 volume（依存、`HOME`）を消す。runId はリポジトリが違うと重なるので、`outputDir` で指定する
 - 共通キャッシュ、派生イメージ、`runs/` のファイルは消さない。オーケストレーターの run は、issue が閉じて 14 日たつとオーケストレーターが消す（[orchestrator.md](orchestrator.md)「`runs/` の保持期間」）
 - 直近 2 分以内に heartbeat があれば、実行中とみなして消さない
 - 片付けた後に issue を開き直しても、依存を入れ直して続けられる。`HOME` に残っていた Claude のセッションは失われる

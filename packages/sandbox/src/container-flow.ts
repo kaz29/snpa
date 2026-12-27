@@ -11,7 +11,7 @@ import { ImplLoop } from "./impl-loop.js";
 import { earlyPullRequestText, ensurePullRequest, noChanges, pullRequestText, selectGitHub, type PullRequestInput } from "./pull-request.js";
 import { createRedactor } from "./redact.js";
 import { checkResolutions, phaseInput, readSpec, renameAnswered, SpecAnalysis, specAnalysisPrompt } from "./spec-analysis.js";
-import { describeStackErrors, loadStack, originLabel } from "./stack.js";
+import { loadStackForRun, originLabel } from "./stack.js";
 import { resolveIdent, WorkTree, type Ident } from "./work-tree.js";
 
 export interface ContainerFlowOptions {
@@ -34,9 +34,7 @@ export interface ContainerFlowOptions {
 export function containerFlow(opts: ContainerFlowOptions): Flow {
   return async (ctx) => {
     const { req, signal } = ctx;
-    const loaded = loadStack(opts.stacksDir, req.stack);
-    if (!loaded.ok) throw new RunFailure("STACK_INVALID", `スタック定義を使えません: ${req.stack}\n${describeStackErrors(loaded)}`, false);
-    const { stack, source, files } = loaded;
+    const { stack, source, files } = loadStackForRun(opts.stacksDir, req.stack);
     const stackFile = (key: keyof typeof files) => (files[key] === undefined ? undefined : readFileSync(files[key], "utf8"));
     const selected = selectAuth(process.env);
     if (!selected) throw new RunFailure("AUTH_MISSING", `Claude の認証情報がありません。${AUTH_ENV.join(" か ")} を設定してください`, false);

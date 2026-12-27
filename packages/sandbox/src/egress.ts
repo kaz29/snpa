@@ -1,14 +1,16 @@
 import { readFileSync } from "node:fs";
 import { HELPER_PORT, startHelper, type HelperOptions } from "./helper-container.js";
+import { PROXY_ALIAS } from "./proxy.js";
 
 /* 作業用コンテナから外への出口（docs/egress.md） */
 
-const ALIAS = "egress-proxy";
+/** run 専用のネットワークの中での名前 */
+export const EGRESS_ALIAS = "egress-proxy";
 export const EGRESS_SOURCE = readFileSync(new URL("./egress-server.mjs", import.meta.url), "utf8");
 
-const URL_ = `http://${ALIAS}:${HELPER_PORT}`;
+const URL_ = `http://${EGRESS_ALIAS}:${HELPER_PORT}`;
 /** 中継と、コンテナの中で起動したサーバーには、出口を通さずにつなぐ */
-const DIRECT = "localhost,127.0.0.1,::1,claude-proxy";
+const DIRECT = `localhost,127.0.0.1,::1,${PROXY_ALIAS}`;
 /** 作業用コンテナ全体に渡す環境変数。守っているのはネットワークで、これは正しい出口を教えるだけ */
 export const EGRESS_ENV: Record<string, string> = {
   HTTP_PROXY: URL_, HTTPS_PROXY: URL_, NO_PROXY: DIRECT,
@@ -23,7 +25,7 @@ export const startEgress = ({ allowHosts, onDenied, ...opts }: HelperOptions & {
   startHelper({
     ...opts,
     what: "外への出口の",
-    alias: ALIAS,
+    alias: EGRESS_ALIAS,
     source: EGRESS_SOURCE,
     config: { allowHosts },
     onLine: (line) => {

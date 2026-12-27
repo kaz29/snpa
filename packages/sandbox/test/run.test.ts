@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { describe, it } from "node:test";
@@ -182,6 +182,17 @@ describe("snpa CLI（実プロセス）", () => {
     const { code, output } = await start(process.execPath, [BIN, "run", "--request", s.requestPath], s.workdir).done;
     assert.equal(code, 30, output);
     assert.deepEqual([s.status().state, s.status().error!.code], ["failed", "STACK_INVALID"]);
+  });
+
+  it("services のあるスタックは未対応なので、再試行しない失敗で終わる", async () => {
+    const s = setup({ stack: "db" });
+    const stacksDir = mkdtempSync(join(tmpdir(), "stacks-"));
+    mkdirSync(join(stacksDir, "db"));
+    writeFileSync(join(stacksDir, "db", "stack.yaml"), "image: x\ntest: y\nservices: { mysql: { image: x, ready: y } }\n");
+    const { code, output } = await start(process.execPath, [BIN, "run", "--request", s.requestPath, "--stacks-dir", stacksDir], s.workdir).done;
+    assert.equal(code, 30, output);
+    assert.equal(s.status().error!.code, "STACK_INVALID");
+    assert.match(s.status().error!.message, /services（mysql）の起動は未対応/);
   });
 
   it("request が不正なら理由を表示し、何も書かずに 30 で終わる", async () => {

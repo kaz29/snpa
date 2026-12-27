@@ -5,7 +5,7 @@ import { CREDENTIAL_URL, RunId, RunRequest, readStatus, SCHEMA_VERSION, type Sta
 import { AUTH_ENV, selectAuth } from "./auth.js";
 import { forgetSetup } from "./container.js";
 import { RunFailure } from "./flow.js";
-import { describeStackErrors, loadStack } from "./stack.js";
+import { loadStackForRun } from "./stack.js";
 import { isAlive } from "./status.js";
 import { hostGit, issueTitle, resolveIdent, WorkTree, type Ident } from "./work-tree.js";
 
@@ -51,8 +51,7 @@ const sameText = (a: string | null, b: string | null) => a?.replaceAll("\r\n", "
 export async function prepareRun(o: SpecRunOptions): Promise<Prepared> {
   const env = o.env ?? process.env;
   const spec = await locateSpec(o.spec);
-  const stack = loadStack(o.stacksDir, o.stack);
-  if (!stack.ok) throw fatal("STACK_INVALID", `スタック定義を使えません: ${o.stack}\n${describeStackErrors(stack)}`);
+  loadStackForRun(o.stacksDir, o.stack);
   if (!selectAuth(env)) throw fatal("AUTH_MISSING", `Claude の認証情報がありません。${AUTH_ENV.join(" か ")} を設定してください`);
   if (!env.GITHUB_TOKEN) throw fatal("GITHUB_NOT_CONFIGURED", "環境変数 GITHUB_TOKEN がありません。gh を使っているなら、export GITHUB_TOKEN=$(gh auth token) で設定できます");
   const ident = await resolveIdent(spec.repoRoot, env);

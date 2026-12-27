@@ -70,6 +70,8 @@ flowchart LR
 
 例: `許可していない宛先への通信を断りました: github.com:443（必要なら、stack.yaml の allowHosts に足してください。…）`
 
+`extends` で継承しているスタックでは、`allowHosts` を書くと継承元の宛先が置き換わる。足すときは、継承元の宛先も書き写す（[cli-spec.md](cli-spec.md)「継承」）。
+
 実装中の Claude には、使える宛先を `allowHosts` として渡し、足りなければ不明点として挙げさせる。
 
 プロキシの環境変数を見ないプログラムは、名前解決の失敗（`EAI_AGAIN`、`Could not resolve host` など）になり、断った記録は残らない。そのプログラムの設定で `http://egress-proxy:8080` を指定する。

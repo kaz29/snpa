@@ -36,8 +36,8 @@ export function containerFlow(opts: ContainerFlowOptions): Flow {
     const { req, signal } = ctx;
     const loaded = loadStack(opts.stacksDir, req.stack);
     if (!loaded.ok) throw new RunFailure("STACK_INVALID", `スタック定義を使えません: ${req.stack}\n${describeStackErrors(loaded)}`, false);
-    const { stack, source } = loaded;
-    const stackFile = (path?: string) => (path === undefined ? undefined : readFileSync(join(source.dir, path), "utf8"));
+    const { stack, source, files } = loaded;
+    const stackFile = (key: keyof typeof files) => (files[key] === undefined ? undefined : readFileSync(files[key], "utf8"));
     const selected = selectAuth(process.env);
     if (!selected) throw new RunFailure("AUTH_MISSING", `Claude の認証情報がありません。${AUTH_ENV.join(" か ")} を設定してください`, false);
     const auth = selected;
@@ -153,18 +153,18 @@ export function containerFlow(opts: ContainerFlowOptions): Flow {
       const sandbox = await Sandbox.start({ req, stack, auth, signal, onLine: opts.onLine, log, warn, prepareImage: opts.prepareImage });
       try {
         log("コンテナの準備ができました");
-        const conventions = stackFile(stack.conventions);
+        const conventions = stackFile("conventions");
         const loop = new ImplLoop({
           ctx, sandbox, tree, stack, auth, specText, conventions, protect, log, warn,
           onImplemented: () => shareProgress([]), // 待たせないよう、やり直さない。後で push する機会がある
-          prompt: (phase) => stackFile(stack.prompts[phase]),
+          prompt: (phase) => stackFile(`prompts.${phase}`),
           claudeTimeoutMs: opts.claudeTimeoutMs, commandTimeoutMs: opts.commandTimeoutMs,
         });
         await loop.prepare();
         if (req.loopStart === 0) {
           const { blockers } = await ctx.phase("spec_analysis", () =>
             askClaude(sandbox, {
-              systemPrompt: specAnalysisPrompt(stackFile(stack.prompts.spec_analysis)),
+              systemPrompt: specAnalysisPrompt(stackFile("prompts.spec_analysis")),
               input: phaseInput(req, specText, conventions),
               output: SpecAnalysis,
               access: "read",

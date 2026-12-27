@@ -14,7 +14,7 @@
 - `src/run.ts`（`executeRun`）: 実行の枠。status / events / heartbeat / 終了コードを一手に書く
 - `src/flow.ts`: フローの型。フェーズの実装は `FlowContext`（`phase` / `update` / `emit` / `signal`）だけを通して報告し、結果を返すか `RunFailure` を投げる
 - `src/redact.ts`: 秘密情報の除去
-- `src/stack.ts`: スタック定義のスキーマと読み込み（`stacks list` / `stacks validate`）
+- `src/stack.ts`: スタック定義のスキーマと読み込み（`stacks list` / `stacks validate` / `stacks show`）
 - `src/doctor.ts`: 前提の点検
 - `src/prepare.ts`: `run --spec` の準備（前提の確認、専用の clone、指示書のコミット、`request.json`）
 - `src/status.ts`: `status.json` と実行中のイベントの人向けの表示と、実行中かどうかの判定
@@ -36,6 +36,7 @@
 | `run --spec <path> --stack <name> [--max-loops N]` | 人用（実装済み）。専用の clone を用意し、内部で request を組み立てて、`run --request` と同じ処理を通る。もう一度実行すると続きから動く。ほかの引数と動きは [human-cli.md](human-cli.md) |
 | `status <dir>` | run の状態を人向けに表示する（実装済み）。`outputDir` か、その親を指定する。読めれば run の状態によらず 0、読めなければ 30。[human-cli.md](human-cli.md)「表示」 |
 | `stacks list` / `stacks validate [name]` | スタック定義の一覧・検証（実装済み）。利用者のものと同梱のものを、出所を付けて表示する。`--stacks-dir <dir>` で利用者の置き場を変えられる（`run` と `doctor` も同じ）。[置き場所](#置き場所) |
+| `stacks show <name>` | 継承後のスタック定義を、項目ごとの出所を付けて表示する（実装済み）。[継承](#継承extends) |
 | `clean --output-dir <dir>` | run のコンテナと専用 volume を消す（実装済み）。共通キャッシュは残す。成功と「何も無い」は 0、実行中や Docker の失敗は 10、引数の誤りは 30。`--stacks-dir` は受け取って無視する（`sandbox.cli` に書くと `run` と同じく付くため）。[container.md](container.md)「片付け」 |
 | `doctor [--stack <name>]` | 前提の点検（実装済み）。Node.js（Volta などの shim を経由していないか）、ユーザー、git とコミットする人の名前、Docker、Claude と GitHub の認証、ディスク、スタック定義。何も変更しない。NG が 1 つでもあれば 30。API キーはモデルの一覧の取得で確かめる（料金はかからない）。トークンは有無だけを見る |
 
@@ -181,12 +182,56 @@ flowchart TD
 | `--stacks-dir` で指定した場所が無い | エラー。同梱にある名前でも動かさない |
 
 - どちらを使ったかは、`stacks list`、`stacks validate`、`doctor`、run のログに出る。run のログにはパスも出る。
-- `prompts` と `conventions` のファイルは、使うことになった定義のディレクトリから読む。
+- `prompts` と `conventions` のファイルは、それを書いた定義のディレクトリから読む。
 - 名前を省いた `stacks validate` と `doctor` は、両方の置き場を見る。上書きされて使われない同梱の定義は見ない。
+
+### 継承（`extends`）
+同梱のスタックの一部だけを変えたいときは、`extends` に継承元を書き、変える項目だけを書く。
+
+```yaml
+# ~/.snpa/stacks/my-app/stack.yaml
+extends: node-pnpm
+test: pnpm test:unit
+lint: null                    # 外す
+env: { NODE_OPTIONS: null }   # キーごとに外す
+```
+
+```mermaid
+flowchart LR
+  B["同梱の node-pnpm"] --> M["重ねる"]
+  U["利用者の my-app<br/>（書いた項目だけ）"] -- 優先 --> M
+  M --> D["省略した項目に<br/>既定値を入れる"] --> V["検証"] --> R([使う定義])
+```
+
+| 項目 | 書いたとき | 外し方 |
+|---|---|---|
+| `image`、`test` | 置き換える | 外せない |
+| `lint`、`conventions` | 置き換える | `null` |
+| `setup`、`depDirs`、`lockfiles`、`allowHosts`、`reviewPoints` | **丸ごと置き換える。継承元とは結合しない** | `[]` |
+| `env`、`prompts` | キー単位で上書きする | キーの値を `null` |
+
+- 継承元にできるのは同梱のスタックだけで、1 段だけ。利用者が同名のスタックを持っていても、`extends` は同梱のものを指す。そのため、利用者の `node-pnpm` に `extends: node-pnpm` と書ける。
+- `allowHosts` に宛先を 1 つ足すときは、継承元の宛先も書き写す。書かないと、継承元の宛先には通信できなくなる。
+- YAML では、値を書かない `lint:` も `null` になり、外したことになる。`null` を使えるのは `extends` があるときだけ。
+- `prompts` と `conventions` のファイルは、継承した値なら継承元のディレクトリから、自分で書いた値なら自分のディレクトリから読む。
+
+継承後の定義は `snpa stacks show <name>` で確かめる。出力は YAML で、各項目の出所をコメントで付ける（利用者 / 継承元 / 既定値 / 外したもの。同梱のスタックなら同梱）。ほかの場所に写して使うときは、`prompts` と `conventions` のファイルも写す。定義が不正なら 30。
+
+```yaml
+# my-app: 利用者（node-pnpm を継承） /home/me/.snpa/stacks/my-app
+# 継承元: 同梱 /opt/snpa/stacks/node-pnpm
+image: node:22-bookworm # 継承元
+test: pnpm test:unit # 利用者
+# lint: 利用者が外した
+env:
+  CI: "true" # 継承元
+  # NODE_OPTIONS: 利用者が外した
+```
+（一部を省略）
 
 ### 項目
 
-- 必須は `image` と `test`。知らない項目はエラーにする。
+- 必須は `image` と `test`（`extends` があれば省略できる）。知らない項目はエラーにする。
 - スタック名は英数字で始まり、`[A-Za-z0-9._-]` だけを使える。
 - `depDirs` は clone からの相対パス、`prompts` と `conventions` はスタックのディレクトリからの相対パス。`.` と `..` は使えない。
 - `depDirs` の `*` は途中の階層だけに使える（`**` は不可）。

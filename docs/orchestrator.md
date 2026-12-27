@@ -123,10 +123,32 @@ JSON の破損・スキーマ不一致・読み取り失敗は「state なし」
 
 ## 着手（dispatchReady）
 1. `running` / 再試行待ちにある run、`ai:blocked` 併記の issue は除外。GitHub の一覧は反映が数秒遅れるので（実測で 3〜6 秒）、`getIssue` で取り直し、閉じているか `ai:ready` がもう無ければ着手しない。取得に失敗した issue は次の tick でやり直す
-2. 事前点検（規則ベース）: spec 行・stack が無い、または spec パスが不正（上記）なら `needs_human` の停止。`blocked by #N` が open ならスキップ（ラベルは ready のまま）
+2. 事前点検（規則だけ。下記「事前点検の範囲」）: spec 行・stack が無い、または spec パスが不正（上記）なら `needs_human` の停止。`blocked by #N` が open ならスキップ（ラベルは ready のまま）
 3. `GitOps.prepareWorkspace`: clone → fetch → 作業ブランチをリモートから再利用 or base から作って push
 4. 既存 state があれば（= 人が付け直した。読めない場合は 3 の前に needs-human）`syncBranch` で人の push を取り込み、`retries`・`round`・`loopStart` を 0 に戻して **resume**。無ければ `branch_created` を記録して **new**。未解決の停止があれば `restarted` で閉じる
 5. `prepareRun` で state を用意し、1 回で保存する。続けて `launch` がラベルを `ai:running` にし、`RunRequest` を組み立てて `ProcessRunner.start`。ラベルの更新に失敗しても起動する
+
+### 事前点検の範囲
+着手前は、issue の本文とラベルだけで分かることを規則で点検する。指示書の内容の不足や不明点は、sandbox の `spec_analysis` がコードと照らして見つける。着手前の AI による点検は作らない（D35）。
+
+```mermaid
+flowchart LR
+  R(["ai:ready"]) --> P{"事前点検<br/>（規則）"}
+  P -- "spec 行・stack が無い<br/>spec パスが不正" --> H(["needs_human の停止"])
+  P -- "依存する issue が open" --> W(["着手せずに待つ"])
+  P -- OK --> S["sandbox を起動<br/>コンテナの準備、既存のテストの確認"]
+  S --> A{"spec_analysis<br/>（AI）"}
+  A -- "内容に不明点あり" --> B(["blocked の停止と回答案"])
+  A -- なし --> I["実装のループ"]
+```
+
+| 例 | 見つけるところ |
+|---|---|
+| 本文に `spec:` の行が無い | 事前点検 |
+| `spec: ../other/spec.md` | 事前点検 |
+| `spec:` のファイルがリポジトリに無い、空 | sandbox の起動直後（`SPEC_INVALID`） |
+| 「大きいファイルは拒否する」とあるが、上限が書かれていない | `spec_analysis` |
+| 指示書が前提とする API が、コードに無い | `spec_analysis` |
 
 ## 終了時の振り分け（handleExit）
 状態の決定: 無応答で止めた → `failed`。`status.json` が `running` 以外 → その state。それ以外 → `stateFromExitCode`。

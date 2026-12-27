@@ -257,7 +257,6 @@ export type RunEvent = z.infer<typeof RunEvent>;
 
 export const OrchestratorEvent = z.discriminatedUnion("type", [
   z.object({ ...EventBase, type: z.literal("branch_created"), branch: z.string(), baseSha: Sha }),
-  z.object({ ...EventBase, type: z.literal("preflight_blocked"), blockerIds: z.array(z.string()).min(1) }),
   /* 人とのやり取り（docs/human-loop.md）。stopId / replyId は stops/ / replies/ の連番 */
   z.object({
     ...EventBase,

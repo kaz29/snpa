@@ -105,7 +105,6 @@ CLI が追記する 1 行 1 JSON。共通項目 `schemaVersion, runId, seq, ts`�
 | type | 追加項目 | 発生タイミング |
 |---|---|---|
 | `branch_created` | `branch`, `baseSha` | 新規着手時 |
-| `preflight_blocked` | `blockerIds[]` | 事前点検で止めたとき（※現状未使用） |
 | `stop_recorded` | `stopId`, `kind` | 停止を `stops/` に記録 |
 | `draft_written` | `stopId`, `round` | 回答案を書いた（`round` は往復の回数） |
 | `draft_failed` | `stopId`, `message` | 回答案の作成に失敗（停止は残る） |

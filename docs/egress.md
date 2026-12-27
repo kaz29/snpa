@@ -90,5 +90,6 @@ flowchart LR
 | `stacks/node-pnpm` で corepack、`pnpm install`、`pnpm add` | 通る |
 | 許可していない宛先への curl、git、Node.js の `fetch` | 断られ、宛先が記録される |
 | Claude CLI 2.1.358 から、中継を通した本物の API | 届く（仮のトークンなので 401） |
+| 本物の Claude（`claude-sonnet-5-6`）と GitHub での `asbx run --spec`。npm パッケージを 1 つ追加する指示書 | 約 54 秒で Draft PR まで成功。断られた通信は 0 件。API 料金に換算して約 $0.15 |
 
-本物の認証情報での run 全体は、この変更の後にはまだ確かめていない。Linux は CI のテストで確かめる。
+本物での run には、`stacks/node-pnpm` をもとに、`package.json` の無いリポジトリから始められるようにした一時的なスタックを使った。許可した宛先は `registry.npmjs.org` だけ。Linux では、CI のテストが通ることを確かめた（偽の Claude を使用）。

@@ -538,6 +538,7 @@ export class Orchestrator {
             `レビューループの上限（${this.cfg.maxLoops}回）に達しました。人の判断が必要です。`,
             rv ? `- 最後のレビュー: ${rv.verdict} / 未解消の指摘 ${rv.openFindings}件\n- 要約: ${rv.summary}` : "",
             `- ブランチ: \`${state.branch}\``,
+            status?.pr ? `- PR: ${status.pr.url}` : "",
           ]
             .filter(Boolean)
             .join("\n"),

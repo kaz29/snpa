@@ -39,6 +39,8 @@ export interface ImplLoopOptions {
   protect: string[];
   log: (message: string) => void;
   warn: (message: string) => void;
+  /** 実装がテストと lint を通り、レビューを始める前に呼ぶ */
+  onImplemented: () => Promise<void>;
   /** Claude とコマンドの 1 回の実行を打ち切る時間 */
   claudeTimeoutMs?: number;
   commandTimeoutMs?: number;
@@ -100,6 +102,7 @@ export class ImplLoop {
         this.recordFailure(loop, failed);
         continue;
       }
+      await this.o.onImplemented();
       const review = await ctx.phase("review", () => this.review(loop, loop === 1 && !hadImpl && tests.checks.every((c) => c.ok)));
       if (review.blockers.length > 0) return blocked(review.blockers);
       if (review.approved) return { state: "approved", review: this.previous! };

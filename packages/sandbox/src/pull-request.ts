@@ -24,12 +24,19 @@ export function selectGitHub(req: RunRequest, env: NodeJS.ProcessEnv): GitHubAcc
   return { ...req.github!, token: env.GITHUB_TOKEN! };
 }
 
+/** 承認の前に開いた PR の本文に置く行。承認されたら、この行だけをレビューの結果に置き換える。人が Web で編集すると改行が変わるので、1 行にする */
+const PENDING = "実装中です。レビューで承認されると、この行がレビューの結果に変わります。<!-- snpa:pending -->";
+
 export interface PullRequestInput {
   title: string;
   body: string;
+  /** 開いている PR に PENDING の行があれば、これに置き換える */
+  details?: string;
   branch: string;
   baseBranch: string;
   draft: boolean;
+  /** リポジトリが Draft に対応していなければ、普通の PR を作らずに失敗する */
+  draftOnly?: boolean;
 }
 
 export interface PullRequest {
@@ -41,21 +48,32 @@ interface GhPull {
   number: number;
   html_url: string;
   head: { ref: string };
+  body: string | null;
 }
 
-/** 作業ブランチの開いている PR があれば、内容を変えずにそれを返す。無ければ作る。 */
+/** 作業ブランチの開いている PR があれば、それを返す。変えるのは PENDING の行だけ。無ければ作る。 */
 export async function ensurePullRequest(gh: GitHubAccess, input: PullRequestInput, signal: AbortSignal, warn: (message: string) => void): Promise<PullRequest & { created: boolean }> {
-  const { branch, baseBranch: base, title, body, draft } = input;
+  const { branch, baseBranch: base, title, body, details, draft, draftOnly } = input;
   const path = `/repos/${encodeURIComponent(gh.owner)}/${encodeURIComponent(gh.repo)}/pulls`;
   const query = new URLSearchParams({ state: "open", head: `${gh.owner}:${branch}` });
   const found = await call(gh, "GET", `${path}?${query}`, undefined, signal);
   if (!found.ok) throw failure(found);
   const open = (found.json as GhPull[]).find((p) => p.head.ref === branch);
-  if (open) return { number: open.number, url: open.html_url, created: false };
+  if (open) {
+    if (details !== undefined && open.body?.includes(PENDING)) {
+      const filled = await call(gh, "PATCH", `${path}/${open.number}`, { body: open.body.replace(PENDING, () => details) }, signal);
+      if (!filled.ok) {
+        const e = failure(filled);
+        if (e.retryable) throw e;
+        warn(`PR の本文にレビューの結果を書けません: ${e.message}`); // 実装は PR にあるので、失敗にはしない
+      }
+    }
+    return { number: open.number, url: open.html_url, created: false };
+  }
 
   const create = (asDraft: boolean) => call(gh, "POST", path, { title, body, head: branch, base, draft: asDraft }, signal);
   let res = await create(draft);
-  if (draft && res.status === 422 && /draft pull requests are not supported/i.test(res.text)) {
+  if (draft && !draftOnly && res.status === 422 && /draft pull requests are not supported/i.test(res.text)) {
     warn("リポジトリが Draft に対応していないので、普通の PR を作ります");
     res = await create(false);
   }
@@ -111,15 +129,22 @@ function failure(r: Reply): RunFailure {
 
 export const noChanges = (detail: string) => new RunFailure("NO_CHANGES", `承認されましたが、base との差分がありません: ${detail}`, false);
 
-export function pullRequestText(issue: RunRequest["issue"], review: Findings, commits: string): Pick<PullRequestInput, "title" | "body"> {
+const pullRequestBody = ({ id }: RunRequest["issue"], details: string) => [id !== undefined && `Closes #${id}`, details].filter(Boolean).join("\n\n") + "\n";
+
+/** 承認の前に開く PR の題名と本文 */
+export const earlyPullRequestText = (issue: RunRequest["issue"]): Pick<PullRequestInput, "title" | "body"> => ({
+  title: issueTitle(issue, TITLE_CHARS),
+  body: pullRequestBody(issue, PENDING),
+});
+
+export function pullRequestText(issue: RunRequest["issue"], review: Findings, commits: string): Pick<PullRequestInput, "title" | "body" | "details"> {
   const should = review.findings.filter((f) => f.severity === "should");
-  const sections = [
-    issue.id !== undefined && `Closes #${issue.id}`,
+  const details = [
     `## レビューの要約\n${codeBlock(review.summary)}`,
     should.length > 0 && `## 直すかを人が決める指摘\n${codeBlock(should.map(line).join("\n"))}`,
     `## コミット\n${codeBlock(commits)}`,
-  ];
-  return { title: issueTitle(issue, TITLE_CHARS), body: sections.filter(Boolean).join("\n\n") + "\n" };
+  ].filter(Boolean).join("\n\n");
+  return { title: issueTitle(issue, TITLE_CHARS), body: pullRequestBody(issue, details), details };
 }
 
 const line = (f: Finding) => `- ${f.file ? `${f.file}${f.line ? `:${f.line}` : ""}: ` : ""}${f.problem}${f.suggestion ? `\n  案: ${f.suggestion}` : ""}`;

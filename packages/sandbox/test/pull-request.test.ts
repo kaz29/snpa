@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { RunRequest } from "@snpa/common";
 import type { RunFailure } from "../src/flow.js";
-import { ensurePullRequest, pullRequestText, selectGitHub } from "../src/pull-request.js";
+import { earlyPullRequestText, ensurePullRequest, pullRequestText, selectGitHub, type PullRequestInput } from "../src/pull-request.js";
 import { startFakeGitHub, type FakeGitHub } from "./fake-github.js";
 
 const input = { title: "題名 (#1)", body: "本文", branch: "ai/issue-1", baseBranch: "develop", draft: true };
@@ -18,8 +18,8 @@ describe("ensurePullRequest", () => {
   let github: FakeGitHub;
   before(async () => { github = await startFakeGitHub(); });
   after(() => github.close());
-  const ensure = (repo: string, warnings: string[] = []) =>
-    ensurePullRequest({ owner: "o", repo, apiBase: `${github.apiBase}/`, token: "tok" }, input, signal, (m) => warnings.push(m));
+  const ensure = (repo: string, warnings: string[] = [], over: Partial<PullRequestInput> = {}) =>
+    ensurePullRequest({ owner: "o", repo, apiBase: `${github.apiBase}/`, token: "tok" }, { ...input, ...over }, signal, (m) => warnings.push(m));
 
   it("無ければ Draft で作り、開いていれば内容を変えずに使い回す。閉じた PR は使わない", async () => {
     const first = await ensure("a");
@@ -39,6 +39,36 @@ describe("ensurePullRequest", () => {
     const warnings: string[] = [];
     assert.equal((await ensure("b", warnings)).created, true);
     assert.deepEqual([github.pulls("b")[0]!.draft, warnings.length], [false, 1]);
+  });
+
+  it("承認の前に開いた PR は、承認されたら仮の行だけを置き換える。人が直したところは残す", async () => {
+    const issue = { id: "1", title: "題名" };
+    const early = earlyPullRequestText(issue);
+    assert.match(early.body, /^Closes #1\n\n実装中です。[^\n]*\n$/);
+    const final = pullRequestText(issue, { loop: 1, summary: "$& よい", findings: [] }, "abc feat: x");
+    const first = await ensure("d", [], early);
+    const pull = github.pulls("d")[0]!;
+    await ensure("d", [], early);
+    assert.equal(pull.body, early.body, "承認の前は変えない");
+    pull.title = "人の題名";
+    pull.body = `人のメモ\r\n${early.body.replaceAll("\n", "\r\n")}`;
+    assert.deepEqual(await ensure("d", [], final), { ...first, created: false });
+    assert.deepEqual([pull.title, pull.body], ["人の題名", `人のメモ\r\nCloses #1\r\n\r\n${final.details}\r\n`]);
+    await ensure("d", [], pullRequestText(issue, { loop: 1, summary: "2 回目", findings: [] }, ""));
+    assert.doesNotMatch(pull.body, /2 回目/);
+
+    pull.body = early.body;
+    github.fail("PATCH", "d", { status: 502, message: "落ちている" }, { status: 422, message: "body is too long" });
+    await assert.rejects(ensure("d", [], final), failsWith("PR_FAILED", true));
+    const warnings: string[] = [];
+    await ensure("d", warnings, final);
+    assert.deepEqual([pull.body, warnings.length], [early.body, 1], "直らない失敗なら、警告して続ける");
+  });
+
+  it("承認の前は、Draft に対応していなければ PR を作らない", async () => {
+    github.fail("POST", "e", { status: 422, message: "Draft pull requests are not supported in this repository." });
+    await assert.rejects(ensure("e", [], { draftOnly: true }), failsWith("PR_FAILED", false));
+    assert.equal(github.pulls("e").length, 0);
   });
 
   it("5xx・回数の制限・通信の失敗だけを、再試行できる失敗にする", async () => {

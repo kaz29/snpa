@@ -8,7 +8,7 @@ import { clearApproval, loadApproval, saveApproval, toReview, type Approval } fr
 import { RunFailure, type Flow, type Outcome } from "./flow.js";
 import type { PrepareImage } from "./image.js";
 import { ImplLoop } from "./impl-loop.js";
-import { ensurePullRequest, noChanges, pullRequestText, selectGitHub } from "./pull-request.js";
+import { earlyPullRequestText, ensurePullRequest, noChanges, pullRequestText, selectGitHub, type PullRequestInput } from "./pull-request.js";
 import { createRedactor } from "./redact.js";
 import { checkResolutions, phaseInput, readSpec, renameAnswered, SpecAnalysis, specAnalysisPrompt } from "./spec-analysis.js";
 import { loadStack } from "./stack.js";
@@ -57,8 +57,8 @@ export function containerFlow(opts: ContainerFlowOptions): Flow {
     checkResolutions(req, specText, warn);
     const protect = await tree.specFiles(req.specPath);
     /** 通信の失敗は、間を空けてやり直す */
-    const push = async () => {
-      for (const wait of [...(opts.pushRetryMs ?? [5_000, 20_000]), null]) {
+    const push = async (waits = opts.pushRetryMs ?? [5_000, 20_000]) => {
+      for (const wait of [...waits, null]) {
         try {
           const { sha, pushed } = await tree.push(req.git.branch, signal);
           ctx.update({ pushedSha: sha });
@@ -72,6 +72,8 @@ export function containerFlow(opts: ContainerFlowOptions): Flow {
         }
       }
     };
+    /** この起動で、承認の前の Draft PR を用意したか */
+    let opened = false;
     const approved = await approvedBefore();
     if (approved) {
       log("この内容は承認済みなので、push から続けます");
@@ -83,11 +85,11 @@ export function containerFlow(opts: ContainerFlowOptions): Flow {
       // 退避できなくても結果は変えない。次の起動でやり直す
       await stash().catch((e: Error) => warn(`書きかけを退避できません: ${e.message}`));
     }).catch(async (e) => {
-      await pushQuietly();
+      await shareProgress();
       throw e;
     });
     if (result.state !== "approved") {
-      await pushQuietly();
+      await shareProgress();
       return result;
     }
     return finalize(result.approval);
@@ -110,18 +112,39 @@ export function containerFlow(opts: ContainerFlowOptions): Flow {
         const { baseSha, baseBranch, branch, draftPr: draft } = req.git;
         if ((await tree.diffSince(baseSha, 1)).files.length === 0) throw noChanges(`${baseSha}...${branch}`);
         const text = createRedactor()(pullRequestText(req.issue, review, await tree.commitList(baseSha)));
-        const { number, url, created } = await ensurePullRequest(github, { ...text, branch, baseBranch, draft }, signal, warn);
-        ctx.update({ pr: { number, url } });
-        if (created) ctx.emit({ type: "pr_created", number, url });
-        else log(`開いている PR を使います: ${url}`);
+        await openPullRequest({ ...text, branch, baseBranch, draft });
         return { state: "succeeded" };
       });
     }
 
-    /** 途中までの作業も人が見られるようにする（D28）。失敗しても、終わり方は変えない。中断では猶予が短いので push しない。 */
-    async function pushQuietly(): Promise<void> {
+    async function openPullRequest(input: PullRequestInput): Promise<void> {
+      const { number, url, created } = await ensurePullRequest(github, input, signal, warn);
+      ctx.update({ pr: { number, url } });
+      if (created) ctx.emit({ type: "pr_created", number, url });
+      else log(`開いている PR を使います: ${url}`);
+    }
+
+    /**
+     * 途中までの作業も人が見られるように push し、実装のコミットがあれば Draft PR を開く（D28、D34）。
+     * 失敗しても、実装と終わり方は変えない。中断では猶予が短いので何もしない。
+     */
+    async function shareProgress(waits?: number[]): Promise<void> {
       if (signal.aborted) return;
-      await push().catch((e: Error) => warn(`途中までのコミットを push できません: ${e.message}`));
+      try {
+        await push(waits);
+      } catch (e) {
+        return warn(`途中までのコミットを push できません: ${(e as Error).message}`);
+      }
+      const { baseSha, baseBranch, branch, draftPr } = req.git;
+      if (!draftPr || opened) return; // 承認の前に、普通の PR は開かない
+      try {
+        if (!(await tree.phaseCommits(baseSha)).some((c) => c.phase === "prod_impl")) return;
+        const text = createRedactor()(earlyPullRequestText(req.issue));
+        await openPullRequest({ ...text, branch, baseBranch, draft: true, draftOnly: true });
+        opened = true;
+      } catch (e) {
+        warn(`途中の Draft PR を開けません: ${(e as Error).message}`);
+      }
     }
 
     async function runInContainer(): Promise<Outcome | { state: "approved"; approval: Approval }> {
@@ -131,6 +154,7 @@ export function containerFlow(opts: ContainerFlowOptions): Flow {
         const conventions = stackFile(stack.conventions);
         const loop = new ImplLoop({
           ctx, sandbox, tree, stack, auth, specText, conventions, protect, log, warn,
+          onImplemented: () => shareProgress([]), // 待たせないよう、やり直さない。後で push する機会がある
           prompt: (phase) => stackFile(stack.prompts[phase]),
           claudeTimeoutMs: opts.claudeTimeoutMs, commandTimeoutMs: opts.commandTimeoutMs,
         });

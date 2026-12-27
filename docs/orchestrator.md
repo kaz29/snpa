@@ -14,7 +14,7 @@ GITHUB_TOKEN=... pnpm --filter @snpa/orchestrator start <config.json>
 | 権限 | レベル | 使うところ |
 |---|---|---|
 | Issues | Read and write | issue とラベルの一覧、ラベルの付け外し、付いた時刻、コメント |
-| Pull requests | Read and write | Draft PR の検索と作成 |
+| Pull requests | Read and write | Draft PR の検索と作成、本文の変更 |
 | Contents | Read-only | PR の作成。無いと 422 `not all refs are readable` で失敗する |
 | Metadata | Read-only | 自動で付く |
 

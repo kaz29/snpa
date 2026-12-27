@@ -7,7 +7,7 @@
 実装場所は `packages/sandbox`。新規に作る（[decisions.md](decisions.md) の D15）。
 
 ## 実装状況
-`run --request` の入出力・heartbeat・中断・終了処理と、コンテナの用意（依存のインストールまで）、`spec_analysis`、実装のループは実装済み。再開（`resume`）では回答を渡して分析し直すか、ループの途中なら分析を省く。不明点があれば `blocked`（40）で終わる。無ければテスト・実装・レビューを繰り返し、上限なら `loop_exceeded`（20）。中断のほかは、どの終わり方でもコミットを push する。承認されたら Draft PR を作り、`succeeded`（0）で終わる（[finalize.md](finalize.md)）。
+`run --request` の入出力・heartbeat・中断・終了処理と、コンテナの用意（依存のインストールまで）、`spec_analysis`、実装のループは実装済み。再開（`resume`）では回答を渡して分析し直すか、ループの途中なら分析を省く。不明点があれば `blocked`（40）で終わる。無ければテスト・実装・レビューを繰り返し、上限なら `loop_exceeded`（20）。中断のほかは、どの終わり方でもコミットを push する。Draft PR は、実装がテストを通ったところで開く。承認されたら本文にレビューの結果を書き、`succeeded`（0）で終わる（[finalize.md](finalize.md)）。
 
 - `bin/snpa.mjs`: 入口。どのディレクトリからでも起動できる
 - `src/cli.ts`: 引数と request の検証、シグナルの受け取り
@@ -44,8 +44,8 @@
 ```mermaid
 flowchart LR
   A[spec_analysis] -->|不明点あり| B([blocked 40])
-  A --> T[test_impl] --> P[prod_impl] --> R[review]
-  R -->|approve| F[finalize: push + Draft PR] --> OK([succeeded 0])
+  A --> T[test_impl] --> P[prod_impl] -->|push + Draft PR| R[review]
+  R -->|approve| F[finalize: push + PR の本文] --> OK([succeeded 0])
   R -->|changes_requested かつ loop < max| T
   R -->|changes_requested かつ loop = max| L([loop_exceeded 20])
 ```
@@ -55,7 +55,8 @@ flowchart LR
 - **test_impl → prod_impl**: TDD。テスト実行結果は `tests_ran` イベント。
 - **review**: 実装とは**別セッション**の Claude で行う。`review_result` イベントと `status.lastReview` を出す。
 - **ループ**: `request.loopStart` から数える（1 以上なら、そのループをやり直す）。`changes_requested` かつ `loop < maxLoops` なら再実装。上限で `loop_exceeded`（20）、`lastReview` に未解消の指摘数と要約を入れる。
-- **finalize**: ホスト側プロセスで push → Draft PR 作成 → `pushed` / `pr_created`。
+- **途中の Draft PR**: 実装がテストと lint を通ったら、レビューの前にホスト側プロセスで push し、Draft PR を開く → `pushed` / `pr_created`。
+- **finalize**: ホスト側プロセスで push し、PR の本文にレビューの結果を書く。PR が無ければ作る。
 
 ### spec_analysis の詳細
 

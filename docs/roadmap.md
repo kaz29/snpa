@@ -17,7 +17,7 @@
 | K4 (#6) ✅ | 再試行可否の判定が common の `isRetryable`（不明なら不可）とオーケストレーター（不明なら可）で異なる | `orchestrator.ts` handleExit / `schema.ts` | どちらかに統一し、オーケストレーターは `isRetryable` を使う |
 | K5 (#25) | 提案コメント ID を `state.json` からしか復旧できない（`PROPOSAL_MARKER` は出力しているが未使用） | `proposal.ts` | [human-loop.md](human-loop.md) の実装でコメントを使わなくなるため、対応しない |
 | K6 (#7) ✅ | フィクスチャの runId（`gh-123-...`）とオーケストレーターの runId（`issue-123`）の形式が違う | `packages/common/fixtures` | 形式を決めてフィクスチャを揃える |
-| K7 (#24) | `preflight_blocked` イベントが未使用 | `schema.ts` | AI による事前点検（M3）で使う。不要なら削除 |
+| K7 (#24) ✅ | `preflight_blocked` イベントが未使用 | `schema.ts` | AI による事前点検は作らないと決め（D35）、イベントを削除 |
 | K8 ✅ | `GitHubTracker.listByLabel` / `getLabelActor` がページングしない（100 件まで）。**セキュリティ上の問題あり**: イベントは古い順に返るため、101 件以上の issue では `getLabelActor` が最新ではなく古い `ai:approved` の付与者を返す。承認者でない人が付けた approved が、過去の承認者の名前で通り、`Approved-by:` も偽られる | `adapters/github.ts` | Link ヘッダーを辿って最終ページまで取得し、最新の付与者を使う。101 件以上のケースのテストを追加 |
 | K9 ✅ | **セキュリティ**: issue 本文の `spec:` パスを検証せずに workDir と結合している。`../` で workDir の外を指せるため、ホスト上のファイルが提案 AI のプロンプトと公開の提案コメントに載り、承認時には `appendFileSync` でそのファイルに追記される | `orchestrator.ts`（spec 読み込み / 承認時の追記） | パスを解決して workDir 配下でなければ needs-human にする。[orchestrator.md](orchestrator.md) に制約を明記し、e2e を追加 |
 | K10 (#33) ✅ | run 終了時（succeeded / loop_exceeded / failed）のラベル・コメント更新に失敗すると、伝え直されず `ai:running` のまま残る | `orchestrator.ts` handleExit | needs-human の `pendingEscalation` と同様に、未送信の結果を state に残して伝え直す。停止理由の記録は `stops/` が担う（[human-loop.md](human-loop.md)）。ラベルの再送は `pendingLabel` で対応済み。完了コメント（PR リンク）は `pendingComment` で再送する |
@@ -57,7 +57,7 @@
 - [x] `proposer` の Copilot CLI 版（`src/proposer/copilot.ts`）。CLI によらない部分は `src/proposer/common.ts` に分けた。Codex CLI は対象外（D33） (#76)
 - [x] GitHub アダプタを実 API（github.com）で検証。必要なトークン権限は [orchestrator.md](orchestrator.md)「GitHub のトークン」 (#22)
 - [x] 早期 Draft PR。ブランチの作成時は差分が無いので、実装がテストを通ったときに開く。詳細は [finalize.md](finalize.md) (#23)
-- [ ] 事前点検の AI 化（現状は `spec:` 行・`stack:` ラベル・`blocked by #N` の規則ベース）。K7 (#24)
+- [x] 事前点検の AI 化は、`spec_analysis` と役割が重なるので作らない（D35）。未使用の `preflight_blocked` は削除。K7 (#24)
 - [x] K5: 対応不要。`stops/` / `replies/` に移行し、提案コメントを使わなくなった (#25)
 - [x] `approvers` の廃止。承認できるのは `runs/` に書ける人（[human-loop.md](human-loop.md)）。設定に残っていれば起動時にエラーにする (#26)
 - [x] 起動前の点検（トークン、ラベル、`cloneUrl` など）。`main.ts --check`。sandbox 側の前提は `snpa doctor`（#19）を呼ぶ。詳細は [orchestrator.md](orchestrator.md)「起動前の点検」 (#52)

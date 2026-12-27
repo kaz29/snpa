@@ -361,7 +361,7 @@ export class Orchestrator {
       if (issue.state !== "open" || !issue.labels.includes(L.ready)) continue;
       if (issue.labels.includes(L.blocked)) continue; // 回答待ち。仕切り直すには先に abort する
 
-      // 事前チェック（規則ベースの最小実装。AIによる点検は後続）
+      // 事前点検は規則だけで行う。指示書の内容は sandbox の spec_analysis が点検する（D35）
       const cannotStart = (message: string) => this.recordStop(issue, runId, { kind: "needs_human", message, resumable: false });
       const specPath = parseSpecPath(issue.body);
       const stack = issue.labels.find((l) => l.startsWith("stack:"))?.slice(6) ?? this.cfg.defaultStack;

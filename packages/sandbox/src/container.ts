@@ -5,10 +5,11 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { RunRequest } from "@snpa/common";
 import type { AuthEnv } from "./auth.js";
 import { docker, dockerOk, isSupportedDocker, MIN_DOCKER, type DockerResult } from "./docker.js";
-import { EGRESS_DEFAULTS, EGRESS_ENV, startEgress } from "./egress.js";
+import { EGRESS_DEFAULTS, egressEnv, startEgress } from "./egress.js";
 import { RunFailure } from "./flow.js";
 import { prepareClaudeImage, type PrepareImage } from "./image.js";
 import { startProxy } from "./proxy.js";
+import { Services } from "./services.js";
 import type { Stack } from "./stack.js";
 import { createMountPoints, expandDepDirs, inspectClone, setupHash } from "./workspace.js";
 
@@ -35,10 +36,10 @@ export const cacheVolume = (repo: string, stack: string) => `snpa-cache-${stack.
 /** 次の起動で setup をやり直させる */
 export const forgetSetup = (outputDir: string) => rmSync(join(outputDir, SETUP_HASH_FILE), { force: true });
 
-/** run のコンテナとネットワークをすべて消す。中のプロセスも止まる。 */
+/** run のコンテナとネットワークをすべて消す。中のプロセスも止まる。サービスのデータ（匿名 volume）も消える。 */
 export async function removeRunContainers(key: string): Promise<void> {
   const ids = await dockerOk("コンテナの確認", ["ps", "-aq", "--filter", `label=${RUN_LABEL}=${key}`]);
-  if (ids) await dockerOk("コンテナの削除", ["rm", "-f", ...ids.split("\n")]);
+  if (ids) await dockerOk("コンテナの削除", ["rm", "-f", "-v", ...ids.split("\n")]);
   const networks = await dockerOk("ネットワークの確認", ["network", "ls", "-q", "--filter", `label=${RUN_LABEL}=${key}`]);
   if (networks) await dockerOk("ネットワークの削除", ["network", "rm", ...networks.split("\n")]);
 }
@@ -70,6 +71,8 @@ export interface SandboxOptions {
   /** 人に気づいてほしいこと */
   warn: (message: string) => void;
   prepareImage?: PrepareImage;
+  /** サービスが使えるようになるまで待つ時間 */
+  serviceTimeoutMs?: number;
 }
 
 export interface ExecOptions {
@@ -103,9 +106,14 @@ export class Sandbox {
     private readonly opts: SandboxOptions,
     private readonly key: string,
     readonly name: string,
-  ) {}
+    private readonly network: string,
+  ) {
+    const { stack, signal, onLine, log, serviceTimeoutMs } = opts;
+    this.services = new Services({ services: stack.services, key, network, labels: this.labels("service"), signal, onLine, log, readyTimeoutMs: serviceTimeoutMs });
+  }
 
   private image = "";
+  private readonly services: Services;
   /** 専用 volume を重ねたディレクトリ（clone からの相対パス） */
   depDirs: string[] = [];
 
@@ -120,10 +128,11 @@ export class Sandbox {
     if (!isSupportedDocker(version)) throw new RunFailure("DOCKER_UNSUPPORTED", `Docker ${version} では外への通信を制限できません。${MIN_DOCKER} 以上にしてください`, false);
 
     const key = runKey(req.outputDir);
-    const sandbox = new Sandbox(opts, key, `snpa-${req.runId.slice(0, 40)}-${key}`);
+    const sandbox = new Sandbox(opts, key, `snpa-${req.runId.slice(0, 40)}-${key}`, `snpa-net-${key}`);
     await sandbox.remove(); // CLI が強制終了されると残る
 
     const image = await (opts.prepareImage ?? prepareClaudeImage)({ base: stack.image, stack: req.stack, uid, gid, signal, onLine: opts.onLine });
+    await sandbox.services.pull();
     const depDirs = expandDepDirs(req.workdir, stack.depDirs);
     createMountPoints(req.workdir, depDirs);
     sandbox.image = image;
@@ -142,8 +151,8 @@ export class Sandbox {
       { type: "bind", source: realpathSync(join(req.workdir, ".git")), target: `${WORK}/.git`, readonly: true },
       ...volumes.map((v) => ({ type: "volume", source: v.name, target: v.target })),
     ];
-    const env = { ...EGRESS_DEFAULTS, ...stack.env, ...EGRESS_ENV, HOME, DISABLE_AUTOUPDATER: "1" };
-    const network = `snpa-net-${key}`;
+    const env = { ...EGRESS_DEFAULTS, ...stack.env, ...egressEnv(Object.keys(stack.services)), HOME, DISABLE_AUTOUPDATER: "1" };
+    const { network } = sandbox;
     const helper = { network, signal, onLine: opts.onLine };
     try {
       signal.throwIfAborted();
@@ -166,7 +175,12 @@ export class Sandbox {
       signal.throwIfAborted();
       for (const r of started) if (r.status === "rejected") throw r.reason;
       const failed = await sandbox.setup(volumes.some((v) => v.kind !== "cache" && created.has(v.name)));
-      if (failed) throw new RunFailure("SETUP_FAILED", `setup に失敗しました（終了コード ${failed.code}）: ${failed.command}\n${failed.tail}`, true);
+      if (failed) {
+        const names = Object.keys(stack.services);
+        const hint = names.length ? `\nサービス（${names.join("、")}）は setup の後に起動します。テーブルの作成などは test に含めてください` : "";
+        throw new RunFailure("SETUP_FAILED", `setup に失敗しました（終了コード ${failed.code}）: ${failed.command}\n${failed.tail}${hint}`, true);
+      }
+      await sandbox.services.start();
     } catch (e) {
       await sandbox.remove().catch((err: Error) => opts.log(err.message)); // 元の失敗を隠さない
       throw e;
@@ -176,6 +190,7 @@ export class Sandbox {
 
   /** シェルのコマンドを実行し、終了コードと出力の末尾を返す。失敗し、その間に断った通信があれば、末尾に書き足す。 */
   async exec(command: string, { env, ...limits }: ExecOptions = {}): Promise<ExecResult> {
+    this.services.touch();
     this.recentlyDenied.clear();
     const r = await docker(["exec", ...envArgs(env), this.name, "sh", "-c", command], { signal: this.opts.signal, onLine: this.opts.onLine, ...limits });
     if (r.code === 0 && !r.timedOut) return r;
@@ -193,10 +208,21 @@ export class Sandbox {
 
   /** シェルを通さずにコマンドを実行し、標準出力の全体も返す。出力は onLine に流さない。 */
   async execFile(argv: string[], opts: ExecFileOptions): Promise<DockerResult> {
+    this.services.touch();
     return docker(["exec", "-i", ...envArgs(opts.env), this.name, ...argv], { signal: opts.signal ?? this.opts.signal, input: opts.input });
   }
 
-  /** 作業用コンテナを再起動し、裏に残ったプロセスも含めてすべて止める。volume と作業ファイルは残る。 */
+  /** サービスを空の状態に戻す。合否を決めるテストの直前に呼ぶ（D38） */
+  async resetServices(): Promise<void> {
+    await this.services.reset();
+  }
+
+  /** テストの間に落ちたサービスがあれば、SERVICE_FAILED にする */
+  async assertServicesRunning(): Promise<void> {
+    await this.services.assertRunning();
+  }
+
+  /** 作業用コンテナを再起動し、裏に残ったプロセスも含めてすべて止める。volume、作業ファイル、サービスは残る。 */
   async restart(): Promise<void> {
     await dockerOk("コンテナの再起動", ["restart", "-t", "1", this.name], { signal: this.opts.signal });
   }

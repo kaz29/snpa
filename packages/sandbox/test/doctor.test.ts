@@ -69,13 +69,13 @@ describe("doctor", () => {
     const run = async (stack?: string) => (await diagnose({ stacksDir: dir, stack, env: {} })).filter((c) => c.name.startsWith("スタック"));
     assert.ok((await run()).every((c) => c.level !== "ng" && c.detail.startsWith("同梱: ")), "同梱だけ");
     assert.deepEqual((await diagnose({ stacksDir: join(dir, "none"), env: {} })).filter((c) => c.name === "スタック").map((c) => c.level), ["ng"], "置き場が無い");
-    for (const [n, yaml] of [["good", "image: snpa-no-such-image\ntest: x\n"], ["bad", "image: x\n"], ["db", "image: x\ntest: x\nservices: { mysql: { image: x, ready: x } }\n"]] as const) {
+    for (const [n, yaml] of [["good", "image: snpa-no-such-image\ntest: x\n"], ["bad", "image: x\n"], ["db", "image: x\ntest: x\nservices: { mysql: { image: snpa-no-such-db, ready: x } }\n"]] as const) {
       mkdirSync(join(dir, n));
       writeFileSync(join(dir, n, "stack.yaml"), yaml);
     }
     const mine = (await run()).filter((c) => !c.detail.startsWith("同梱: "));
-    assert.deepEqual(mine.map((c) => [c.name, c.level === "ng"]), [["スタック bad", true], ["スタック db", true], ["スタック good", false]]);
-    assert.match((await run("db"))[0]!.detail, /services（mysql）の起動は未対応/);
+    assert.deepEqual(mine.map((c) => [c.name, c.level === "ng"]), [["スタック bad", true], ["スタック db", false], ["スタック good", false]]);
+    assert.match((await run("db"))[0]!.detail, /snpa-no-such-db/, "サービスのイメージも確かめる");
     const good = await run("good");
     assert.equal(good.length, 1);
     assert.match(good[0]!.detail, /^利用者: /);

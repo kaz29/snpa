@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { parse, stringify } from "yaml";
 import { z } from "zod";
 import { AUTH_ENV } from "./auth.js";
-import { EGRESS_ALIAS, EGRESS_ENV } from "./egress.js";
+import { EGRESS_ALIAS, egressEnv } from "./egress.js";
 import { RunFailure } from "./flow.js";
 import { PROXY_ALIAS } from "./proxy.js";
 
@@ -23,7 +23,7 @@ const InnerPath = Text.refine(
 const DepDir = InnerPath.refine((p) => !p.includes("**") && !p.split("/").at(-1)!.includes("*"), "`*` は途中の階層にだけ使えます（`**` は不可）")
   .refine((p) => !p.split("/").includes(".git"), ".git は指定できません");
 /** CLI が決めるものと、秘密情報 */
-const RESERVED_ENV: string[] = ["HOME", "DISABLE_AUTOUPDATER", "ANTHROPIC_AUTH_TOKEN", ...AUTH_ENV, ...Object.keys(EGRESS_ENV)];
+const RESERVED_ENV: string[] = ["HOME", "DISABLE_AUTOUPDATER", "ANTHROPIC_AUTH_TOKEN", ...AUTH_ENV, ...Object.keys(egressEnv())];
 const EnvName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "環境変数の名前が不正です").refine((k) => !RESERVED_ENV.includes(k), "この環境変数は指定できません");
 
 /** IP アドレスや `localhost`、`*` は使えない。末尾を英字で始まる名前に限るので、10 進や 16 進で書いた IP アドレスも通らない */
@@ -215,17 +215,10 @@ export function loadStack(stacksDir: string | undefined, name: string): StackRes
   return resolveStack(source, overlay, inherited.raw as Record<string, unknown>);
 }
 
-/** 定義は正しいが、まだ run で使えない理由。サービスの起動を実装したら消す (#98) */
-export function unsupportedReason({ services }: Stack): string | null {
-  const names = Object.keys(services);
-  return names.length ? `services（${names.join("、")}）の起動は未対応です。今は services のあるスタックで run を実行できません` : null;
-}
-
 /** run で使うスタックを読む。使えなければ、再試行しない失敗にする。 */
 export function loadStackForRun(stacksDir: string | undefined, name: string): LoadedStack {
   const loaded = loadStack(stacksDir, name);
-  const reason = loaded.ok ? unsupportedReason(loaded.stack) : describeStackErrors(loaded);
-  if (!loaded.ok || reason) throw new RunFailure("STACK_INVALID", `スタック定義を使えません: ${name}\n${reason}`, false);
+  if (!loaded.ok) throw new RunFailure("STACK_INVALID", `スタック定義を使えません: ${name}\n${describeStackErrors(loaded)}`, false);
   return loaded;
 }
 

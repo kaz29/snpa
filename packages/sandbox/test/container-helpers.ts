@@ -71,7 +71,7 @@ export const ids = (key: string, what: "ps" | "volume" | "network") =>
 export function cleanUp() {
   for (const key of keys) {
     const c = ids(key, "ps");
-    if (c.length) sh("docker", ["rm", "-f", ...c]);
+    if (c.length) sh("docker", ["rm", "-f", "-v", ...c]);
     const n = ids(key, "network");
     if (n.length) sh("docker", ["network", "rm", ...n]);
     const v = ids(key, "volume");
@@ -90,14 +90,22 @@ export function prepare(over: Record<string, unknown> = {}) {
   const warnings: string[] = [];
   // Claude CLI の追加は時間がかかるので、元のイメージのまま使う
   const prepareImage = async (r: ImageRequest) => (await ensureImage(r.base, r), r.base);
-  const start = (signal = new AbortController().signal) =>
-    Sandbox.start({ req: c.req, stack: Stack.parse(def), auth: "CLAUDE_CODE_OAUTH_TOKEN", signal, onLine: () => {}, log: (m) => logs.push(m), warn: (m) => warnings.push(m), prepareImage });
+  const start = (signal = new AbortController().signal, serviceTimeoutMs?: number) =>
+    Sandbox.start({ serviceTimeoutMs, req: c.req, stack: Stack.parse(def), auth: "CLAUDE_CODE_OAUTH_TOKEN", signal, onLine: () => {}, log: (m) => logs.push(m), warn: (m) => warnings.push(m), prepareImage });
   const stacksDir = join(c.root, "stacks");
   mkdirSync(join(stacksDir, "s"), { recursive: true });
   writeFileSync(join(stacksDir, "s", "stack.yaml"), JSON.stringify(def)); // JSON は YAML としても読める
   const flow = containerFlow({ stacksDir, onLine: () => {}, prepareImage });
   return { ...c, key, logs, warnings, start, flow };
 }
+
+/** 本物の Redis と、作業用コンテナから命令を送るシェルの書き方（alpine には redis-cli が無い） */
+export const REDIS = { image: "redis:7-alpine", ready: "redis-cli ping" };
+export const redis = (command: string, host = "redis") => `printf '${command}\\r\\nQUIT\\r\\n' | nc -w 3 ${host} 6379`;
+/** コンテナに付いている匿名 volume */
+export const anonymousVolumes = (container: string) =>
+  sh("docker", ["inspect", "--format", '{{range .Mounts}}{{if eq .Type "volume"}}{{.Name}} {{end}}{{end}}', container]).split(" ").filter(Boolean);
+export const volumeExists = (name: string) => spawnSync("docker", ["volume", "inspect", name], { stdio: "ignore" }).status === 0;
 
 /** 偽の Claude で run 全体を実行する */
 export function prepareAnalysis(result: unknown, { code = 0, stack = {}, timeoutMs = 60_000, commandTimeoutMs = 60_000 }: { code?: number; stack?: Record<string, unknown>; timeoutMs?: number; commandTimeoutMs?: number } = {}) {

@@ -10,12 +10,15 @@ export const EGRESS_SOURCE = readFileSync(new URL("./egress-server.mjs", import.
 
 const URL_ = `http://${EGRESS_ALIAS}:${HELPER_PORT}`;
 /** 中継と、コンテナの中で起動したサーバーには、出口を通さずにつなぐ */
-const DIRECT = `localhost,127.0.0.1,::1,${PROXY_ALIAS}`;
-/** 作業用コンテナ全体に渡す環境変数。守っているのはネットワークで、これは正しい出口を教えるだけ */
-export const EGRESS_ENV: Record<string, string> = {
-  HTTP_PROXY: URL_, HTTPS_PROXY: URL_, NO_PROXY: DIRECT,
-  http_proxy: URL_, https_proxy: URL_, no_proxy: DIRECT,
-};
+const DIRECT = ["localhost", "127.0.0.1", "::1", PROXY_ALIAS];
+/** 作業用コンテナ全体に渡す環境変数。守っているのはネットワークで、これは正しい出口を教えるだけ。services は、出口を通さずにつなぐサービスの名前 */
+export function egressEnv(services: string[] = []): Record<string, string> {
+  const direct = [...DIRECT, ...services].join(",");
+  return {
+    HTTP_PROXY: URL_, HTTPS_PROXY: URL_, NO_PROXY: direct,
+    http_proxy: URL_, https_proxy: URL_, no_proxy: direct,
+  };
+}
 
 /** スタックの env で変えられる既定値。Node.js の fetch と corepack は、これが無いと上の変数を見ず、名前解決の失敗になる */
 export const EGRESS_DEFAULTS: Record<string, string> = { NODE_USE_ENV_PROXY: "1" };

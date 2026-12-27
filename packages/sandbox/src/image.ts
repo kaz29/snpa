@@ -27,6 +27,9 @@ RUN set -eu; \\
   fi
 `;
 
+/** イメージの取得と作成、それぞれの上限。止まったままだと、heartbeat は進むので、無応答としても検知されない */
+const IMAGE_TIMEOUT_MS = 30 * 60_000;
+
 export interface ImageRequest {
   /** スタックの image */
   base: string;
@@ -35,6 +38,8 @@ export interface ImageRequest {
   gid: number;
   signal: AbortSignal;
   onLine: (line: string) => void;
+  /** 取得と作成、それぞれの上限。省略時は 30 分 */
+  timeoutMs?: number;
 }
 /** コンテナに使うイメージを用意し、その名前を返す */
 export type PrepareImage = (req: ImageRequest) => Promise<string>;
@@ -45,10 +50,10 @@ const imageId = async (ref: string, signal: AbortSignal) => {
 };
 
 /** イメージが手元に無ければ取得し、その ID を返す。あれば更新は確かめない。 */
-export async function ensureImage(ref: string, { signal, onLine }: Pick<ImageRequest, "signal" | "onLine">): Promise<string> {
+export async function ensureImage(ref: string, { signal, onLine, timeoutMs = IMAGE_TIMEOUT_MS }: Pick<ImageRequest, "signal" | "onLine" | "timeoutMs">): Promise<string> {
   const id = await imageId(ref, signal);
   if (id) return id;
-  await dockerOk(`イメージの取得（${ref}）`, ["pull", ref], { signal, onLine });
+  await dockerOk(`イメージの取得（${ref}）`, ["pull", ref], { signal, onLine, timeoutMs });
   const pulled = await imageId(ref, signal);
   if (!pulled) throw new RunFailure("DOCKER_FAILED", `取得したイメージが見つかりません: ${ref}`, true);
   return pulled;
@@ -65,7 +70,7 @@ export const prepareClaudeImage: PrepareImage = async (req) => {
   await dockerOk(
     "派生イメージの作成（元のイメージに bash と curl が必要）",
     ["build", "--progress", "plain", "--label", "snpa.kind=image", "-t", tag, ...Object.entries(buildArgs).flatMap(([k, v]) => ["--build-arg", `${k}=${v}`]), "-"],
-    { signal: req.signal, onLine: req.onLine, input: DOCKERFILE },
+    { signal: req.signal, onLine: req.onLine, input: DOCKERFILE, timeoutMs: req.timeoutMs ?? IMAGE_TIMEOUT_MS },
   );
   return tag;
 };

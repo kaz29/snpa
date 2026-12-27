@@ -2,7 +2,7 @@ import type { z } from "zod";
 import type { Blocker } from "@snpa/common";
 import type { AuthEnv } from "./auth.js";
 import { askClaude } from "./claude.js";
-import type { ExecResult, Sandbox } from "./container.js";
+import { COMMAND_TIMEOUT_MS, type ExecResult, type Sandbox } from "./container.js";
 import { clearFindings, loadFindings, saveFindings, toReview, type Finding, type Findings } from "./findings.js";
 import { RunFailure, type FlowContext, type Outcome } from "./flow.js";
 import { implPrompt, ImplResult, ReviewResult, type ImplPhase } from "./impl-prompts.js";
@@ -13,7 +13,6 @@ import type { CommitPhase, PhaseCommit, WorkTree } from "./work-tree.js";
 /* テスト → 実装 → レビューの繰り返し（docs/impl-loop.md） */
 
 const CLAUDE_TIMEOUT_MS: Record<ImplPhase, number> = { test_impl: 60 * 60_000, prod_impl: 60 * 60_000, review: 20 * 60_000 };
-const COMMAND_TIMEOUT_MS = 30 * 60_000;
 /** prod_impl の Claude を起動する回数。1 回目の後は、CLI の確認で失敗したときの修正 */
 const PROD_ATTEMPTS = 3;
 /** Claude に渡す、コマンドの出力の末尾 */

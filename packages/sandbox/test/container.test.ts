@@ -417,6 +417,18 @@ describe("Sandbox（実際の Docker）", { skip: noDocker }, () => {
     assert.deepEqual(ids(p.key, "ps"), []);
   });
 
+  it("run 全体: 起動時の setup が上限までに終わらなければ、再試行できる失敗にして、コンテナを消す", async () => {
+    const p = prepareAnalysis(ok([]), { commandTimeoutMs: 1_500, stack: { setup: ["echo begin; sleep 300"] } });
+    const at = Date.now();
+    assert.equal(await p.run(), 10);
+    assert.ok(Date.now() - at < 60_000);
+    const { code, message } = p.status().error!;
+    assert.equal(code, "SETUP_FAILED");
+    assert.match(message, /1\.5 秒以内に終わりませんでした: echo begin; sleep 300\nbegin/);
+    assert.deepEqual(ids(p.key, "ps"), []);
+    assert.equal(existsSync(join(p.req.outputDir, "setup-hash")), false, "次回やり直す");
+  });
+
   it("認証情報か指示書が無ければ、コンテナを用意せずに終わる", async () => {
     const p = prepare();
     assert.equal(await executeRun(p.req, { flow: p.flow }), 30);

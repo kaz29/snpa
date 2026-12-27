@@ -255,15 +255,37 @@ sequenceDiagram
 8. 成功・失敗・中断のどれでも、コンテナとネットワークを消す
 9. 中断でなければ、コミットを push し、Draft PR を用意する。レビューの前にも、コンテナを動かしたまま同じことをする（[finalize.md](finalize.md)）
 
+### 起動時の時間の上限
+CLI は、止まったままの操作を自分で打ち切る。heartbeat は進み具合と無関係に約 30 秒ごとに進むので、オーケストレーターの無応答検知は、止まった `setup` やイメージの取得には働かない。上限が無いと、issue は `ai:running` のまま残る。
+
+```mermaid
+flowchart LR
+  P["イメージの取得<br/>（スタック、サービス、中継）"] -- 30 分 --> X([DOCKER_FAILED])
+  B[派生イメージの作成] -- 30 分 --> X
+  H[中継用・出口コンテナの起動] -- 30 秒 --> Y([PROXY_FAILED])
+  S["setup のコマンド 1 つ"] -- 30 分 --> Z([SETUP_FAILED])
+  V["サービスの ready"] -- 120 秒 --> W([SERVICE_FAILED])
+```
+
+| 場面 | 起きること |
+|---|---|
+| `pnpm install` がレジストリの応答を待ち続ける | 30 分で打ち切り、`SETUP_FAILED`。「setup が 1800 秒以内に終わりませんでした」と、コマンドと出力の末尾を出す。コンテナを消すので、中のプロセスも止まる |
+| イメージの取得が途中で進まなくなる | 30 分で `docker pull` を止め、`DOCKER_FAILED` |
+
+- どれも再試行する失敗。回数はオーケストレーターの上限で止まる
+- `setup` の上限は、ループの中の `setup` やテストと同じ（[impl-loop.md](impl-loop.md)）。打ち切ったら `out/setup-hash` は書かないので、次回やり直す
+- 上限は取得と作成のそれぞれに付く。イメージが複数あれば、1 つごとに 30 分
+- Docker の短い操作（volume やネットワークの作成、コンテナの起動と削除）には上限が無い。Docker 自体が応答しないと、CLI も止まる
+
 | エラー | 再試行 | 意味 |
 |---|---|---|
 | `STACK_INVALID` | しない | スタック定義が無いか不正 |
 | `WORKDIR_INVALID` / `CREDENTIAL_IN_CLONE` / `DEP_DIR_INVALID` | しない | clone をコンテナで使えない |
 | `ROOT_USER` | しない | CLI を root で動かしている |
-| `DOCKER_UNAVAILABLE` / `DOCKER_FAILED` | する | Docker の操作に失敗した（イメージの取得・作成を含む） |
+| `DOCKER_UNAVAILABLE` / `DOCKER_FAILED` | する | Docker の操作に失敗した（イメージの取得・作成と、その時間切れを含む） |
 | `DOCKER_UNSUPPORTED` | しない | Docker が 28.0 より古く、外への通信を制限できない |
 | `PROXY_FAILED` | する | 中継用か出口コンテナが起動しない |
-| `SETUP_FAILED` | する | `setup` のコマンドが失敗した |
+| `SETUP_FAILED` | する | `setup` のコマンドが失敗したか、30 分以内に終わらなかった |
 | `SERVICE_FAILED` | する | サービスが起動しないか、CLI のテストの間に落ちた（[services.md](services.md)「失敗したとき」） |
 
 ## 残るリスク

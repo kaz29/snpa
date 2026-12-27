@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { RunRequest } from "@snpa/common";
 import type { AuthEnv } from "./auth.js";
-import { docker, dockerOk, isSupportedDocker, MIN_DOCKER, type DockerResult } from "./docker.js";
+import { docker, dockerOk, isSupportedDocker, MIN_DOCKER, seconds, type DockerResult } from "./docker.js";
 import { EGRESS_DEFAULTS, egressEnv, startEgress } from "./egress.js";
 import { RunFailure } from "./flow.js";
 import { prepareClaudeImage, type PrepareImage } from "./image.js";
@@ -24,6 +24,8 @@ const SETUP_HASH_FILE = "setup-hash";
 /** 絶対パスで起動する。名前だけだと PATH で探され、AI が HOME に置いた偽物が動いて、テストの合否や再起動を偽れる（docs/container.md「CLI が起動するコマンド」） */
 export const SHELL = "/bin/sh";
 const SLEEP = "/bin/sleep";
+/** setup やテストなど、1 回のコマンドの上限 */
+export const COMMAND_TIMEOUT_MS = 30 * 60_000;
 /** 作業用コンテナのネットワーク。外に出られず、ホスト側のアドレスも持たない */
 const ISOLATED = ["--internal", ...["ipv4", "ipv6"].flatMap((v) => ["-o", `com.docker.network.bridge.gateway_mode_${v}=isolated`])];
 /** 1 回のコマンドと、1 回の run で知らせる、断った宛先の数の上限。宛先は AI が決められる */
@@ -76,6 +78,8 @@ export interface SandboxOptions {
   prepareImage?: PrepareImage;
   /** サービスが使えるようになるまで待つ時間 */
   serviceTimeoutMs?: number;
+  /** 起動時の setup の、コマンド 1 つの上限。省略時は 30 分 */
+  commandTimeoutMs?: number;
 }
 
 export interface ExecOptions {
@@ -177,11 +181,14 @@ export class Sandbox {
       ]);
       signal.throwIfAborted();
       for (const r of started) if (r.status === "rejected") throw r.reason;
-      const failed = await sandbox.setup(volumes.some((v) => v.kind !== "cache" && created.has(v.name)));
+      // 上限が無いと、止まったままの setup を誰も打ち切らない。heartbeat は進むので、無応答としても検知されない
+      const timeoutMs = opts.commandTimeoutMs ?? COMMAND_TIMEOUT_MS;
+      const failed = await sandbox.setup(volumes.some((v) => v.kind !== "cache" && created.has(v.name)), { timeoutMs });
       if (failed) {
         const names = Object.keys(stack.services);
         const hint = names.length ? `\nサービス（${names.join("、")}）は setup の後に起動します。テーブルの作成などは test に含めてください` : "";
-        throw new RunFailure("SETUP_FAILED", `setup に失敗しました（終了コード ${failed.code}）: ${failed.command}\n${failed.tail}${hint}`, true);
+        const why = failed.timedOut ? `setup が ${seconds(timeoutMs)} 秒以内に終わりませんでした` : `setup に失敗しました（終了コード ${failed.code}）`;
+        throw new RunFailure("SETUP_FAILED", `${why}: ${failed.command}\n${failed.tail}${hint}`, true);
       }
       await sandbox.services.start();
     } catch (e) {

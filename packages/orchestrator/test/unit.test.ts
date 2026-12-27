@@ -29,6 +29,7 @@ describe("issue本文の解釈", () => {
     assert.equal(parseSpecPath("説明\nspec: docs/a.md\n"), "docs/a.md");
     assert.equal(parseSpecPath("なし"), null);
     assert.deepEqual(parseDependencies("Blocked by #3\nblocked by #12"), [3, 12]);
+    assert.deepEqual(parseDependencies("blocked by #3\nBlocked by #12\nblocked by #3"), [3, 12]); // 重複は除く
   });
 });
 

@@ -109,7 +109,7 @@ const SPEC_OUTSIDE = "`spec:` のパスがリポジトリの外（またはシ�
 
 /** 本文中の `blocked by #N` を列挙する */
 export function parseDependencies(body: string): number[] {
-  return [...body.matchAll(/blocked by #(\d+)/gi)].map((m) => Number(m[1]));
+  return [...new Set([...body.matchAll(/blocked by #(\d+)/gi)].map((m) => Number(m[1])))];
 }
 
 /** 仕様への反映コミットに付ける Reply-Key の値 */
@@ -446,14 +446,19 @@ export class Orchestrator {
         await cannotStart(`着手できません。\`spec:\` にはリポジトリ内の相対パスを指定してください（絶対パス、\`..\` でリポジトリの外を指すもの、\`.git\` 配下は使えません）。`);
         continue;
       }
-      let depOpen = false;
+      // 依存を取得できなければ、閉じたとは言えないので待つ。例外を tick まで出すと、後ろの issue と片付けまで止まる
+      let waitingFor: number | undefined;
       for (const n of parseDependencies(issue.body)) {
-        if ((await this.d.tracker.getIssue(String(n))).state === "open") depOpen = true;
+        try {
+          if ((await this.d.tracker.getIssue(String(n))).state !== "open") continue;
+          this.log("info", "dependency still open; skipping", { issue: issue.number, dependency: n });
+        } catch (e) {
+          this.log("error", "failed to get dependency; will try again", { issue: issue.number, dependency: n, error: (e as Error).message });
+        }
+        waitingFor = n;
+        break;
       }
-      if (depOpen) {
-        this.log("info", "dependency still open; skipping", { issue: issue.number });
-        continue;
-      }
+      if (waitingFor !== undefined) continue;
 
       const loaded = await this.loadStateOrStop(issue, runId);
       if (!loaded) continue;

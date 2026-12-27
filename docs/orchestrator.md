@@ -44,7 +44,7 @@ GITHUB_TOKEN=... pnpm --filter @snpa/orchestrator start --check <config.json>
 ## Issue の書き方（人の入力）
 - 本文に `spec: <指示書のパス>` の行（`parseSpecPath`）。リポジトリ内の相対パスに限る。絶対パス、`..` でリポジトリの外に出るもの、`.git` 配下は needs-human（`isSafeSpecPath`）。読み書きの直前にも、シンボリックリンク（リンク切れを含む）経由で外を指していないかを realpath で確認する（`resolveSpecFile`）。外を指していれば提案 AI に渡さず、回答も反映しない（回答を却下する）
 - ラベル `stack:<名前>`（無ければ `config.defaultStack`）
-- `blocked by #N`（N が open の間は着手しない。`parseDependencies`）
+- `blocked by #N`（N が open の間は着手しない。N を取得できないとき（番号の間違い、API の障害）も着手せず、次の tick で確かめ直す。`parseDependencies`）
 - 着手させるときに `ai:ready` を付ける
 
 ## tick の処理順
@@ -123,7 +123,7 @@ JSON の破損・スキーマ不一致・読み取り失敗は「state なし」
 
 ## 着手（dispatchReady）
 1. `running` / 再試行待ちにある run、`ai:blocked` 併記の issue は除外。GitHub の一覧は反映が数秒遅れるので（実測で 3〜6 秒）、`getIssue` で取り直し、閉じているか `ai:ready` がもう無ければ着手しない。取得に失敗した issue は次の tick でやり直す
-2. 事前点検（規則だけ。下記「事前点検の範囲」）: spec 行・stack が無い、または spec パスが不正（上記）なら `needs_human` の停止。`blocked by #N` が open ならスキップ（ラベルは ready のまま）
+2. 事前点検（規則だけ。下記「事前点検の範囲」）: spec 行・stack が無い、または spec パスが不正（上記）なら `needs_human` の停止。`blocked by #N` が open か、取得できなければスキップ（ラベルは ready のまま。ほかの issue の着手は続ける）
 3. `GitOps.prepareWorkspace`: clone → fetch → 作業ブランチをリモートから再利用 or base から作って push
 4. 既存 state があれば（= 人が付け直した。読めない場合は 3 の前に needs-human）`syncBranch` で人の push を取り込み、`retries`・`round`・`loopStart` を 0 に戻して **resume**。無ければ `branch_created` を記録して **new**。未解決の停止があれば `restarted` で閉じる
 5. `prepareRun` で state を用意し、1 回で保存する。続けて `launch` がラベルを `ai:running` にし、`RunRequest` を組み立てて `ProcessRunner.start`。ラベルの更新に失敗しても起動する
@@ -135,7 +135,7 @@ JSON の破損・スキーマ不一致・読み取り失敗は「state なし」
 flowchart LR
   R(["ai:ready"]) --> P{"事前点検<br/>（規則）"}
   P -- "spec 行・stack が無い<br/>spec パスが不正" --> H(["needs_human の停止"])
-  P -- "依存する issue が open" --> W(["着手せずに待つ"])
+  P -- "依存する issue が open<br/>または取得できない" --> W(["着手せずに待つ"])
   P -- OK --> S["sandbox を起動<br/>コンテナの準備、既存のテストの確認"]
   S --> A{"spec_analysis<br/>（AI）"}
   A -- "内容に不明点あり" --> B(["blocked の停止と回答案"])

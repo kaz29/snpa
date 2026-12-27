@@ -30,6 +30,8 @@ export const Config = z.object({
   }),
   /** 相対パスは起動した場所から見る。sandbox は別の場所で動くので、絶対パスに直して渡す */
   runsRoot: z.string().min(1).transform((p) => resolve(p)),
+  /** issue が閉じてから、runs/<runId>/ を消すまでの日数。null なら消さない */
+  runsRetentionDays: z.number().positive().nullable().default(14),
   sandbox: z.object({
     /** sandbox CLI の起動コマンド。例: ["/path/to/node", "/path/to/bin/snpa.mjs"]。引数（run や clean）はオーケストレーターが足す */
     cli: z.array(z.string().min(1)).min(1),

@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { IsoDateTime, Resolution, SeqId, StopClosed } from "@snpa/common";
@@ -89,6 +90,21 @@ export function listRunIds(runsRoot: string): string[] {
   return readdirSync(runsRoot, { withFileTypes: true })
     .filter((d) => d.isDirectory() && /^issue-\d+$/.test(d.name))
     .map((d) => d.name);
+}
+
+/** 消す途中の run の置き場所。state.json を直下に持たないので、run としては読まれない。 */
+const trashDir = (runsRoot: string) => join(runsRoot, ".trash");
+
+/** run のファイルをすべて消す。途中で落ちても半端な run が残らないよう、先に名前を変えて runs/ から外す。 */
+export async function removeRun(runsRoot: string, runId: string): Promise<void> {
+  mkdirSync(trashDir(runsRoot), { recursive: true });
+  renameSync(runDir(runsRoot, runId), join(trashDir(runsRoot), `${runId}-${Date.now()}`));
+  await emptyTrash(runsRoot);
+}
+
+/** 前回消し切れなかったものを消す。無ければ何もしない。 */
+export async function emptyTrash(runsRoot: string): Promise<void> {
+  await rm(trashDir(runsRoot), { recursive: true, force: true, maxRetries: 3 });
 }
 
 /** コメントで承認していた版の state.json が、処理の途中で残っている。 */

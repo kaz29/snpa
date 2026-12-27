@@ -65,7 +65,8 @@ DB は持たない。現在の実装では、状態は次の 2 か所だけに�
 
 ```
 <runsRoot>/                    # config.runsRoot（.gitignore 済みの runs/ など）
-  issue-<N>/                   # runId = "issue-<N>"
+  .trash/                      # 消す途中の run（ふだんは無い）
+  issue-<N>/                   # runId = "issue-<N>"。issue が閉じて 14 日たつと消える
     state.json                 # オーケストレーターの run 状態（原子的書き込み）
     orchestrator-events.jsonl  # オーケストレーター側イベント（単一ライター）
     work/                      # リポジトリの clone（作業ブランチ ai/issue-<N> をチェックアウト）

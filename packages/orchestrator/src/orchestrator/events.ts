@@ -23,4 +23,9 @@ export class OrchestratorEvents {
     }
     w.emit(event);
   }
+
+  /** run のファイルを消したときに呼ぶ。同じ runId で始め直したら、seq を 0 から数える。 */
+  forget(runId: string): void {
+    this.writers.delete(runId);
+  }
 }

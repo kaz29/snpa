@@ -143,4 +143,4 @@ export function nextSteps({ state, branch, error }: Status, { specPath, outputDi
   return plain(["次にすること", ...steps[state].map((s) => `  ${s}`)].join("\n"));
 }
 
-const shellQuote = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`);
+export const shellQuote = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`);

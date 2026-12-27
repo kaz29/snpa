@@ -32,6 +32,7 @@ export class FakeTracker implements Tracker {
       url: `https://example.test/issues/${partial.number}`,
       labels: partial.labels ?? [],
       state: partial.state ?? "open",
+      closedAt: partial.closedAt ?? null,
     };
     this.issues.set(issue.id, issue);
     for (const l of issue.labels) this.stamp(issue.id, l);
@@ -81,6 +82,12 @@ export class FakeTracker implements Tracker {
   }
 
   // --- テスト用の「人の操作」 ---
+  close(id: string) {
+    Object.assign(this.issues.get(id)!, { state: "closed", closedAt: this.now().toISOString() });
+  }
+  reopen(id: string) {
+    Object.assign(this.issues.get(id)!, { state: "open", closedAt: null });
+  }
   humanLabels(id: string, label: string) {
     const i = this.issues.get(id)!;
     if (i.labels.includes(label)) return;

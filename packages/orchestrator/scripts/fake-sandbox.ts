@@ -172,7 +172,7 @@ function finishOk(): never {
   mkdirSync(join(req.workdir, "impl"), { recursive: true });
   writeFileSync(join(req.workdir, "impl", `${req.issue.id}.txt`), `implemented issue ${req.issue.id} (attempt ${attempt})\n`);
   git("add", "impl");
-  git("commit", "-m", `feat: implement issue ${req.issue.id}`);
+  git("commit", "--allow-empty", "-m", `feat: implement issue ${req.issue.id}`);
   git("push", "origin", req.git.branch);
   const sha = git("rev-parse", "HEAD");
   emit({ type: "pushed", branch: req.git.branch, sha });

@@ -6,6 +6,7 @@ interface GhIssue {
   body: string | null;
   html_url: string;
   state: "open" | "closed";
+  closed_at?: string | null;
   labels: (string | { name?: string })[];
   pull_request?: unknown;
 }
@@ -90,6 +91,7 @@ export class GitHubTracker implements Tracker {
       body: i.body ?? "",
       url: i.html_url,
       state: i.state,
+      closedAt: i.closed_at ?? null,
       labels: i.labels.map((l) => (typeof l === "string" ? l : (l.name ?? ""))).filter(Boolean),
     };
   }

@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { createServer, type AddressInfo } from "node:net";
+import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { readStatus, writeStatusAtomic } from "@agent-sandbox/common";
@@ -9,7 +12,7 @@ import { cacheVolume, mountArg, runKey, type Sandbox } from "../src/container.js
 import { executeRun } from "../src/run.js";
 import { checkResolutions, readSpec, renameAnswered, specAnalysisPrompt } from "../src/spec-analysis.js";
 import { expandDepDirs, inspectClone, setupHash } from "../src/workspace.js";
-import { blocker, cleanUp, clone, commitAll, failsWith, ids, noDocker, ok, prepare, prepareAnalysis, sh, tmp } from "./container-helpers.js";
+import { blocker, cleanUp, clone, commitAll, failsWith, ids, IMAGE, noDocker, ok, prepare, prepareAnalysis, sh, tmp } from "./container-helpers.js";
 
 describe("expandDepDirs", () => {
   it("途中の * を展開し、末尾はまだ無くてもよい。リンクと隠しディレクトリは対象にしない", () => {
@@ -170,8 +173,15 @@ describe("Sandbox（実際の Docker）", { skip: noDocker }, () => {
     const r = await s.exec("wget -S -O- http://claude-proxy:8080/v1/models 2>&1; env");
     assert.match(r.tail, /403 Forbidden/);
     assert.doesNotMatch(r.tail, /dummy-token/);
+    // 外側のネットワークにいる無関係のコンテナからは使えない
+    for (const name of ["proxy", "egress"]) {
+      const ip = sh("docker", ["inspect", "--format", "{{.NetworkSettings.Networks.bridge.IPAddress}}", `asbx-${name}-${p.key}`]);
+      assert.match(ip, /^\d+\./);
+      const other = spawnSync("docker", ["run", "--rm", "--network", "bridge", IMAGE, "wget", "-T", "3", "-O-", `http://${ip}:8080/`], { encoding: "utf8" });
+      assert.match(other.stderr, /refused/);
+    }
     const all = ids(p.key, "ps");
-    assert.equal(all.length, 2);
+    assert.equal(all.length, 3);
     assert.doesNotMatch(sh("docker", ["inspect", ...all]), /dummy-token/);
     const proxy = `asbx-proxy-${p.key}`;
     const state = () => sh("docker", ["inspect", "--format", "{{.State.Running}}", proxy]);
@@ -184,13 +194,53 @@ describe("Sandbox（実際の Docker）", { skip: noDocker }, () => {
     assert.deepEqual([ids(p.key, "ps"), ids(p.key, "network")], [[], []]);
   });
 
+  it("外への通信: 許可した宛先にだけ、出口を通して届く。直接は、外・ホスト・名前解決のどれも届かない", async () => {
+    // ホストで待ち受け、届いたかどうかを確かめる。Linux ではブリッジのアドレスからも届きうるので、すべてで待つ
+    let reached = 0;
+    const server = createServer((c) => (reached++, c.destroy())).listen(0, "0.0.0.0");
+    await once(server, "listening");
+    const { port } = server.address() as AddressInfo;
+    const lan = Object.values(networkInterfaces()).flat().find((i) => i?.family === "IPv4" && !i.internal)?.address ?? "192.168.65.254";
+    const p = prepare({ allowHosts: ["registry.npmjs.org"] });
+    const s = await p.start();
+    try {
+      const connect = async (host: string, target: number) => (await s.exec(`nc -w 3 ${host} ${target} </dev/null`)).code;
+      const subnet = sh("docker", ["network", "inspect", "--format", "{{(index .IPAM.Config 0).Subnet}}", `asbx-net-${p.key}`]);
+      const gateway = subnet.replace(/\.\d+\/\d+$/, ".1");
+      for (const host of ["host.docker.internal", "192.168.65.254", "172.17.0.1", gateway, lan]) assert.notEqual(await connect(host, port), 0, host);
+      assert.equal(reached, 0);
+      assert.notEqual(await connect("1.1.1.1", 443), 0);
+      assert.notEqual((await s.exec("nslookup -timeout=2 registry.npmjs.org")).code, 0, "名前に載せて送り出せない");
+
+      const via = async (target: string) => (await s.exec(`printf 'CONNECT ${target} HTTP/1.1\\r\\n\\r\\n' | nc -w 10 egress-proxy 8080 | head -1; exit 1`)).tail;
+      assert.match(await via("registry.npmjs.org:443"), /^HTTP\/1\.1 200 /);
+      for (const target of ["example.com:443", "registry.npmjs.org:80", `${lan}:${port}`]) {
+        const tail = await via(target);
+        assert.match(tail, /^HTTP\/1\.1 403 /);
+        assert.ok(tail.includes(`断りました: ${target}（`), tail);
+        await via(target);
+      }
+      assert.equal(p.warnings.length, 3, "同じ宛先は 1 回だけ知らせる");
+      assert.equal(reached, 0);
+    } finally {
+      server.close();
+      await s.remove();
+    }
+  });
+
+  it("setup が許可していない宛先に通信して失敗したら、宛先と直し方を出す", async () => {
+    const p = prepare({ setup: ["wget -T 5 -O- http://registry.example.com/x"] });
+    await assert.rejects(p.start(), (e: Error) => failsWith("SETUP_FAILED")(e) && /registry\.example\.com:80（.*allowHosts/.test(e.message));
+    assert.deepEqual([ids(p.key, "ps"), ids(p.key, "network")], [[], []]);
+  });
+
   it("setup はロックファイルが変わったときと volume が消えたときだけやり直す。残ったコンテナは次の起動で消す", async () => {
     const p = prepare();
     const setups = async (s: Sandbox) => (await s.exec("wc -l < /cache/setups")).tail.trim();
     const first = await p.start();
     await first.exec("touch node_modules/kept");
     const second = await p.start(); // first を消さずに起動する
-    assert.equal(ids(p.key, "ps").length, 2, "作業用と中継用");
+    assert.equal(ids(p.key, "ps").length, 3, "作業用、中継用、出口");
     assert.equal(await setups(second), "1");
     assert.equal((await second.exec("test -e node_modules/kept")).code, 0, "依存を引き継ぐ");
     writeFileSync(join(p.workdir, "lock"), "2");

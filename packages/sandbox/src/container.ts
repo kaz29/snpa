@@ -1,9 +1,11 @@
 import { createHash } from "node:crypto";
 import { readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { RunRequest } from "@agent-sandbox/common";
 import type { AuthEnv } from "./auth.js";
-import { docker, dockerOk, type DockerResult } from "./docker.js";
+import { docker, dockerOk, isSupportedDocker, MIN_DOCKER, type DockerResult } from "./docker.js";
+import { EGRESS_DEFAULTS, EGRESS_ENV, startEgress } from "./egress.js";
 import { RunFailure } from "./flow.js";
 import { prepareClaudeImage, type PrepareImage } from "./image.js";
 import { startProxy } from "./proxy.js";
@@ -18,6 +20,10 @@ const LABEL = "agent-sandbox";
 export const RUN_LABEL = `${LABEL}.run`;
 /** setup が成功したときのハッシュ。コンテナから書き換えられないよう、マウントしない outputDir に置く */
 const SETUP_HASH_FILE = "setup-hash";
+/** 作業用コンテナのネットワーク。外に出られず、ホスト側のアドレスも持たない */
+const ISOLATED = ["--internal", ...["ipv4", "ipv6"].flatMap((v) => ["-o", `com.docker.network.bridge.gateway_mode_${v}=isolated`])];
+/** 1 回のコマンドと、1 回の run で知らせる、断った宛先の数の上限。宛先は AI が決められる */
+const MAX_DENIED = 20;
 
 const short = (s: string) => createHash("sha256").update(s).digest("hex").slice(0, 12);
 
@@ -61,6 +67,8 @@ export interface SandboxOptions {
   onLine: (line: string) => void;
   /** 進み具合 */
   log: (message: string) => void;
+  /** 人に気づいてほしいこと */
+  warn: (message: string) => void;
   prepareImage?: PrepareImage;
 }
 
@@ -86,6 +94,10 @@ const envArgs = (env: Record<string, string> = {}) => Object.entries(env).flatMa
 /** 1 回の run で使うコンテナ。start したら、必ず remove する。 */
 export class Sandbox {
   private stopProxy?: () => void;
+  private stopEgress?: () => void;
+  /** 今までに断った宛先と、実行中のコマンドの間に断った宛先 */
+  private readonly denied = new Set<string>();
+  private readonly recentlyDenied = new Set<string>();
 
   private constructor(
     private readonly opts: SandboxOptions,
@@ -103,7 +115,9 @@ export class Sandbox {
     const gid = process.getgid?.() ?? 0;
     if (uid === 0) throw new RunFailure("ROOT_USER", "root では実行できません（Claude CLI が root での自動実行を拒否します）", false);
     const repo = inspectClone(req.workdir);
-    await dockerOk("Docker への接続", ["version", "--format", "{{.Server.Version}}"], { signal });
+    const version = await dockerOk("Docker への接続", ["version", "--format", "{{.Server.Version}}"], { signal });
+    // 古い版は設定を無視し、ホストに届くまま動くことがある
+    if (!isSupportedDocker(version)) throw new RunFailure("DOCKER_UNSUPPORTED", `Docker ${version} では外への通信を制限できません。${MIN_DOCKER} 以上にしてください`, false);
 
     const key = runKey(req.outputDir);
     const sandbox = new Sandbox(opts, key, `asbx-${req.runId.slice(0, 40)}-${key}`);
@@ -128,22 +142,31 @@ export class Sandbox {
       { type: "bind", source: realpathSync(join(req.workdir, ".git")), target: `${WORK}/.git`, readonly: true },
       ...volumes.map((v) => ({ type: "volume", source: v.name, target: v.target })),
     ];
-    const env = { ...stack.env, HOME, DISABLE_AUTOUPDATER: "1" };
+    const env = { ...EGRESS_DEFAULTS, ...stack.env, ...EGRESS_ENV, HOME, DISABLE_AUTOUPDATER: "1" };
     const network = `asbx-net-${key}`;
+    const helper = { network, signal, onLine: opts.onLine };
     try {
       signal.throwIfAborted();
-      await dockerOk("ネットワークの作成", ["network", "create", ...sandbox.labels("network"), network]);
-      // 途中で docker コマンドだけを止めると、後からコンテナができて残るので、signal は渡さない
-      await dockerOk("コンテナの起動", [
-        "run", "-d", "--init", "--name", sandbox.name, "--network", network, ...sandbox.labels("container"),
-        "--user", `${uid}:${gid}`, "--workdir", WORK, "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-        ...mounts.flatMap((m) => ["--mount", mountArg(m)]),
-        ...envArgs(env),
-        "--entrypoint", "sleep", image, "infinity",
+      await dockerOk("ネットワークの作成", ["network", "create", ...ISOLATED, ...sandbox.labels("network"), network]);
+      // 同時に起動して待ち時間を減らす。1 つが失敗しても、後から残りができないよう、すべて終わるのを待ってから片付ける
+      const started = await Promise.allSettled([
+        startEgress({
+          ...helper, name: `asbx-egress-${key}`, labels: sandbox.labels("egress"), allowHosts: stack.allowHosts, onDenied: (t) => sandbox.onDenied(t),
+        }).then((stop) => (sandbox.stopEgress = stop)),
+        startProxy({ ...helper, auth: opts.auth, name: `asbx-proxy-${key}`, labels: sandbox.labels("proxy") }).then((stop) => (sandbox.stopProxy = stop)),
+        // 途中で docker コマンドだけを止めると、後からコンテナができて残るので、signal は渡さない
+        dockerOk("コンテナの起動", [
+          "run", "-d", "--init", "--name", sandbox.name, "--network", network, ...sandbox.labels("container"),
+          "--user", `${uid}:${gid}`, "--workdir", WORK, "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+          ...mounts.flatMap((m) => ["--mount", mountArg(m)]),
+          ...envArgs(env),
+          "--entrypoint", "sleep", image, "infinity",
+        ]),
       ]);
+      signal.throwIfAborted();
+      for (const r of started) if (r.status === "rejected") throw r.reason;
       const failed = await sandbox.setup(volumes.some((v) => v.kind !== "cache" && created.has(v.name)));
       if (failed) throw new RunFailure("SETUP_FAILED", `setup に失敗しました（終了コード ${failed.code}）: ${failed.command}\n${failed.tail}`, true);
-      sandbox.stopProxy = await startProxy({ auth: opts.auth, name: `asbx-proxy-${key}`, network, labels: sandbox.labels("proxy"), signal, onLine: opts.onLine });
     } catch (e) {
       await sandbox.remove().catch((err: Error) => opts.log(err.message)); // 元の失敗を隠さない
       throw e;
@@ -151,9 +174,21 @@ export class Sandbox {
     return sandbox;
   }
 
-  /** シェルのコマンドを実行し、終了コードと出力の末尾を返す。 */
+  /** シェルのコマンドを実行し、終了コードと出力の末尾を返す。失敗し、その間に断った通信があれば、末尾に書き足す。 */
   async exec(command: string, { env, ...limits }: ExecOptions = {}): Promise<ExecResult> {
-    return docker(["exec", ...envArgs(env), this.name, "sh", "-c", command], { signal: this.opts.signal, onLine: this.opts.onLine, ...limits });
+    this.recentlyDenied.clear();
+    const r = await docker(["exec", ...envArgs(env), this.name, "sh", "-c", command], { signal: this.opts.signal, onLine: this.opts.onLine, ...limits });
+    if (r.code === 0 && !r.timedOut) return r;
+    await sleep(200); // 断った記録は別のコンテナから届くので、少し待つ
+    return this.recentlyDenied.size === 0 ? r : { ...r, tail: `${r.tail}\n${deniedMessage([...this.recentlyDenied])}` };
+  }
+
+  /** 設定漏れに気づけるよう、断った宛先を初めてのときに知らせる */
+  private onDenied(target: string): void {
+    if (this.recentlyDenied.size < MAX_DENIED) this.recentlyDenied.add(target);
+    if (this.denied.has(target) || this.denied.size >= MAX_DENIED) return;
+    this.denied.add(target);
+    this.opts.warn(deniedMessage([target]));
   }
 
   /** シェルを通さずにコマンドを実行し、標準出力の全体も返す。出力は onLine に流さない。 */
@@ -169,6 +204,7 @@ export class Sandbox {
   /** この run のコンテナとネットワークをすべて消す。中のプロセスも止まる。中断の後始末で使うので、中断されていても実行する。 */
   async remove(): Promise<void> {
     this.stopProxy?.();
+    this.stopEgress?.();
     await removeRunContainers(this.key);
   }
 
@@ -217,6 +253,9 @@ export class Sandbox {
     return null;
   }
 }
+
+const deniedMessage = (targets: string[]) =>
+  `許可していない宛先への通信を断りました: ${targets.join(", ")}（必要なら、stack.yaml の allowHosts に足してください。通せるのは HTTPS の 443 番だけです）`;
 
 function readOrNull(path: string): string | null {
   try {

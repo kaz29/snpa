@@ -87,15 +87,16 @@ export function prepare(over: Record<string, unknown> = {}) {
   writeFileSync(join(c.workdir, "lock"), "1");
   const def = { image: IMAGE, test: "true", setup: ["echo run >> /cache/setups"], lockfiles: ["lock"], depDirs: ["node_modules"], ...over };
   const logs: string[] = [];
+  const warnings: string[] = [];
   // Claude CLI の追加は時間がかかるので、元のイメージのまま使う
   const prepareImage = async (r: ImageRequest) => (await ensureImage(r.base, r), r.base);
   const start = (signal = new AbortController().signal) =>
-    Sandbox.start({ req: c.req, stack: Stack.parse(def), auth: "CLAUDE_CODE_OAUTH_TOKEN", signal, onLine: () => {}, log: (m) => logs.push(m), prepareImage });
+    Sandbox.start({ req: c.req, stack: Stack.parse(def), auth: "CLAUDE_CODE_OAUTH_TOKEN", signal, onLine: () => {}, log: (m) => logs.push(m), warn: (m) => warnings.push(m), prepareImage });
   const stacksDir = join(c.root, "stacks");
   mkdirSync(join(stacksDir, "s"), { recursive: true });
   writeFileSync(join(stacksDir, "s", "stack.yaml"), JSON.stringify(def)); // JSON は YAML としても読める
   const flow = containerFlow({ stacksDir, onLine: () => {}, prepareImage });
-  return { ...c, key, logs, start, flow };
+  return { ...c, key, logs, warnings, start, flow };
 }
 
 /** 偽の Claude で run 全体を実行する */

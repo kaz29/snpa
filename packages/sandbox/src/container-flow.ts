@@ -125,7 +125,7 @@ export function containerFlow(opts: ContainerFlowOptions): Flow {
     }
 
     async function runInContainer(): Promise<Outcome | { state: "approved"; approval: Approval }> {
-      const sandbox = await Sandbox.start({ req, stack, auth, signal, onLine: opts.onLine, log, prepareImage: opts.prepareImage });
+      const sandbox = await Sandbox.start({ req, stack, auth, signal, onLine: opts.onLine, log, warn, prepareImage: opts.prepareImage });
       try {
         log("コンテナの準備ができました");
         const conventions = stackFile(stack.conventions);

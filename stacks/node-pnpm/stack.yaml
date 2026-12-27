@@ -12,10 +12,13 @@ depDirs:
   - packages/*/node_modules
 lockfiles:
   - pnpm-lock.yaml
+allowHosts: # コンテナから通信してよい宛先。足りなければ、断った宛先が run のログに出る（docs/egress.md）
+  - registry.npmjs.org
 env:
   CI: "true" # 端末が無くても、確認を求めて止まらないようにする
   COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
   COREPACK_HOME: /cache/corepack
+  NODE_OPTIONS: --disable-warning=UNDICI-EHPA # 外への出口を使うと node の起動のたびに出る警告を消す
   npm_config_store_dir: /cache/pnpm
 conventions: conventions.md
 reviewPoints:

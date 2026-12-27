@@ -1,5 +1,5 @@
 /* 中継用コンテナの中で動く本体（docs/impl-loop.md「認証情報の中継」）。`node -e` で渡すので、1 ファイルで依存なしに保つ。
- * 標準入力の 1 行目で設定 { upstream, header, value, port } を受け取り、標準入力が閉じたら終わる。 */
+ * 標準入力の 1 行目で設定 { host, port, upstream, header, value } を受け取り、標準入力が閉じたら終わる。 */
 import http from "node:http";
 import https from "node:https";
 
@@ -7,7 +7,7 @@ const ALLOWED = new Set(["POST /v1/messages", "POST /v1/messages/count_tokens", 
 /** 作業用コンテナから来た認証情報と、接続ごとのヘッダーは渡さない */
 const DROP = ["authorization", "x-api-key", "cookie", "proxy-authorization", "host", "connection"];
 
-function serve({ upstream, header, value, port }) {
+function serve({ host, upstream, header, value, port }) {
   const base = new URL(upstream);
   const client = base.protocol === "https:" ? https : http;
   const server = http.createServer((req, res) => {
@@ -36,7 +36,7 @@ function serve({ upstream, header, value, port }) {
     req.pipe(out);
   });
   server.requestTimeout = 0;
-  server.listen(port, () => console.log(`ready ${server.address().port}`));
+  server.listen(port, host, () => console.log(`ready ${server.address().port}`));
 }
 
 let text = "";

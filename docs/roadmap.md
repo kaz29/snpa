@@ -46,7 +46,7 @@
 - [x] `resume`: `resolutions` を spec_analysis に注入し、承認済み仕様コミットから継続 (#16)。詳細は [cli-spec.md](cli-spec.md)「再開（resume）」
 - [x] test_impl → prod_impl → review（別セッション）のループ、`review_result` / `lastReview`、上限で `loop_exceeded`（20） (#17)。詳細は [impl-loop.md](impl-loop.md)。仕様分析は不明点を見落とすことがあるので、実装中に気づいた不明点も `blocked` になる（[cli-spec.md](cli-spec.md)「再開（resume）」）
 - [x] コンテナ実行: clone マウント、depDirs への volume 重ね掛け（ロックファイルハッシュで再インストール判定）、キャッシュ volume（D17）、UID/権限、issue クローズ時の volume 削除 (#14)。詳細は [container.md](container.md)
-- [ ] コンテナから外向きの通信を制限する (#49)
+- [x] コンテナから外向きの通信を制限する (#49)。詳細は [egress.md](egress.md)
 - [x] finalize（ホスト側）: push → Draft PR → `pushed` / `pr_created` (#18)。詳細は [finalize.md](finalize.md)
 - [x] `run --spec ... --stack ...`、`status`、`doctor`（人用） (#19)。詳細は [human-cli.md](human-cli.md)
 - [x] 契約適合テスト: e2e の `sandbox.cli` を実 CLI に差し替えても通る (#20)。詳細は [contract-test.md](contract-test.md)

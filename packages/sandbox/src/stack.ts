@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 import { z } from "zod";
 import { AUTH_ENV } from "./auth.js";
+import { EGRESS_ENV } from "./egress.js";
 
 /** このリポジトリの stacks/。対象リポジトリに置くと、コンテナ内の AI が自分の実行条件を書き換えられる */
 export const DEFAULT_STACKS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "../../../stacks");
@@ -19,10 +20,16 @@ const InnerPath = Text.refine(
 const DepDir = InnerPath.refine((p) => !p.includes("**") && !p.split("/").at(-1)!.includes("*"), "`*` は途中の階層にだけ使えます（`**` は不可）")
   .refine((p) => !p.split("/").includes(".git"), ".git は指定できません");
 /** CLI が決めるものと、秘密情報 */
-const RESERVED_ENV: string[] = ["HOME", "DISABLE_AUTOUPDATER", "ANTHROPIC_AUTH_TOKEN", ...AUTH_ENV];
+const RESERVED_ENV: string[] = ["HOME", "DISABLE_AUTOUPDATER", "ANTHROPIC_AUTH_TOKEN", ...AUTH_ENV, ...Object.keys(EGRESS_ENV)];
 const Env = z.record(
   z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "環境変数の名前が不正です").refine((k) => !RESERVED_ENV.includes(k), "この環境変数は指定できません"),
   z.string(),
+);
+
+/** IP アドレスや `localhost`、`*` は使えない。末尾を英字で始まる名前に限るので、10 進や 16 進で書いた IP アドレスも通らない */
+const Host = Text.toLowerCase().refine(
+  (h) => h.length <= 253 && /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/.test(h),
+  "`registry.npmjs.org` のようなホスト名だけを書いてください（URL、ポート、IP アドレス、`*` は不可）",
 );
 
 /** stacks/<name>/stack.yaml。書き間違いに気づけるよう、知らない項目はエラーにする。 */
@@ -37,6 +44,8 @@ export const Stack = z.strictObject({
   depDirs: z.array(DepDir).default([]),
   /** 内容が変わったら setup をやり直すファイル（clone からの相対パス）。空なら毎回 setup を実行する */
   lockfiles: z.array(InnerPath).default([]),
+  /** コンテナから通信してよい宛先（HTTPS のみ）。Claude の API は書かなくてよい */
+  allowHosts: z.array(Host).default([]),
   /** コンテナ全体に渡す環境変数。秘密情報は書かない */
   env: Env.default({}),
   /** フェーズごとのプロンプト（スタックのディレクトリからの相対パス）。省略したフェーズは標準のものを使う */

@@ -104,6 +104,13 @@ describe("asbx stacks（実プロセス）", () => {
     assert.equal(cli("stacks", "validate", "--stacks-dir", join(mixed, "none")).code, 30);
   });
 
+  it("clean は --stacks-dir を受け取って無視する（sandbox.cli に書くと、run と同じく付くため）", () => {
+    const r = cli("--stacks-dir", "x", "clean", "--output-dir", join(stacks(), "none"));
+    assert.equal(r.code, 30);
+    assert.match(r.err, /outputDir がありません/); // 引数の検査は通っている
+    assert.doesNotMatch(r.err, /usage:/);
+  });
+
   it("使い方の誤りは usage を表示して 30", () => {
     for (const args of [["stacks"], ["stacks", "list", "x"], ["stacks", "validate", "a", "b"], ["run", "--stacks-dir", "x"], ["clean"], ["clean", "x", "--output-dir", "x"], ["stacks", "list", "--output-dir", "x"], ["doctor", "x"], ["stacks", "list", "--stack", "x"]]) {
       const r = cli(...args);

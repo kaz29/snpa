@@ -41,7 +41,8 @@ export async function main(argv: string[], opts: Partial<RunOptions> = {}): Prom
     stacksDir = values["stacks-dir"] ?? DEFAULT_STACKS_DIR;
     const outputDir = values["output-dir"];
     if (positionals[0] === "clean") {
-      if (positionals.length !== 1 || !outputDir || values.request !== undefined || values["stacks-dir"] !== undefined) return fail(USAGE);
+      // --stacks-dir は使わないが、受け取る。オーケストレーターは sandbox.cli に書かれた指定を、run にも clean にも付ける
+      if (positionals.length !== 1 || !outputDir || values.request !== undefined) return fail(USAGE);
       return await cleanCommand(outputDir, (m) => console.log(redact(m)), fail);
     }
     if (outputDir !== undefined) return fail(USAGE);

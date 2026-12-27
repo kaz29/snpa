@@ -180,7 +180,7 @@ reviewPoints: ["セキュリティ", "テストの網羅性", ...]
 - 引数や request が不正なら、`status.json` を書かずに 30 で終わる（出力先を信用できないため）。理由は stderr に出す。
 - workdir のブランチが `git.branch` と違えば、何もせずに `BRANCH_MISMATCH`（30）で終わる。
 - 原因の分からない例外は `INTERNAL_ERROR`（10、再試行可）にする。
-- `blocked` / `loop_exceeded` で止まるとき積んだコミットを push するかは**未決**（案: 常に push してから終了）。
+- `blocked` / `loop_exceeded` で止まるとき積んだコミットを push する（D28、[finalize.md](finalize.md)。未実装）。
 
 ## 受け入れ基準
 オーケストレーターの e2e（`packages/orchestrator/test/e2e.test.ts`）の `sandbox.cli` を実 CLI に差し替えても通ること（契約適合テスト）。

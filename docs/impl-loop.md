@@ -3,7 +3,7 @@
 仕様分析の後、テスト → 実装 → レビューを繰り返す部分の設計（#17）。
 CLI 全体は [cli-spec.md](cli-spec.md)、コンテナと認証情報の守り方は [container.md](container.md)。
 
-> **状態: 設計は承認済み（2026-12-27）、認証情報の中継だけ実装済み**。決定は [decisions.md](decisions.md) の D25〜D27。実装したら cli-spec / container / contract も更新する。
+> **状態: 設計は承認済み（2026-12-27）、認証情報の中継と、ホスト側の git の操作を実装済み。フェーズとループは未実装**。決定は [decisions.md](decisions.md) の D25〜D27。実装したら cli-spec / container / contract も更新する。
 
 ## 要点
 1. **Claude にコマンドの実行も許し、本物の認証情報は作業用コンテナに入れない**。中継用のコンテナが、API に送るときだけ本物に差し替える
@@ -158,9 +158,9 @@ flowchart LR
 
 - **テストの前に `git add` し、その内容だけをコミットする**。テストが作ったファイル（カバレッジなど）や、テストのコードによる書き換えが混ざらない
 - **コンテナを再起動する**: Claude やテストが裏で残したプロセスが、確認とコミットの間にファイルを書き換えないようにする。`node_modules` などの volume は残る
-- **別の `.git` を調べる**: 作業ツリーの中にあると、ホストの git がその設定を読み、仕込まれたコマンドを実行しうる。git を呼ぶ前に、ファイルとして探す。submodule のあるリポジトリは対象外になる
-- **git の設定**: `core.hooksPath=/dev/null`、`core.fsmonitor=false`、`commit.gpgSign=false`。ホストの個人設定は読まない（`GIT_CONFIG_GLOBAL=/dev/null`、`GIT_CONFIG_NOSYSTEM=1`）。このため Git LFS を使うリポジトリは対象外で、見つけたら最初に止める
-- **指示書は AI に変えさせない**。仕様は人の回答だけで変わる（D7、D8）。変更があれば戻し、警告を残す
+- **別の `.git` を調べる**: 作業ツリーの中にあると、ホストの git がその設定を読み、仕込まれたコマンドを実行しうる。git を呼ぶ前に、ファイルとして探す（無視されるファイルの中も含む）。submodule のあるリポジトリは対象外になる
+- **git の設定**: `core.hooksPath=/dev/null`、`core.fsmonitor=false`、`commit.gpgSign=false`。ホストの個人設定は読まない（`GIT_CONFIG_GLOBAL=/dev/null`、`GIT_CONFIG_NOSYSTEM=1`）。このため、Git LFS や git-crypt のように `.gitattributes` の `filter` を使うリポジトリは対象外で、見つけたら最初に止める
+- **指示書は AI に変えさせない**。仕様は人の回答だけで変わる（D7、D8）。変更があれば戻し、警告を残す。戻せるように、指示書はコミット済みでなければ始めない（`SPEC_INVALID`）
 - **コミットする人の名前**: オーケストレーターが、設定の `git.userName` / `userEmail` を `GIT_AUTHOR_*` / `GIT_COMMITTER_*` で CLI に自動で渡す。設定項目は増えない。手で動かすときはホストの git の設定を使い、どちらも無ければ最初に止める
 - 変更が無ければコミットしない
 
@@ -175,7 +175,9 @@ Asbx-Phase: test_impl
 
 題名は test_impl が `test:`、prod_impl が `feat:`。内容は issue の題名で、Claude の `summary` を本文に入れる。
 
-**書きかけの扱い**: 失敗や中断でコミットされなかった変更は、run の開始時と終了時に `git stash` に退避する。残すと、オーケストレーターが人の変更を取り込むときに失敗しうる。消さないので、後から取り出せる。
+**書きかけの扱い**: 失敗や中断でコミットされなかった変更は、run の開始時と終了時に `git stash` に退避する。残すと、オーケストレーターが人の変更を取り込むときに失敗しうる。消さないので、後から取り出せる。退避したら、次の起動で `setup` をやり直す（`setup` が作ったファイルも退避したかもしれないため）。
+
+`setup` が作るファイルは、リポジトリの `.gitignore` に入れておく。入っていないと、run のたびに退避され、AI のコミットにも混ざる。
 
 ## 具体例
 
@@ -195,7 +197,7 @@ Asbx-Phase: test_impl
 | `BASELINE_TESTS_FAILED` | しない | 実装を始める前から、テストが通らない |
 | `PROXY_FAILED` | する | 中継を用意できない |
 | `NESTED_GIT` | しない | 作業ツリーの中に別の `.git` がある |
-| `REPO_UNSUPPORTED` | しない | submodule か Git LFS を使っている |
+| `REPO_UNSUPPORTED` | しない | submodule か、Git LFS などの `filter` を使っている |
 | `GIT_IDENT_MISSING` | しない | コミットする人の名前が決まらない |
 
 Claude の失敗は仕様分析と同じ分類（cli-spec.md）。

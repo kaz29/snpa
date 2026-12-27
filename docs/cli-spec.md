@@ -19,6 +19,7 @@
 - `src/container-flow.ts`: コンテナを用意してフローを実行し、最後に消す
 - `src/spec-analysis.ts`: 仕様分析のプロンプト、結果の形、指示書の読み込み。`src/claude.ts`: コンテナ内の Claude の起動と、失敗の分類
 - `src/proxy.ts`: 中継用コンテナの起動。`src/proxy-server.mjs`: その中で動く本体
+- `src/work-tree.ts`: ホスト側の git の操作（書きかけの退避、コミット、指示書の保護）
 - `src/container.ts`: コンテナと volume の操作、`setup`。`src/image.ts`: 派生イメージ。`src/clean.ts`: 片付け。`src/workspace.ts`: clone の検査と `depDirs` の展開。`src/docker.ts`: `docker` コマンドの実行
 
 オーケストレーターの `sandbox.cli` には `node` の実体と `bin/asbx.mjs` を絶対パスで指定する（例: `packages/orchestrator/config.example.json`）。Volta の shim の `node` を挟むと SIGTERM が届かず、CLI が残る。書くべきパスは `asbx doctor` で分かる。
@@ -69,7 +70,7 @@ flowchart LR
 | エラー | 再試行 | 意味 |
 |---|---|---|
 | `AUTH_MISSING` | しない | 認証情報の環境変数が無い |
-| `SPEC_INVALID` | しない | 指示書が無い、空、または workdir の外を指している（リンクを含む） |
+| `SPEC_INVALID` | しない | 指示書が無い、空、コミットされていない、または workdir の外を指している（リンクを含む） |
 | `SPEC_NOT_APPLIED` | しない | 承認済みの回答が作業ブランチの仕様に無い（「再開（resume）」） |
 | `CLAUDE_USAGE_LIMIT` | しない | サブスクリプションの利用枠切れ。数分後の自動再試行では直らないことが多いので、人に渡す |
 | `CLAUDE_AUTH_FAILED` | しない | トークンか API キーが無効（401 / 403） |

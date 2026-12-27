@@ -1,0 +1,179 @@
+import { execFile } from "node:child_process";
+import { readdirSync, realpathSync } from "node:fs";
+import { isAbsolute, join, relative, resolve } from "node:path";
+import { RunFailure } from "./flow.js";
+
+/* ホスト側で行う git の操作（docs/impl-loop.md「ホスト側のコミット」）。作業ツリーの中身は、コンテナ内の AI が書き換えられる。 */
+
+/** 作業ツリーに仕込まれたものを実行せず、ホストの個人設定で結果が変わらないようにする */
+const SAFE_ARGS = ["core.hooksPath=/dev/null", "core.fsmonitor=false", "core.excludesFile=/dev/null", "core.attributesFile=/dev/null", "commit.gpgSign=false"].flatMap((c) => ["-c", c]);
+
+export interface Ident {
+  name: string;
+  email: string;
+}
+
+const run = (cwd: string, args: string[], opts: { env?: NodeJS.ProcessEnv; input?: string } = {}) =>
+  new Promise<string>((done, reject) => {
+    const child = execFile("git", args, { cwd, env: opts.env, maxBuffer: 256 * 1024 * 1024 }, (e, stdout, stderr) => {
+      if (e) reject(new Error(`git ${args.find((a) => /^[a-z][a-z-]*$/.test(a))} に失敗しました: ${stderr.trim() || e.message}`));
+      else done(stdout);
+    });
+    child.stdin!.on("error", () => {}); // 読まずに終わった場合。理由は終了コードで分かる
+    child.stdin!.end(opts.input ?? "");
+  });
+
+/** コミットする人。オーケストレーターは環境変数で渡す。手で動かすときは、ホストの git の設定を使う。 */
+export async function resolveIdent(workdir: string, env: NodeJS.ProcessEnv = process.env): Promise<Ident> {
+  const config = async (key: string) => (await run(workdir, ["config", "--get", key], { env }).catch(() => "")).trim();
+  const name = env.GIT_COMMITTER_NAME || (await config("user.name"));
+  const email = env.GIT_COMMITTER_EMAIL || (await config("user.email"));
+  if (!name || !email) {
+    throw new RunFailure("GIT_IDENT_MISSING", "コミットする人の名前が決まりません。git config --global user.name と user.email を設定してください", false);
+  }
+  return { name, email };
+}
+
+/** 別の `.git` があると、ホストの git がその設定を読み、仕込まれたコマンドを実行しうる。git を呼ばずに探す。 */
+export function findNestedGit(workdir: string): string | null {
+  const dirs = [""];
+  while (dirs.length > 0) {
+    const dir = dirs.pop()!;
+    for (const e of readdirSync(join(workdir, dir), { withFileTypes: true })) {
+      const path = join(dir, e.name);
+      if (e.name.toLowerCase() === ".git") {
+        if (path !== ".git") return path;
+      } else if (e.isDirectory()) dirs.push(path);
+    }
+  }
+  return null;
+}
+
+export type CommitPhase = "test_impl" | "prod_impl";
+const COMMIT_TYPE: Record<CommitPhase, string> = { test_impl: "test", prod_impl: "feat" };
+
+export interface CommitInfo {
+  issue: { id: string; title: string };
+  loop: number;
+  phase: CommitPhase;
+  summary: string;
+}
+
+/** 作業ツリーへの git の操作。どの操作も、先に別の `.git` が無いことを確かめる。 */
+export class WorkTree {
+  private readonly env: NodeJS.ProcessEnv;
+
+  private constructor(
+    private readonly workdir: string,
+    ident: Ident,
+  ) {
+    // GIT_DIR などが残っていると、別のリポジトリを操作してしまう
+    const inherited = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_")));
+    this.env = {
+      ...inherited, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0",
+      GIT_AUTHOR_NAME: ident.name, GIT_AUTHOR_EMAIL: ident.email, GIT_COMMITTER_NAME: ident.name, GIT_COMMITTER_EMAIL: ident.email,
+    };
+  }
+
+  static async open(workdir: string, ident: Ident): Promise<WorkTree> {
+    const tree = new WorkTree(workdir, ident);
+    await tree.checkSupported();
+    return tree;
+  }
+
+  /** コミットされていない変更を stash に退避する。退避したら true。 */
+  async stashLeftovers(message: string): Promise<boolean> {
+    this.checkNested();
+    if (!(await this.git(["status", "--porcelain", "--untracked-files=normal"]))) return false;
+    // --literal-pathspecs を付けると、内部で呼ばれる git clean の `:/` が効かず、未追跡のファイルが残る
+    await run(this.workdir, [...SAFE_ARGS, "stash", "push", "--quiet", "--include-untracked", "-m", message], { env: this.env });
+    return true;
+  }
+
+  /** 指示書はコミット済みであること。未コミットだと、退避に巻き込まれ、AI による変更を戻すこともできない。 */
+  async checkSpecCommitted(specPath: string): Promise<void> {
+    this.checkNested();
+    const path = this.inner(specPath);
+    if (path && (await this.git(["ls-files", "--others", "-z", "--", path]))) {
+      throw new RunFailure("SPEC_INVALID", `指示書がコミットされていません: ${specPath}`, false);
+    }
+  }
+
+  /** 指示書を読むときに通るファイル（途中のリンクと、その先の実体を含む）を返す。readSpec で確かめた後に呼ぶ。 */
+  async specFiles(specPath: string): Promise<string[]> {
+    const lexical = this.inner(specPath);
+    const real = relative(realpathSync(this.workdir), realpathSync(resolve(this.workdir, specPath)));
+    const parts = lexical?.split("/") ?? [];
+    const paths = new Set([...parts.map((_, i) => parts.slice(0, i + 1).join("/")), real]);
+    const entries = (await this.git(["ls-tree", "-z", "HEAD", "--", ...paths])).split("\0").filter(Boolean);
+    return entries.filter((e) => !e.startsWith("040000 ")).map((e) => e.slice(e.indexOf("\t") + 1));
+  }
+
+  /**
+   * 今の内容をコミットの対象にする。protect（指示書）への変更は戻し、戻したファイルを返す。
+   * テストの前に呼び、テストのコードによる書き換えがコミットに混ざらないようにする。
+   */
+  async stage(protect: string[]): Promise<string[]> {
+    this.checkNested();
+    await this.git(["add", "--all"]);
+    if (protect.length === 0) return [];
+    const changed = (await this.git(["diff", "--cached", "--name-only", "--no-renames", "-z", "HEAD", "--", ...protect])).split("\0").filter(Boolean);
+    if (changed.length > 0) await this.git(["checkout", "HEAD", "--", ...changed]);
+    return changed;
+  }
+
+  /** stage した後の変更（テストが作ったものなど）を捨てる。無視されるファイルと、keep（マウント先）は残す。 */
+  async discardUnstaged(keep: string[]): Promise<void> {
+    this.checkNested();
+    const excludes = keep.flatMap((d) => ["-e", `/${d.replace(/[\\*?[\]]/g, "\\$&")}`]);
+    await this.git(["clean", "-fdq", ...excludes]);
+    await this.git(["checkout-index", "--all", "--force"]);
+  }
+
+  /** stage した内容だけをコミットし、SHA を返す。変更が無ければ null。 */
+  async commitStaged(info: CommitInfo): Promise<string | null> {
+    this.checkNested();
+    if (!(await this.git(["diff", "--cached", "--name-only", "HEAD"]))) return null;
+    await this.git(["commit", "--quiet", "--no-verify", "--cleanup=whitespace", "-F", "-"], commitMessage(info));
+    return (await this.git(["rev-parse", "HEAD"])).trim();
+  }
+
+  private git(args: string[], input?: string): Promise<string> {
+    return run(this.workdir, ["--literal-pathspecs", ...SAFE_ARGS, ...args], { env: this.env, input });
+  }
+
+  /** 指示書のパスを workdir からの相対にする。外なら null（readSpec が断る） */
+  private inner(path: string): string | null {
+    for (const root of [this.workdir, realpathSync(this.workdir)]) {
+      const rel = relative(root, resolve(root, path));
+      if (rel && rel !== ".." && !rel.startsWith("../") && !isAbsolute(rel)) return rel;
+    }
+    return null;
+  }
+
+  private checkNested(): void {
+    const path = findNestedGit(this.workdir);
+    if (path) throw new RunFailure("NESTED_GIT", `作業ツリーの中に別の .git があります。確かめて消してください: ${path}`, false);
+  }
+
+  /** submodule と、git の外のプログラムで変換するファイル（LFS など）は、安全に扱えない。 */
+  private async checkSupported(): Promise<void> {
+    const bad = (why: string) => new RunFailure("REPO_UNSUPPORTED", `このリポジトリは扱えません: ${why}`, false);
+    const entries = (await this.git(["ls-tree", "-r", "-z", "HEAD"])).split("\0").filter(Boolean);
+    for (const e of entries) {
+      const [mode, , sha] = e.slice(0, e.indexOf("\t")).split(" ");
+      const path = e.slice(e.indexOf("\t") + 1);
+      if (mode === "160000") throw bad(`submodule があります: ${path}`);
+      if (!/(^|\/)\.gitattributes$/.test(path)) continue;
+      const lines = (await this.git(["cat-file", "blob", sha!])).split("\n");
+      const filter = lines.find((l) => !l.trimStart().startsWith("#") && /\sfilter=\S/.test(l));
+      if (filter) throw bad(`Git LFS などの filter を使っています: ${path}: ${filter.trim()}`);
+    }
+  }
+}
+
+function commitMessage({ issue, loop, phase, summary }: CommitInfo): string {
+  const title = issue.title.replace(/\s+/g, " ").trim();
+  // Asbx- の行は最後の段落に置く。summary に似た行があっても、git は trailer として読まない
+  return [`${COMMIT_TYPE[phase]}: ${title} (#${issue.id})`, summary.trim(), `Asbx-Loop: ${loop}\nAsbx-Phase: ${phase}`].filter(Boolean).join("\n\n") + "\n";
+}

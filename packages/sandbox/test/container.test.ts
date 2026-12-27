@@ -23,7 +23,14 @@ RUN printf '%s\\n' '#!/bin/sh' 'cat > /work/got-input' 'printf "%s\\0" "$@" > /w
 // 本物の認証情報をテストのコンテナに渡さない
 delete process.env.ANTHROPIC_API_KEY;
 process.env.CLAUDE_CODE_OAUTH_TOKEN = "dummy-token-for-test";
+for (const who of ["AUTHOR", "COMMITTER"]) Object.assign(process.env, { [`GIT_${who}_NAME`]: "t", [`GIT_${who}_EMAIL`]: "t@t" });
 const sh = (cmd: string, args: string[], cwd?: string) => execFileSync(cmd, args, { cwd, encoding: "utf8" }).trim();
+/** 指示書はコミット済みで、偽の Claude が使うファイルは無視される状態にする */
+function commitAll(workdir: string) {
+  writeFileSync(join(workdir, ".git/info/exclude"), "/got-*\n/fake*\n/setup-env\n/started\n");
+  sh("git", ["add", "."], workdir);
+  sh("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "spec"], workdir);
+}
 const tmp = () => mkdtempSync(join(tmpdir(), "container-"));
 
 function clone(origin?: string) {
@@ -288,6 +295,7 @@ describe("Sandbox（実際の Docker）", { skip: !hasDocker && !process.env.CI 
     const p = prepare(stack);
     execFileSync("docker", ["build", "-q", "-t", FAKE_IMAGE, "-"], { input: FAKE_DOCKERFILE });
     writeFileSync(join(p.workdir, "spec.md"), "上限を付ける");
+    commitAll(p.workdir);
     writeFileSync(join(p.workdir, "fake.json"), typeof result === "string" ? result : JSON.stringify(result));
     writeFileSync(join(p.workdir, "fake-code"), String(code));
     const flow = containerFlow({ stacksDir: join(p.root, "stacks"), onLine: () => {}, prepareImage: async () => FAKE_IMAGE, claudeTimeoutMs: timeoutMs });
@@ -335,6 +343,18 @@ describe("Sandbox（実際の Docker）", { skip: !hasDocker && !process.env.CI 
     assert.doesNotMatch(p.got("env"), /dummy-/);
     assert.doesNotMatch(p.got("env"), /ANTHROPIC_API_KEY/);
     assert.doesNotMatch(readFileSync(join(p.workdir, "setup-env"), "utf8"), /dummy-/, "setup には渡さない");
+  });
+
+  it("書きかけは、始める前と終わった後に stash へ退避し、setup をやり直す", async () => {
+    const p = prepareAnalysis(ok([]), { stack: { setup: ["echo made > made-by-setup"] } });
+    const list = () => sh("git", ["stash", "list"], p.workdir).split("\n").filter(Boolean).length;
+    writeFileSync(join(p.workdir, "spec.md"), "書きかけの指示書");
+    assert.equal(await p.run(), 30);
+    assert.equal(p.status().error!.code, "NOT_IMPLEMENTED");
+    assert.equal(JSON.parse(p.got("input")).specText, "上限を付ける", "コミット済みの指示書を使う");
+    assert.equal(list(), 2, "始める前の指示書と、setup が作ったもの");
+    assert.equal(sh("git", ["status", "--porcelain"], p.workdir), "");
+    assert.equal(existsSync(join(p.req.outputDir, "setup-hash")), false);
   });
 
   it("spec_analysis: 不明点が無ければ、未実装の失敗で終わり、コンテナを残さない", async () => {
@@ -420,6 +440,7 @@ describe("Sandbox（実際の Docker）", { skip: !hasDocker && !process.env.CI 
   it("run 全体: setup の途中で中断すると、コンテナを消して 130 で終わる", async () => {
     const p = prepare({ setup: ["touch started; sleep 300"] });
     writeFileSync(join(p.workdir, "spec.md"), "仕様");
+    commitAll(p.workdir);
     const ac = new AbortController();
     const done = executeRun(p.req, { flow: p.flow, signal: ac.signal });
     const deadline = Date.now() + 60_000;

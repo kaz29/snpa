@@ -162,7 +162,7 @@ issue の取得、`syncBranch`、起動（`launch`）のどれかに失敗した
 | `maxRetries` / `retryBackoffMs` | 2 / 60000 | |
 | `maxProposalRounds` | 3 | |
 | `approvers` | — | 廃止。残っていれば起動時にエラー |
-| `git.userName` / `userEmail` | `agent-orchestrator` / `agent-orchestrator@localhost` | 仕様コミットの作者 |
+| `git.userName` / `userEmail` | `agent-orchestrator` / `agent-orchestrator@localhost` | 仕様コミットと、sandbox が積むコミットの作者（環境変数で自動的に渡す） |
 
 例: `packages/orchestrator/config.example.json`。起動の前に `asbx doctor` で、Docker・Claude の認証・スタックなどを点検できる（オーケストレーターと同じ環境変数で実行する）
 

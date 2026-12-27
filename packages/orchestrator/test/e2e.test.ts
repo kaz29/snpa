@@ -12,6 +12,9 @@ describe("orchestrator e2e（実git・実プロセス・偽sandbox）", () => {
     assert.deepEqual(s.tracker.labelsOf("1"), ["ai:review"]);
     assert.match(s.tracker.lastComment("1")!.body, /https:\/\/example\.test\/pull\/1/);
     assert.match(s.remoteFile("ai/issue-1", "impl/1.txt"), /implemented issue 1/); // 作業ブランチにコミットが積まれる
+    // 設定の git.userName / userEmail が、sandbox のコミットにも使われる
+    const work = join(s.config.runsRoot, "issue-1", "work");
+    assert.equal(sh(work, "log", "-1", "--format=%an <%ae> %cn"), `${s.config.git.userName} <${s.config.git.userEmail}> ${s.config.git.userName}`);
     // main は汚れない
     assert.throws(() => s.remoteFile("main", "impl/1.txt"));
   });

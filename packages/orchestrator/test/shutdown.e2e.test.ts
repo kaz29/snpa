@@ -73,6 +73,35 @@ describe("オーケストレーターの終了と再起動", { concurrency: true
     assert.equal(stateOf(s, 1).status, "running", "次の起動で再開する");
   });
 
+  it("ラベルの更新を待つ間に shutdown されたら、その run を起動しない", T, async () => {
+    const s = setup();
+    s.tracker.add({ number: 1, title: "[ok]", body, labels: ["ai:ready"] });
+    const original = s.tracker.setLabels.bind(s.tracker);
+    let release = () => {};
+    const reached = new Promise<void>((arrived) => {
+      s.tracker.setLabels = async (id, change) => {
+        s.tracker.setLabels = original; // 止めるのは最初の 1 回だけ
+        arrived();
+        await new Promise<void>((r) => (release = r)); // GitHub の応答が遅い想定
+        await original(id, change);
+      };
+    });
+    const ticking = s.orch.tick();
+    await reached;
+    await s.orch.shutdown(); // この時点で動いている sandbox は無い
+    release();
+    await ticking;
+    assert.equal(s.orch.runningCount, 0);
+    assert.equal(existsSync(join(dirOf(s, 1), "out", "request.json")), false, "sandbox を起動していない");
+    assert.equal(stateOf(s, 1).status, "running");
+    assert.deepEqual(s.tracker.labelsOf("1"), ["ai:running"]);
+
+    const orch2 = s.make(); // 次の起動で再開する
+    orch2.recover();
+    await settle(orch2);
+    assert.deepEqual(s.tracker.labelsOf("1"), ["ai:review"]);
+  });
+
   for (const sig of ["SIGTERM", "SIGKILL"] as const) {
     it(`main.ts を ${sig} で止めてすぐ再起動しても、sandbox は同時に 2 つ動かない`, T, async () => {
       const s = setup();

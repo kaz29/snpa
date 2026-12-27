@@ -65,7 +65,7 @@ PR をレビューする前に、push しただけで動く。レビューでは
 
 ## PR
 - リポジトリは、契約の `RunRequest` に足す `github`（`owner` / `repo` / `apiBase`）で受け取る。オーケストレーターが自分の設定から渡すので、設定項目は増えない。clone の URL からは推測しない（SSH の別名やローカルのパスもあるため）。人用の `run --spec` だけは、github.com の URL から読む（[human-cli.md](human-cli.md)）
-- トークンは、オーケストレーターから引き継ぐ環境変数 `GITHUB_TOKEN` を使う
+- トークンは、オーケストレーターから引き継ぐ環境変数 `GITHUB_TOKEN` を使う。必要な権限は [orchestrator.md](orchestrator.md)「GitHub のトークン」
 - `github` かトークンが無ければ、Claude を動かす前に止める
 - 題名は `<issue の題名> (#N)`。本文は `Closes #N`、レビューの要約、`should` の指摘、コミットの一覧。issue 番号が無ければ（人用の `run --spec`）、`(#N)` と `Closes #N` を書かない
 - AI が書いた文はコードブロックに入れる。`@名前` での通知や、`Closes #5` で別の issue を閉じることを防ぐ
@@ -124,4 +124,4 @@ PR を作った直後に落ちても、次の起動で開いている PR を見�
 - `runs/` とログに、本物のトークンは残らなかった
 - 1 回あたり約 65 秒、API 料金に換算して約 $0.10
 
-**GitHub では未確認**: push の失敗（拒否、権限不足、通信の失敗）、有効だが権限の足りないトークン、Draft に対応しないリポジトリ、GHES。
+**GitHub では未確認**: push の失敗（拒否、権限不足、通信の失敗）、Pull requests の書き込み権限が無いトークン（Contents が無い場合は確認済み）、Draft に対応しないリポジトリ、GHES。

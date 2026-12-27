@@ -8,6 +8,19 @@ GITHUB_TOKEN=... pnpm --filter @snpa/orchestrator start <config.json>
 ```
 `main.ts` は config を検証し、依存（`GitHubTracker` / `CommandProposer` / `GitOps` / `ProcessRunner`）を組み立てて `recover()` → `tick()` を `pollIntervalMs` ごとに回す。SIGINT/SIGTERM を受けると新しい sandbox の起動をやめ、動いている sandbox に SIGTERM を送り、すべて終わるまで待って終了する（`killGraceMs` を過ぎたものは SIGKILL。止めた run は次回起動時の `recover()` で再開）。処理中の tick は 3 秒だけ待つ。常駐の仕組み（systemd など）の停止の猶予は `killGraceMs` より長くする。`node` が Volta の shim だと、shim に送った SIGTERM は本体に届かず、本体が動き続ける。常駐させるときは `volta which node` で得た実体を使い、本体に直接シグナルを送る。
 
+### GitHub のトークン（`GITHUB_TOKEN`）に必要な権限
+対象のリポジトリだけを選んだ fine-grained PAT なら、次の権限を付ける。オーケストレーターと sandbox（PR の作成）で同じトークンを使う。
+
+| 権限 | レベル | 使うところ |
+|---|---|---|
+| Issues | Read and write | issue とラベルの一覧、ラベルの付け外し、付いた時刻、コメント |
+| Pull requests | Read and write | Draft PR の検索と作成 |
+| Contents | Read-only | PR の作成。無いと 422 `not all refs are readable` で失敗する |
+| Metadata | Read-only | 自動で付く |
+
+- 2026-12-27 に、非公開リポジトリと fine-grained PAT で確認した。Issues と Pull requests だけでは PR を作れず、Contents を足すと作れた
+- clone と push は、`GITHUB_TOKEN` ではなくホストの git の認証を使う。同じ PAT を git の認証にも使うなら、Contents を Read and write にする
+
 ### 起動前の点検（`--check`）
 ```bash
 GITHUB_TOKEN=... pnpm --filter @snpa/orchestrator start --check <config.json>
@@ -17,6 +30,7 @@ GITHUB_TOKEN=... pnpm --filter @snpa/orchestrator start --check <config.json>
 | 項目 | 確かめること | NG にしないもの・確かめないこと |
 |---|---|---|
 | GitHub の issue | `GITHUB_TOKEN` で `labels.ready` の付いた issue の一覧を読める | 書き込みの権限（変更せずに確かめる方法が無い） |
+| GitHub の PR | `GITHUB_TOKEN` で `baseBranch` と PR の一覧を読める | 書き込みの権限。公開リポジトリは権限が無くても読めるので、不足を見つけられない |
 | ラベル | `labels.*` がリポジトリにある。`labels.ready` が無い、または大文字と小文字が違えば NG（GitHub は区別しないが、オーケストレーターは区別する） | `labels.ready` 以外が無いときは注意。付けるときに GitHub が作る |
 | cloneUrl | 認証情報が埋め込まれていない。読めて、`baseBranch` がある | |
 | push | 空のコミットを新しいブランチに `git push --dry-run` できる | ブランチの保護などの規則 |

@@ -11,11 +11,12 @@ import { ImplLoop } from "./impl-loop.js";
 import { earlyPullRequestText, ensurePullRequest, noChanges, pullRequestText, selectGitHub, type PullRequestInput } from "./pull-request.js";
 import { createRedactor } from "./redact.js";
 import { checkResolutions, phaseInput, readSpec, renameAnswered, SpecAnalysis, specAnalysisPrompt } from "./spec-analysis.js";
-import { loadStack } from "./stack.js";
+import { describeStackErrors, loadStack, originLabel } from "./stack.js";
 import { resolveIdent, WorkTree, type Ident } from "./work-tree.js";
 
 export interface ContainerFlowOptions {
-  stacksDir: string;
+  /** 利用者のスタックの置き場。省略時は ~/.snpa/stacks */
+  stacksDir?: string;
   /** コンテナや docker の出力 */
   onLine: (line: string) => void;
   prepareImage?: PrepareImage;
@@ -34,15 +35,16 @@ export function containerFlow(opts: ContainerFlowOptions): Flow {
   return async (ctx) => {
     const { req, signal } = ctx;
     const loaded = loadStack(opts.stacksDir, req.stack);
-    if (!loaded.ok) throw new RunFailure("STACK_INVALID", `スタック定義を使えません: ${req.stack}\n${loaded.errors.join("\n")}`, false);
-    const { stack } = loaded;
-    const stackFile = (path?: string) => (path === undefined ? undefined : readFileSync(join(opts.stacksDir, req.stack, path), "utf8"));
+    if (!loaded.ok) throw new RunFailure("STACK_INVALID", `スタック定義を使えません: ${req.stack}\n${describeStackErrors(loaded)}`, false);
+    const { stack, source } = loaded;
+    const stackFile = (path?: string) => (path === undefined ? undefined : readFileSync(join(source.dir, path), "utf8"));
     const selected = selectAuth(process.env);
     if (!selected) throw new RunFailure("AUTH_MISSING", `Claude の認証情報がありません。${AUTH_ENV.join(" か ")} を設定してください`, false);
     const auth = selected;
     const github = selectGitHub(req, process.env);
     const log = (message: string) => ctx.emit({ type: "log", level: "info", message });
     const warn = (message: string) => ctx.emit({ type: "log", level: "warn", message });
+    log(`スタック ${source.name}: ${originLabel(source)} ${source.dir}`);
     // 時間のかかるコンテナの用意より先に確かめる
     const tree = await WorkTree.open(req.workdir, opts.ident ?? (await resolveIdent(req.workdir)));
     await tree.checkSpecCommitted(req.specPath);

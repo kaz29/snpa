@@ -24,6 +24,7 @@ snpa run --spec docs/spec/paging.md --stack node-pnpm
 |---|---|---|
 | `--spec <path>` | 必須 | 指示書。今いる場所からのパス。git リポジトリの中にあること。未コミットでもよい |
 | `--stack <name>` | 必須 | スタック名 |
+| `--stacks-dir <dir>` | `~/.snpa/stacks` | 利用者のスタックの置き場。同梱のスタックは常に使える（[cli-spec.md](cli-spec.md)「置き場所」） |
 | `--max-loops <N>` | 5 | 1〜50。オーケストレーターの既定と同じ |
 | `--base <branch>` | `origin` の既定ブランチ | 作業ブランチの起点と、PR の宛先 |
 | `--name <name>` | 指示書のパスから作る | runId を自分で決める。同じ指示書で最初からやり直すときにも使う |

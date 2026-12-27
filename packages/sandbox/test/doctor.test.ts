@@ -7,14 +7,14 @@ import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { selectAuth } from "../src/auth.js";
 import { diagnose, isShim, type Check } from "../src/doctor.js";
-import { DEFAULT_STACKS_DIR } from "../src/stack.js";
+import { BUNDLED_STACKS_DIR } from "../src/stack.js";
 
 const BIN = resolve(dirname(fileURLToPath(import.meta.url)), "../bin/snpa.mjs");
 const KEY = "sk-ant-test-0123456789abcdef";
 const find = (checks: Check[], name: string) => checks.find((c) => c.name === name)!;
 const respond = (status: number) => (async () => new Response("{}", { status })) as typeof fetch;
 const apiKey = async (key: string | undefined, f: typeof fetch) =>
-  find(await diagnose({ stacksDir: DEFAULT_STACKS_DIR, env: { ANTHROPIC_API_KEY: key }, fetch: f }), "Claude の認証");
+  find(await diagnose({ stacksDir: BUNDLED_STACKS_DIR, env: { ANTHROPIC_API_KEY: key }, fetch: f }), "Claude の認証");
 
 describe("doctor", () => {
   it("API キー: 無い・無効なら NG、確かめられなければ注意。キーは表示しない", async () => {
@@ -37,7 +37,7 @@ describe("doctor", () => {
       [{ CLAUDE_CODE_OAUTH_TOKEN: token }, /サブスクリプション.*1 年）$/],
       [{ CLAUDE_CODE_OAUTH_TOKEN: token, ANTHROPIC_API_KEY: KEY }, /ANTHROPIC_API_KEY もありますが、使いません$/],
     ] as const) {
-      const c = find(await diagnose({ stacksDir: DEFAULT_STACKS_DIR, env, fetch: never }), "Claude の認証");
+      const c = find(await diagnose({ stacksDir: BUNDLED_STACKS_DIR, env, fetch: never }), "Claude の認証");
       assert.equal(c.level, "ok");
       assert.match(c.detail, detail);
       assert.doesNotMatch(c.detail, /sk-ant/);
@@ -46,7 +46,7 @@ describe("doctor", () => {
   });
 
   it("GitHub のトークンが無ければ NG。値は表示しない", async () => {
-    const check = async (env: NodeJS.ProcessEnv) => find(await diagnose({ stacksDir: DEFAULT_STACKS_DIR, env }), "GitHub の認証");
+    const check = async (env: NodeJS.ProcessEnv) => find(await diagnose({ stacksDir: BUNDLED_STACKS_DIR, env }), "GitHub の認証");
     assert.equal((await check({})).level, "ng");
     assert.equal((await check({ GITHUB_TOKEN: "" })).level, "ng", "空文字は無いものとして扱う");
     const c = await check({ GITHUB_TOKEN: "dummy-token" });
@@ -56,7 +56,7 @@ describe("doctor", () => {
 
   it("git の名前が無ければ、NG ではなく注意にする", async () => {
     const check = async (env: NodeJS.ProcessEnv) =>
-      find(await diagnose({ stacksDir: DEFAULT_STACKS_DIR, env: { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", ...env } }), "git の名前");
+      find(await diagnose({ stacksDir: BUNDLED_STACKS_DIR, env: { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", ...env } }), "git の名前");
     const ident = { GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" };
     assert.deepEqual(await check(ident), { level: "ok", name: "git の名前", detail: "t <t@example.com>" });
     const missing = await check({ GIT_COMMITTER_NAME: "t", GIT_DIR: "/nonexistent" }); // このリポジトリの設定も読ませない
@@ -67,13 +67,17 @@ describe("doctor", () => {
   it("スタック: 不正な定義や無い名前は NG", async () => {
     const dir = mkdtempSync(join(tmpdir(), "doctor-"));
     const run = async (stack?: string) => (await diagnose({ stacksDir: dir, stack, env: {} })).filter((c) => c.name.startsWith("スタック"));
-    assert.deepEqual((await run()).map((c) => c.level), ["ng"], "1 つも無い");
+    assert.ok((await run()).every((c) => c.level !== "ng" && c.detail.startsWith("同梱: ")), "同梱だけ");
+    assert.deepEqual((await diagnose({ stacksDir: join(dir, "none"), env: {} })).filter((c) => c.name === "スタック").map((c) => c.level), ["ng"], "置き場が無い");
     for (const [n, yaml] of [["good", "image: snpa-no-such-image\ntest: x\n"], ["bad", "image: x\n"]] as const) {
       mkdirSync(join(dir, n));
       writeFileSync(join(dir, n, "stack.yaml"), yaml);
     }
-    assert.deepEqual((await run()).map((c) => [c.name, c.level === "ng"]), [["スタック bad", true], ["スタック good", false]]);
-    assert.equal((await run("good")).length, 1);
+    const mine = (await run()).filter((c) => !c.detail.startsWith("同梱: "));
+    assert.deepEqual(mine.map((c) => [c.name, c.level === "ng"]), [["スタック bad", true], ["スタック good", false]]);
+    const good = await run("good");
+    assert.equal(good.length, 1);
+    assert.match(good[0]!.detail, /^利用者: /);
     assert.equal((await run("none"))[0]!.level, "ng");
   });
 

@@ -45,6 +45,25 @@ describe("doctor", () => {
     assert.equal(selectAuth({ CLAUDE_CODE_OAUTH_TOKEN: "", ANTHROPIC_API_KEY: KEY }), "ANTHROPIC_API_KEY", "空文字は無いものとして扱う");
   });
 
+  it("GitHub のトークンが無ければ NG。値は表示しない", async () => {
+    const check = async (env: NodeJS.ProcessEnv) => find(await diagnose({ stacksDir: DEFAULT_STACKS_DIR, env }), "GitHub の認証");
+    assert.equal((await check({})).level, "ng");
+    assert.equal((await check({ GITHUB_TOKEN: "" })).level, "ng", "空文字は無いものとして扱う");
+    const c = await check({ GITHUB_TOKEN: "dummy-token" });
+    assert.equal(c.level, "ok");
+    assert.doesNotMatch(c.detail, /dummy-token/);
+  });
+
+  it("git の名前が無ければ、NG ではなく注意にする", async () => {
+    const check = async (env: NodeJS.ProcessEnv) =>
+      find(await diagnose({ stacksDir: DEFAULT_STACKS_DIR, env: { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", ...env } }), "git の名前");
+    const ident = { GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" };
+    assert.deepEqual(await check(ident), { level: "ok", name: "git の名前", detail: "t <t@example.com>" });
+    const missing = await check({ GIT_COMMITTER_NAME: "t", GIT_DIR: "/nonexistent" }); // このリポジトリの設定も読ませない
+    assert.equal(missing.level, "warn");
+    assert.match(missing.detail, /user\.email/);
+  });
+
   it("スタック: 不正な定義や無い名前は NG", async () => {
     const dir = mkdtempSync(join(tmpdir(), "doctor-"));
     const run = async (stack?: string) => (await diagnose({ stacksDir: dir, stack, env: {} })).filter((c) => c.name.startsWith("スタック"));

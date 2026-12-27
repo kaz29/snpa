@@ -7,13 +7,15 @@ import { diagnose, type Check } from "./doctor.js";
 import { createRedactor } from "./redact.js";
 import { executeRun, type RunOptions } from "./run.js";
 import { DEFAULT_STACKS_DIR, listStacks, loadStack } from "./stack.js";
+import { formatReport, loadReport } from "./status.js";
 
 const USAGE = `usage:
   asbx run --request <request.json>   オーケストレーターからの依頼を実行する
+  asbx status <dir>                   run の状態を表示する（outputDir か、その親を指定する）
   asbx stacks list                    スタック定義の一覧を表示する
   asbx stacks validate [name]         スタック定義を検証する（省略時はすべて）
   asbx clean --output-dir <dir>       run のコンテナと専用 volume を消す（共通キャッシュは残す）
-  asbx doctor [--stack <name>]        Docker や Claude の認証などの前提を点検する
+  asbx doctor [--stack <name>]        Docker や、Claude と GitHub の認証などの前提を点検する
 
 options:
   --stacks-dir <dir>   スタック定義の場所（既定: このリポジトリの stacks/）`;
@@ -51,6 +53,10 @@ export async function main(argv: string[], opts: Partial<RunOptions> = {}): Prom
       return doctorCommand(await diagnose({ stacksDir, stack: values.stack }), (m) => console.log(redact(m)));
     }
     if (values.stack !== undefined) return fail(USAGE);
+    if (positionals[0] === "status") {
+      if (positionals.length !== 2 || values.request !== undefined || values["stacks-dir"] !== undefined) return fail(USAGE);
+      return statusCommand(positionals[1]!, (m) => console.log(redact(m)), fail);
+    }
     if (positionals[0] === "stacks" && values.request === undefined) {
       return stacksCommand(positionals.slice(1), stacksDir, (m) => console.log(redact(m)), fail);
     }
@@ -96,6 +102,16 @@ function doctorCommand(checks: Check[], print: (m: string) => void): number {
   const count = (level: Check["level"]) => checks.filter((c) => c.level === level).length;
   print(`\n${count("ng") ? `NG が ${count("ng")} 件あります。直すまで run は動きません` : "run を動かす前提はそろっています"}${count("warn") ? `（注意 ${count("warn")} 件）` : ""}`);
   return count("ng") ? EXIT_CODES.failed_fatal : 0;
+}
+
+/** 終了コードは、run の状態ではなく、読めたかどうかを表す */
+function statusCommand(dir: string, print: (m: string) => void, fail: (m: string) => number): number {
+  try {
+    print(formatReport(loadReport(dir)));
+    return 0;
+  } catch (e) {
+    return fail((e as Error).message);
+  }
 }
 
 async function cleanCommand(outputDir: string, print: (m: string) => void, fail: (m: string) => number): Promise<number> {

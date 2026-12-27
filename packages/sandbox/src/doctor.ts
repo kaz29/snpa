@@ -4,6 +4,7 @@ import { basename } from "node:path";
 import { selectAuth } from "./auth.js";
 import { docker } from "./docker.js";
 import { listStacks, loadStack } from "./stack.js";
+import { resolveIdent } from "./work-tree.js";
 
 export interface Check {
   /** ng があれば run は動かない。warn は動くが、確かめたほうがよい */
@@ -29,8 +30,9 @@ const ng = (name: string, detail: string): Check => ({ level: "ng", name, detail
 
 /** sandbox を動かすための前提を点検する。何も変更しない。 */
 export async function diagnose(opts: DoctorOptions): Promise<Check[]> {
-  const [dockerCheck, auth] = await Promise.all([checkDocker(), checkAuth(opts.env ?? process.env, opts.fetch ?? fetch)]);
-  return [checkNode(), checkUser(), checkGit(), dockerCheck, auth, checkDisk(), ...(await checkStacks(opts, dockerCheck.level === "ok"))];
+  const env = opts.env ?? process.env;
+  const [dockerCheck, auth, ident] = await Promise.all([checkDocker(), checkAuth(env, opts.fetch ?? fetch), checkIdent(env)]);
+  return [checkNode(), checkUser(), checkGit(), ident, dockerCheck, auth, checkGitHub(env), checkDisk(), ...(await checkStacks(opts, dockerCheck.level === "ok"))];
 }
 
 function checkNode(): Check {
@@ -72,6 +74,25 @@ function checkGit(): Check {
   } catch (e) {
     return ng("git", `起動できません。インストールしてください: ${(e as Error).message}`);
   }
+}
+
+/** オーケストレーターは環境変数で渡すので、ここで無くても NG にはしない */
+async function checkIdent(env: NodeJS.ProcessEnv): Promise<Check> {
+  const name = "git の名前";
+  try {
+    const ident = await resolveIdent(process.cwd(), env);
+    return ok(name, `${ident.name} <${ident.email}>`);
+  } catch (e) {
+    return warn(name, `${(e as Error).message}（オーケストレーターから動かすだけなら不要です）`);
+  }
+}
+
+/** 有無だけを見る。必要な権限はリポジトリによって違い、ここでは対象が分からない。 */
+function checkGitHub(env: NodeJS.ProcessEnv): Check {
+  const name = "GitHub の認証";
+  return env.GITHUB_TOKEN
+    ? ok(name, "GITHUB_TOKEN があります（有効か、権限が足りるかは確かめていません）")
+    : ng(name, "PR の作成に使う GITHUB_TOKEN がありません。gh を使っているなら、export GITHUB_TOKEN=$(gh auth token) で設定できます");
 }
 
 async function checkDocker(): Promise<Check> {

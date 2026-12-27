@@ -6,7 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { describe, it } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import type { Blocker } from "@agent-sandbox/common";
+import type { Blocker } from "@snpa/common";
 import { CommandProposer } from "../src/adapters/command-proposer.js";
 import type { Issue } from "../src/orchestrator/ports.js";
 

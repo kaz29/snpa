@@ -46,7 +46,7 @@ flowchart LR
 | proposer | `packages/orchestrator/src/proposer/`（外部コマンド） | ブロッカーへの回答案生成（`claude -p` か Copilot CLI） | 実装済み |
 
 ## 境界（疎結合の原則）
-オーケストレーターと sandbox は **CLI 境界のみ**で繋がる。互いのコードを import しない。共有するのは `@agent-sandbox/common` の契約だけ。
+オーケストレーターと sandbox は **CLI 境界のみ**で繋がる。互いのコードを import しない。共有するのは `@snpa/common` の契約だけ。
 
 - 入力: `request.json`（オーケストレーターが書く）
 - 出力: `status.json`（現在状態・原子的上書き）、`events.jsonl`（追記ログ）、終了コード
@@ -102,7 +102,7 @@ packages/
     scripts/fake-sandbox.ts  契約だけ実装した偽 CLI（e2e 用）
     test/                    unit / e2e（実 git・実プロセス）
   sandbox/
-    bin/asbx.mjs             入口
+    bin/snpa.mjs             入口
     src/                     cli（引数）/ run（実行の枠）/ flow（フローの型）/ redact
     test/                    unit / 実プロセス（シグナル）
 docs/                        本設計書

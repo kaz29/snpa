@@ -3,7 +3,7 @@ import { join } from "node:path";
 import {
   EXIT_CODES, JsonlEventWriter, RunEvent, SCHEMA_VERSION, writeStatusAtomic,
   type RunRequest, type RunState, type Status,
-} from "@agent-sandbox/common";
+} from "@snpa/common";
 import { RunFailure, type Flow, type FlowContext, type Outcome } from "./flow.js";
 import { createRedactor, type Redact } from "./redact.js";
 

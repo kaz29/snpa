@@ -1,12 +1,12 @@
 # 契約適合テスト（e2e を実 CLI で通す）
 
-オーケストレーターの e2e（`packages/orchestrator/test/e2e.test.ts`）を、偽 sandbox（`scripts/fake-sandbox.ts`）だけでなく実 CLI（`asbx`）でも通すための設計（#20）。M2 の受け入れ基準。
+オーケストレーターの e2e（`packages/orchestrator/test/e2e.test.ts`）を、偽 sandbox（`scripts/fake-sandbox.ts`）だけでなく実 CLI（`snpa`）でも通すための設計（#20）。M2 の受け入れ基準。
 契約は [contract.md](contract.md)、CLI は [cli-spec.md](cli-spec.md)。
 
 > **状態: 実装済み（#20）**。先に試作で確かめた結果は、下記「試作で確かめたこと」。
 
 ## 要点
-1. **本物の `bin/asbx.mjs` を、テスト用の口を足さずに動かす**。偽物にするのは Claude と GitHub API だけ
+1. **本物の `bin/snpa.mjs` を、テスト用の口を足さずに動かす**。偽物にするのは Claude と GitHub API だけ
 2. **偽の Claude は、スタックのイメージから入れる**。派生イメージを作る処理も本番のコードを通る
 3. **シナリオの切り替えは、今と同じ issue タイトルの `[...]`**。タイトルは Claude への入力に含まれるので、偽の Claude がそのまま読める
 4. **CLI 自体が落ちる・固まる場面は、テストがプロセスにシグナルを送って起こす**
@@ -18,7 +18,7 @@
 flowchart LR
   T["e2e のテスト 21 件<br/>（本体は共通）"] --> O["オーケストレーター<br/>実 git・偽トラッカー"]
   O -- "sandbox.cli" --> F["偽 sandbox<br/>（今のまま）"]
-  O -- "sandbox.cli" --> A["本物の asbx"]
+  O -- "sandbox.cli" --> A["本物の snpa"]
   subgraph D["本物の Docker"]
     W["作業用コンテナ<br/><b>偽の claude</b>"]
     P["中継用・出口コンテナ<br/>（起動だけ。通信は来ない）"]
@@ -44,7 +44,7 @@ flowchart LR
 
 | 案 | 本番のコードをどこまで通るか | 判断 |
 |---|---|---|
-| **A. スタックのイメージに仕込む** | `bin/asbx.mjs` から全部 | **採用** |
+| **A. スタックのイメージに仕込む** | `bin/snpa.mjs` から全部 | **採用** |
 | B. テスト用の入口から `main()` を呼び、イメージの用意を差し替える | 入口と派生イメージを通らない | 不採用。「実 CLI で通す」にならない |
 | C. 環境変数などで差し替えられるようにする | ほぼ全部 | 不採用。本番の CLI に、Claude を偽物にできる口が残る |
 | D. 本物の Claude CLI と、偽の Messages API | 全部 | 不採用。中継の接続先を変える口が要り、CI で毎回 CLI を取得する。`CLAUDE_VERSION` を上げるときの手動の確認に使う |
@@ -117,8 +117,8 @@ packages/orchestrator/test/
 
 ### 安全と後始末
 - 認証情報は必ずダミーで上書きし、本物の環境変数を引き継がない。`apiBase` は偽の API に固定し、違えば始めない
-- 後始末は `asbx clean` に頼らない。強制終了から 2 分間は「実行中」とみなして消さないため。`agent-sandbox.output-dir` のラベルが、そのテストの出力先と一致するものだけを消す
-- スタック名をプロセスごとに変える（`asbx-e2e-<pid>`）。共通キャッシュとイメージの名前に入るので、そのテストが作ったものだけを消せる
+- 後始末は `snpa clean` に頼らない。強制終了から 2 分間は「実行中」とみなして消さないため。`snpa.output-dir` のラベルが、そのテストの出力先と一致するものだけを消す
+- スタック名をプロセスごとに変える（`snpa-e2e-<pid>`）。共通キャッシュとイメージの名前に入るので、そのテストが作ったものだけを消せる
 
 ## 動かす場所
 
@@ -131,7 +131,7 @@ packages/orchestrator/test/
 job を分けるのは、コンテナのテストどうしが同じマシンで競合しないようにするため。`pnpm -r test` は各パッケージを並列に動かすので、混ぜると時間切れによる不安定な失敗が増えやすい。
 
 ## 先に直したもの
-`sandbox.cli` に `--stacks-dir` を含めると、片付けが必ず失敗していた（試作で判明、#68 で修正）。オーケストレーターは `sandbox.cli` の後ろに `run` や `clean` を足すが、`asbx clean` は `--stacks-dir` を usage エラーにしていた。`run` は動くので気づきにくく、閉じた issue の volume が残り続ける。
+`sandbox.cli` に `--stacks-dir` を含めると、片付けが必ず失敗していた（試作で判明、#68 で修正）。オーケストレーターは `sandbox.cli` の後ろに `run` や `clean` を足すが、`snpa clean` は `--stacks-dir` を usage エラーにしていた。`run` は動くので気づきにくく、閉じた issue の volume が残り続ける。
 
 → `clean` は `--stacks-dir` を受け取り、使わずに無視する。スタックの場所を変えて使う人にも必要な修正で、このテストもこの指定を使う。
 

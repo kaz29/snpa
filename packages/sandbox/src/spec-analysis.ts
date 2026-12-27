@@ -1,7 +1,7 @@
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { z } from "zod";
-import { Blocker, type Resolution, type RunRequest } from "@agent-sandbox/common";
+import { Blocker, type Resolution, type RunRequest } from "@snpa/common";
 import { RunFailure } from "./flow.js";
 import { isInHistory } from "./workspace.js";
 

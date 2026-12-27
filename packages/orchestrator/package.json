@@ -1,9 +1,9 @@
 {
-  "name": "@agent-sandbox/orchestrator",
+  "name": "@snpa/orchestrator",
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "agent.sandbox を束ねるポーリング型オーケストレーター",
+  "description": "snpa の sandbox を束ねるポーリング型オーケストレーター",
   "scripts": {
     "start": "tsx src/main.ts",
     "reply": "tsx scripts/reply.ts",
@@ -11,6 +11,6 @@
     "test": "node --import tsx --test test/*.test.ts",
     "test:real": "node --import tsx --test test/real/*.test.ts"
   },
-  "dependencies": { "@agent-sandbox/common": "workspace:*", "zod": "^4.0.0" },
+  "dependencies": { "@snpa/common": "workspace:*", "zod": "^4.0.0" },
   "devDependencies": { "@types/node": "^22.0.0", "tsx": "^4.19.0", "typescript": "^5.6.0" }
 }

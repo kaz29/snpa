@@ -5,13 +5,13 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { RunRequest, parseEventsJsonl, readStatus, type Blocker } from "@agent-sandbox/common";
+import { RunRequest, parseEventsJsonl, readStatus, type Blocker } from "@snpa/common";
 import { RunFailure, type Flow } from "../src/flow.js";
 import { createRedactor } from "../src/redact.js";
 import { executeRun, type RunOptions } from "../src/run.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const BIN = resolve(here, "../bin/asbx.mjs");
+const BIN = resolve(here, "../bin/snpa.mjs");
 const HANGING = resolve(here, "hanging-cli.ts");
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -176,7 +176,7 @@ describe("createRedactor", () => {
   });
 });
 
-describe("asbx CLI（実プロセス）", () => {
+describe("snpa CLI（実プロセス）", () => {
   it("対象リポジトリから起動でき、スタックが無ければ再試行しない失敗で終わる", async () => {
     const s = setup({ stack: "no-such-stack" });
     const { code, output } = await start(process.execPath, [BIN, "run", "--request", s.requestPath], s.workdir).done;

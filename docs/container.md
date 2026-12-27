@@ -23,7 +23,7 @@ flowchart LR
 |---|---|---|---|---|
 | ロックファイル | 使う版を決める設計図 | リポジトリ（git） | — | — |
 | 共通キャッシュ | ダウンロード済みパッケージの倉庫 | 共通キャッシュ volume | リポジトリ × スタック | 自動では消さない |
-| `node_modules` / `vendor` | コードから読まれる完成品 | 専用 volume | run（= issue）だけ | issue のクローズ（`asbx clean`） |
+| `node_modules` / `vendor` | コードから読まれる完成品 | 専用 volume | run（= issue）だけ | issue のクローズ（`snpa clean`） |
 
 キャッシュは速くするためだけのもの。空でも結果は同じで、ダウンロードが増えて遅くなるだけ。
 
@@ -164,7 +164,7 @@ flowchart LR
 - 回答案を Copilot CLI で作る場合（`src/proposer/copilot.ts`）の認証はこれとは別で、ホストの Copilot の認証を使う（[orchestrator.md](orchestrator.md)「Copilot CLI の認証とモデル」）。sandbox の中で動かすのは Claude だけなので、上の設定はその場合も要る
 - トークンは本人の契約の範囲で使う。他の人の依頼を肩代わりする使い方や、チームでの使い回しはしない（公式の利用条件を参照）。そのような運用には API キーを使う
 - `--bare` はトークンを読まないので使えない。リポジトリの hooks や設定を効かせないための方法は、下記「Claude の起動」
-- トークンが有効かどうかを、利用枠を使わずに確かめる公開された方法は無い。`asbx doctor` は有無だけを見る
+- トークンが有効かどうかを、利用枠を使わずに確かめる公開された方法は無い。`snpa doctor` は有無だけを見る
 
 ### Claude の起動
 対象リポジトリのファイルも、`setup` で動く依存パッケージのスクリプトも信用しない。何もしないと、次の経路で通信先を変えられたり、コマンドを実行されたりする。本物の認証情報は中継用コンテナにしか無いので盗まれないが、分析やレビューの結果を変えられるのを防ぐため、次の対策をとる。
@@ -196,12 +196,12 @@ runId（`issue-1`）はリポジトリが違うと重なる。1 台で複数の�
 
 | もの | 名前 |
 |---|---|
-| 作業用 / 中継用 / 出口コンテナ | `asbx-<runId>-<run の識別子>` / `asbx-proxy-<run の識別子>` / `asbx-egress-<run の識別子>` |
-| ネットワーク | `asbx-net-<run の識別子>` |
-| 依存 / HOME | `asbx-deps-<run の識別子>-<depDir のハッシュ>` / `asbx-home-<run の識別子>` |
-| 共通キャッシュ | `asbx-cache-<スタック>-<リポジトリとスタックのハッシュ>` |
+| 作業用 / 中継用 / 出口コンテナ | `snpa-<runId>-<run の識別子>` / `snpa-proxy-<run の識別子>` / `snpa-egress-<run の識別子>` |
+| ネットワーク | `snpa-net-<run の識別子>` |
+| 依存 / HOME | `snpa-deps-<run の識別子>-<depDir のハッシュ>` / `snpa-home-<run の識別子>` |
+| 共通キャッシュ | `snpa-cache-<スタック>-<リポジトリとスタックのハッシュ>` |
 
-run のものには `agent-sandbox.run=<run の識別子>` のラベルを付け、後始末の対象を探すのに使う。共通キャッシュには付けない。
+run のものには `snpa.run=<run の識別子>` のラベルを付け、後始末の対象を探すのに使う。共通キャッシュには付けない。
 `runsRoot` を移すと識別子が変わり、依存は作り直しになる（前の volume は残る）。
 
 ## `.git` を読み取り専用にする理由（D21）
@@ -250,7 +250,7 @@ sequenceDiagram
 - 共通キャッシュは、同じリポジトリで同じスタックの別の issue から改ざんされうる
 - run の実行中は、作業用コンテナの中のプログラムが、中継を通して Claude の利用枠を使える
 - AI が書いたコード（テストや `package.json` のスクリプトなど）を、**ホスト側で実行してはいけない**
-- 使わなくなった共通キャッシュ・派生イメージと、`runs/` を先に消してしまった run の volume は、手で消す必要がある（`docker volume ls --filter label=agent-sandbox.kind`）
+- 使わなくなった共通キャッシュ・派生イメージと、`runs/` を先に消してしまった run の volume は、手で消す必要がある（`docker volume ls --filter label=snpa.kind`）
 
 ## 片付け
 
@@ -258,13 +258,13 @@ sequenceDiagram
 flowchart LR
   T["オーケストレーター<br/>10 分ごと"] --> Q{"起動したことがあり、<br/>まだ片付けていない run？"}
   Q -- はい --> C{"issue は<br/>閉じている？"}
-  C -- はい --> X["asbx clean --output-dir …"]
+  C -- はい --> X["snpa clean --output-dir …"]
   X -- 成功 --> D([片付け済みと記録])
   X -- 失敗 --> R([次の機会にやり直す])
   C -- いいえ --> K([残す])
 ```
 
-- `asbx clean --output-dir <dir>` は、その run のコンテナ、ネットワーク、専用 volume（依存、`HOME`）を消す。runId はリポジトリが違うと重なるので、`outputDir` で指定する
+- `snpa clean --output-dir <dir>` は、その run のコンテナ、ネットワーク、専用 volume（依存、`HOME`）を消す。runId はリポジトリが違うと重なるので、`outputDir` で指定する
 - 共通キャッシュ、派生イメージ、`runs/` のファイルは消さない（`runs/` の保持期間は #27）
 - 直近 2 分以内に heartbeat があれば、実行中とみなして消さない
 - 片付けた後に issue を開き直しても、依存を入れ直して続けられる。`HOME` に残っていた Claude のセッションは失われる

@@ -18,7 +18,7 @@ import {
   type Status,
   type Stop,
   type StopKind,
-} from "@agent-sandbox/common";
+} from "@snpa/common";
 import type { Config } from "./config.js";
 import { OrchestratorEvents } from "./events.js";
 import type { GitOps } from "./git.js";

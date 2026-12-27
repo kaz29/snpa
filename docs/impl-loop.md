@@ -62,7 +62,7 @@ flowchart LR
 - 通すのは `POST /v1/messages`、`POST /v1/messages/count_tokens`、`HEAD /api/hello` だけ。宛先は `api.anthropic.com` に固定し、他は 403 にする
 - 差し替えるのは認証のヘッダーだけ。`anthropic-version` や `anthropic-beta` はそのまま通す（落とすと、トークンでの認証は 401 になる）
 - 本物の認証情報は標準入力で渡す。引数や環境変数に書くと、`ps` や `docker inspect` で見える。標準入力が閉じたら中継は終わるので、CLI が強制終了されても、認証情報を持ったまま残らない
-- コンテナとネットワークには run のラベルを付け、作業用コンテナと一緒に消す（`asbx clean` も）
+- コンテナとネットワークには run のラベルを付け、作業用コンテナと一緒に消す（`snpa clean` も）
 - 作業用コンテナには `ANTHROPIC_BASE_URL` と仮のトークンを渡す。`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` も付ける
 - 仕様分析とレビューも中継を通す。本物を作業用コンテナに渡す経路を無くすため
 
@@ -78,7 +78,7 @@ flowchart LR
 | 仮のトークンを持つ Claude の Bash から見えるもの | 仮のトークンだけ。`.git` への書き込みは失敗 |
 | 中継経由で、サブスクリプションのトークンを使って本物の API を呼ぶ | 通る（短い応答を 1 回） |
 | API キーでの中継 | 無効なキーで本物の API まで届き、401 が返ることを確認。有効なキーでは未確認 |
-| CLI を強制終了する | 中継用コンテナは止まる。作業用コンテナは残り、次の起動か `asbx clean` で消える |
+| CLI を強制終了する | 中継用コンテナは止まる。作業用コンテナは残り、次の起動か `snpa clean` で消える |
 
 ### 利用条件
 - 公式の安全な運用のガイドは、認証情報を差し込むプロキシをエージェントの外に置く方法を推奨している
@@ -172,8 +172,8 @@ flowchart LR
 ```
 test: 一覧 API のページング (#123)
 
-Asbx-Loop: 1
-Asbx-Phase: test_impl
+Snpa-Loop: 1
+Snpa-Phase: test_impl
 ```
 
 題名は test_impl が `test:`、prod_impl が `feat:`。内容は issue の題名で、Claude の `summary` を本文に入れる。`summary` の中の `#5` などは `# 5` のように番号を離し、マージしたときに別の issue が閉じないようにする。

@@ -2,7 +2,7 @@ import { execFile, execFileSync, spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import type { RunRequest } from "@agent-sandbox/common";
+import type { RunRequest } from "@snpa/common";
 
 export interface RunExit {
   runId: string;
@@ -71,7 +71,7 @@ export function commandLineOf(pid: number): string | null {
   }
 }
 
-/** agent.sandbox CLI を子プロセスとして起動する。契約: request.json を渡し、status.json / events.jsonl を読む。 */
+/** sandbox CLI を子プロセスとして起動する。契約: request.json を渡し、status.json / events.jsonl を読む。 */
 export class ProcessRunner implements SandboxRunner {
   /** 残っていた sandbox に SIGTERM を送った時刻（outputDir ごと） */
   private readonly orphans = new Map<string, number>();
@@ -117,7 +117,7 @@ export class ProcessRunner implements SandboxRunner {
       cwd: req.workdir,
       stdio: ["ignore", logFd, logFd],
       env: {
-        ...process.env, AGENT_SANDBOX_RUN_ID: req.runId,
+        ...process.env, SNPA_RUN_ID: req.runId,
         GIT_AUTHOR_NAME: git.userName, GIT_AUTHOR_EMAIL: git.userEmail, GIT_COMMITTER_NAME: git.userName, GIT_COMMITTER_EMAIL: git.userEmail,
       },
     });

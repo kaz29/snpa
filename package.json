@@ -1,13 +1,13 @@
 {
-  "name": "agent-sandbox-monorepo",
+  "name": "snpa-monorepo",
   "private": true,
   "packageManager": "pnpm@10.28.0",
   "engines": { "node": ">=22" },
   "scripts": {
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
-    "test:real": "pnpm --filter @agent-sandbox/orchestrator test:real",
-    "gen:jsonschema": "pnpm --filter @agent-sandbox/common gen:jsonschema"
+    "test:real": "pnpm --filter @snpa/orchestrator test:real",
+    "gen:jsonschema": "pnpm --filter @snpa/common gen:jsonschema"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

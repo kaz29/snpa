@@ -36,7 +36,7 @@ importers:
 
   packages/orchestrator:
     dependencies:
-      '@agent-sandbox/common':
+      '@snpa/common':
         specifier: workspace:*
         version: link:../common
       zod:
@@ -55,7 +55,7 @@ importers:
 
   packages/sandbox:
     dependencies:
-      '@agent-sandbox/common':
+      '@snpa/common':
         specifier: workspace:*
         version: link:../common
       tsx:

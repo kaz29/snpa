@@ -4,7 +4,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { it } from "node:test";
-import { readReplies, writeDraft, writeStop } from "@agent-sandbox/common";
+import { readReplies, writeDraft, writeStop } from "@snpa/common";
 import { TSX } from "./helpers.js";
 
 const SCRIPT = resolve(import.meta.dirname, "../scripts/reply.ts");

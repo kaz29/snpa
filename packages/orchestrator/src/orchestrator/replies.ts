@@ -1,4 +1,4 @@
-import type { ReceiptEntry, Reply, ReplyEntry, Stop, StopClosed, StopEntry } from "@agent-sandbox/common";
+import type { ReceiptEntry, Reply, ReplyEntry, Stop, StopClosed, StopEntry } from "@snpa/common";
 
 /* 回答（replies/）の検証。副作用は持たない。仕様: docs/human-loop.md「回答の取り込み」 */
 

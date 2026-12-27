@@ -16,8 +16,8 @@
 ```bash
 cd ~/dev/my-app                       # 対象リポジトリの、普段の clone
 export GITHUB_TOKEN=$(gh auth token)  # Claude の認証情報も必要（container.md）
-asbx doctor --stack node-pnpm
-asbx run --spec docs/spec/paging.md --stack node-pnpm
+snpa doctor --stack node-pnpm
+snpa run --spec docs/spec/paging.md --stack node-pnpm
 ```
 
 | 引数 | 既定 | 意味 |
@@ -29,7 +29,7 @@ asbx run --spec docs/spec/paging.md --stack node-pnpm
 | `--name <name>` | 指示書のパスから作る | runId を自分で決める。同じ指示書で最初からやり直すときにも使う |
 | `--github <owner/repo>` | `origin` の URL から読む | `origin` が github.com でないときは必須 |
 | `--github-api <url>` | `https://api.github.com` | GHES 用 |
-| `--runs-root <dir>` | `~/.asbx/runs` | run の置き場所 |
+| `--runs-root <dir>` | `~/.snpa/runs` | run の置き場所 |
 
 `--request` とは同時に使えない。
 
@@ -37,7 +37,7 @@ asbx run --spec docs/spec/paging.md --stack node-pnpm
 
 ```mermaid
 flowchart TD
-  S(["asbx run --spec"]) --> C{"前提はそろっている？<br/>指示書・スタック・認証・GitHub"}
+  S(["snpa run --spec"]) --> C{"前提はそろっている？<br/>指示書・スタック・認証・GitHub"}
   C -- いいえ --> X([30。何も作らない])
   C -- はい --> D{"この指示書の<br/>run がある？"}
   D -- 無い --> N["origin から clone<br/>作業ブランチを作る"]
@@ -71,8 +71,8 @@ flowchart TD
 |---|---|---|
 | runId | `spec-paging-a6d676` | `spec-<ファイル名>-<リポジトリ内のパスのハッシュ 6 桁>` |
 | ブランチ | `ai/spec-paging-a6d676` | `ai/<runId>` |
-| `workdir` | `~/.asbx/runs/<owner>/<repo>/<runId>/work` | |
-| `outputDir` | `~/.asbx/runs/<owner>/<repo>/<runId>/out` | |
+| `workdir` | `~/.snpa/runs/<owner>/<repo>/<runId>/work` | |
+| `outputDir` | `~/.snpa/runs/<owner>/<repo>/<runId>/out` | |
 
 - ファイル名のうち使えない文字は `-` にする。日本語だけの名前でも、ハッシュで区別できる
 - 別のディレクトリにある同じ名前の指示書も、ハッシュが違うので混ざらない
@@ -142,7 +142,7 @@ spec-paging-a6d676  不明点があり、止まっています（blocked）
 
 | 終わり方 | 次にすること |
 |---|---|
-| `succeeded` | PR の URL。取り込んだ後の片付けのコマンド（`asbx clean --output-dir …`） |
+| `succeeded` | PR の URL。取り込んだ後の片付けのコマンド（`snpa clean --output-dir …`） |
 | `blocked` | 指示書に答えを書き足して、打ち直す |
 | `loop_exceeded` | 残った指摘を見て、指示書を直すか、作業ブランチに直接 push してから、打ち直す |
 | `failed` | エラーの内容。再試行できるものは、そのまま打ち直す |
@@ -182,7 +182,7 @@ run が始まった後は契約のまま（0 / 10 / 20 / 30 / 40 / 130）。始�
 - 指示書だけがコミットされていて実装が空でも、差分があるので `NO_CHANGES` にならず、PR ができる
 - 手元の未コミットの指示書は、PR を取り込んだ後の `git pull` で「上書きされる」と断られることがある。手元のものを消してから pull する
 - PR を取り込んだ後に同じ run を続けると、古い起点の上に積むことになる。別の変更は `--name` で新しい run にする
-- 準備中に `kill` で `asbx` だけを止めると、git の通信用のプロセスが、リモートの応答が終わるまで残ることがある。端末の Ctrl-C では残らない
+- 準備中に `kill` で `snpa` だけを止めると、git の通信用のプロセスが、リモートの応答が終わるまで残ることがある。端末の Ctrl-C では残らない
 - 同じ指示書の run を、最初の clone の間に 2 つ同時に始めた場合は検出できない
 - run のファイルは自動では消えない（`runs/` の保持期間は #27）
 
@@ -205,7 +205,7 @@ run が始まった後は契約のまま（0 / 10 / 20 / 30 / 40 / 130）。始�
 | 3 | 条件を 1 つ足した | 同じ PR に、指示書・テスト・実装のコミットが積まれた | 34 秒 |
 
 - 1 回目の後、人の clone の状態は変わっていなかった
-- run のファイルに、本物のトークンは残らなかった。`asbx clean` でコンテナと volume も残らなかった
+- run のファイルに、本物のトークンは残らなかった。`snpa clean` でコンテナと volume も残らなかった
 - 3 回の合計は、API 料金に換算して約 $0.32
 
 **本物では未確認**: `loop_exceeded` と失敗からの続き、人が push した変更の取り込み、`--github` と `--github-api`、`setup` のあるスタック（いずれも、偽の Claude や、フローを差し替えたテストでは確認済み）。

@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { lstatSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import type { RunRequest } from "@agent-sandbox/common";
+import type { RunRequest } from "@snpa/common";
 import { RunFailure } from "./flow.js";
 
 /* ホスト側で行う git の操作（docs/impl-loop.md「ホスト側のコミット」）。作業ツリーの中身は、コンテナ内の AI が書き換えられる。 */
@@ -184,7 +184,7 @@ export class WorkTree {
   async phaseCommits(base: string): Promise<PhaseCommit[]> {
     this.checkNested();
     const trailer = (key: string) => `%(trailers:key=${key},valueonly,separator=%x2C)`;
-    const lines = (await this.git(["log", "--reverse", `--format=%H %x09${trailer("Asbx-Phase")}%x09${trailer("Asbx-Loop")}`, `${base}..HEAD`])).split("\n").filter(Boolean);
+    const lines = (await this.git(["log", "--reverse", `--format=%H %x09${trailer("Snpa-Phase")}%x09${trailer("Snpa-Loop")}`, `${base}..HEAD`])).split("\n").filter(Boolean);
     const commits: PhaseCommit[] = [];
     for (const line of lines) {
       const [sha, phase, loop] = line.split("\t").map((s) => s.trim());
@@ -347,6 +347,6 @@ export function issueTitle({ id, title }: RunRequest["issue"], maxChars = Infini
 }
 
 function commitMessage({ issue, loop, phase, summary }: CommitInfo): string {
-  // Asbx- の行は最後の段落に置く。summary に似た行があっても、git は trailer として読まない
-  return [`${COMMIT_TYPE[phase]}: ${issueTitle(issue)}`, unlinkIssues(summary.trim()), `Asbx-Loop: ${loop}\nAsbx-Phase: ${phase}`].filter(Boolean).join("\n\n") + "\n";
+  // Snpa- の行は最後の段落に置く。summary に似た行があっても、git は trailer として読まない
+  return [`${COMMIT_TYPE[phase]}: ${issueTitle(issue)}`, unlinkIssues(summary.trim()), `Snpa-Loop: ${loop}\nSnpa-Phase: ${phase}`].filter(Boolean).join("\n\n") + "\n";
 }

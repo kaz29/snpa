@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { readStatus } from "@agent-sandbox/common";
+import { readStatus } from "@snpa/common";
 import { describe, it } from "node:test";
 import { attemptsOf, body, closings, dirOf, lastStop, receiptOf, reply, requestOf, settle, sh, sleep, stateOf, type Setup } from "./helpers.js";
 import { assertContract, type E2eTarget } from "./targets.js";

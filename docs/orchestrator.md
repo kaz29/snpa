@@ -4,7 +4,7 @@
 
 ## 起動
 ```bash
-GITHUB_TOKEN=... pnpm --filter @agent-sandbox/orchestrator start <config.json>
+GITHUB_TOKEN=... pnpm --filter @snpa/orchestrator start <config.json>
 ```
 `main.ts` は config を検証し、依存（`GitHubTracker` / `CommandProposer` / `GitOps` / `ProcessRunner`）を組み立てて `recover()` → `tick()` を `pollIntervalMs` ごとに回す。SIGINT/SIGTERM を受けると新しい sandbox の起動をやめ、動いている sandbox に SIGTERM を送り、すべて終わるまで待って終了する（`killGraceMs` を過ぎたものは SIGKILL。止めた run は次回起動時の `recover()` で再開）。処理中の tick は 3 秒だけ待つ。常駐の仕組み（systemd など）の停止の猶予は `killGraceMs` より長くする。`node` が Volta の shim だと、shim に送った SIGTERM は本体に届かず、本体が動き続ける。常駐させるときは `volta which node` で得た実体を使い、本体に直接シグナルを送る。
 
@@ -118,7 +118,7 @@ issue の取得、`syncBranch`、起動（`launch`）のどれかに失敗した
 - `monitorIntervalMs`（既定 1 秒）ごとに `out/status.json` と `out/events.jsonl` の mtime を見て、最終更新から `stallTimeoutMs`（既定 5 分）経過で SIGTERM、`killGraceMs`（既定 10 秒）後に SIGKILL。
 - 起動前に前回の `status.json` を `status.prev.json` へ退避する（前回の最終状態を誤読しないため）。
 - 起動した子プロセスの PID を `out/sandbox.pid` に書き、終わったら消す。オーケストレーターが強制終了されて残った sandbox を、次の起動で止めるために使う（「再起動復旧」）。
-- 子プロセスの stdout/stderr は `out/cli.log` に追記。環境変数 `AGENT_SANDBOX_RUN_ID` を渡す。
+- 子プロセスの stdout/stderr は `out/cli.log` に追記。環境変数 `SNPA_RUN_ID` を渡す。
 
 ## 停止と回答
 形式と規則は [human-loop.md](human-loop.md)。ここでは実装の入口だけを示す。
@@ -168,7 +168,7 @@ issue の取得、`syncBranch`、起動（`launch`）のどれかに失敗した
 | `approvers` | — | 廃止。残っていれば起動時にエラー |
 | `git.userName` / `userEmail` | `agent-orchestrator` / `agent-orchestrator@localhost` | 仕様コミットと、sandbox が積むコミットの作者（環境変数で自動的に渡す） |
 
-例: `packages/orchestrator/config.example.json`。起動の前に `asbx doctor` で、Docker・Claude の認証・スタックなどを点検できる（オーケストレーターと同じ環境変数で実行する）
+例: `packages/orchestrator/config.example.json`。起動の前に `snpa doctor` で、Docker・Claude の認証・スタックなどを点検できる（オーケストレーターと同じ環境変数で実行する）
 
 ## 差し替え可能なポート（`ports.ts`）
 - `Tracker`: `listByLabel` / `getIssue` / `addComment` / `setLabels` / `labeledAt`。実装は `GitHubTracker`（REST。github.com の実 API で確認済み、GHES は未確認）。一覧系（`listByLabel` / `labeledAt` のイベント）は Link ヘッダーの `rel="next"` を辿って全ページ取得する。イベントは古い順なので、1 ページ目だけでは最後に付いた時刻を取れない。100 ページを超えたとき、または API と別オリジンの URL を指されたときは例外にする（トークンを外に送らない）

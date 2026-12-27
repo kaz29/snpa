@@ -53,7 +53,7 @@ describe("認証情報の中継", () => {
 
   it("認証のヘッダーだけを本物に差し替え、他のヘッダー・本文・応答はそのまま通す", async () => {
     const { port } = await start();
-    const r = await send(port, "POST", "/v1/messages?beta=true", { authorization: "Bearer asbx-placeholder", "x-api-key": "k", "anthropic-beta": "b1", "anthropic-version": "v1" }, "本文");
+    const r = await send(port, "POST", "/v1/messages?beta=true", { authorization: "Bearer snpa-placeholder", "x-api-key": "k", "anthropic-beta": "b1", "anthropic-version": "v1" }, "本文");
     assert.deepEqual([r.status, r.headers["request-id"], r.body], [200, "r1", "event: a\n\nevent: b\n\n"]);
     const s = seen.at(-1)!;
     assert.deepEqual([s.method, s.url, s.body], ["POST", "/v1/messages?beta=true", "本文"]);
@@ -63,7 +63,7 @@ describe("認証情報の中継", () => {
 
   it("API キーは x-api-key で渡す", async () => {
     const { port } = await start({}, proxyConfig("ANTHROPIC_API_KEY", { ANTHROPIC_API_KEY: "real-key" }));
-    await send(port, "POST", "/v1/messages", { "x-api-key": "asbx-placeholder" });
+    await send(port, "POST", "/v1/messages", { "x-api-key": "snpa-placeholder" });
     assert.deepEqual([seen.at(-1)!.headers["x-api-key"], seen.at(-1)!.headers.authorization], ["real-key", undefined]);
   });
 
@@ -84,6 +84,6 @@ describe("認証情報の中継", () => {
   });
 
   it("作業用コンテナに渡す環境変数に、本物は入らない", () => {
-    assert.deepEqual(claudeEnv("ANTHROPIC_API_KEY"), { ANTHROPIC_BASE_URL: "http://claude-proxy:8080", ANTHROPIC_API_KEY: "asbx-placeholder", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" });
+    assert.deepEqual(claudeEnv("ANTHROPIC_API_KEY"), { ANTHROPIC_BASE_URL: "http://claude-proxy:8080", ANTHROPIC_API_KEY: "snpa-placeholder", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" });
   });
 });

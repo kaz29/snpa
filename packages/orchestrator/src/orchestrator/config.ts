@@ -15,7 +15,7 @@ export type Labels = z.infer<typeof Labels>;
 /** 廃止した項目。黙って捨てると気づけないので、書き換え方を示してエラーにする。 */
 const moved = (key: string) =>
   z.undefined({
-    error: `sandbox.${key} は廃止しました。sandbox.cli に CLI の起動コマンドだけを書いてください（例: "cli": ["/path/to/node", "/path/to/bin/asbx.mjs"]）。run や clean の引数は自動で付きます`,
+    error: `sandbox.${key} は廃止しました。sandbox.cli に CLI の起動コマンドだけを書いてください（例: "cli": ["/path/to/node", "/path/to/bin/snpa.mjs"]）。run や clean の引数は自動で付きます`,
   }).optional();
 
 export const Config = z.object({
@@ -31,7 +31,7 @@ export const Config = z.object({
   /** 相対パスは起動した場所から見る。sandbox は別の場所で動くので、絶対パスに直して渡す */
   runsRoot: z.string().min(1).transform((p) => resolve(p)),
   sandbox: z.object({
-    /** sandbox CLI の起動コマンド。例: ["/path/to/node", "/path/to/bin/asbx.mjs"]。引数（run や clean）はオーケストレーターが足す */
+    /** sandbox CLI の起動コマンド。例: ["/path/to/node", "/path/to/bin/snpa.mjs"]。引数（run や clean）はオーケストレーターが足す */
     cli: z.array(z.string().min(1)).min(1),
     command: moved("command"),
     cleanCommand: moved("cleanCommand"),

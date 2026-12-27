@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
-import { RunId, RunRequest, readStatus, SCHEMA_VERSION, type Status } from "@agent-sandbox/common";
+import { RunId, RunRequest, readStatus, SCHEMA_VERSION, type Status } from "@snpa/common";
 import { AUTH_ENV, selectAuth } from "./auth.js";
 import { forgetSetup } from "./container.js";
 import { RunFailure } from "./flow.js";
@@ -95,7 +95,7 @@ export async function prepareRun(o: SpecRunOptions): Promise<Prepared> {
   const tree = await WorkTree.open(workdir, ident);
   if (!isNew) {
     if ((await tree.currentBranch()) !== branch) throw fatal("BRANCH_MISMATCH", `専用の clone のブランチが変わっています。${branch} に戻してください: ${workdir}`);
-    if (await tree.stashLeftovers(`asbx: ${runId} の書きかけ`)) forgetSetup(outputDir); // 強制終了で残ったもの
+    if (await tree.stashLeftovers(`snpa: ${runId} の書きかけ`)) forgetSetup(outputDir); // 強制終了で残ったもの
     const before = await tree.readFile("HEAD", spec.path);
     await tree.pull(branch, o.signal);
     const after = await tree.readFile("HEAD", spec.path);

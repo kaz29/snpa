@@ -1,9 +1,9 @@
 {
-  "name": "@agent-sandbox/common",
+  "name": "@snpa/common",
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "オーケストレーターと agent.sandbox CLI の共有コード（契約スキーマ・I/Oヘルパ）",
+  "description": "オーケストレーターと sandbox CLI の共有コード（契約スキーマ・I/Oヘルパ）",
   "exports": { ".": "./src/index.ts" },
   "scripts": {
     "typecheck": "tsc --noEmit",

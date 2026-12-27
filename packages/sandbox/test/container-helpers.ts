@@ -2,7 +2,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { RunRequest, readStatus } from "@agent-sandbox/common";
+import { RunRequest, readStatus } from "@snpa/common";
 import { cacheVolume, runKey, Sandbox } from "../src/container.js";
 import { containerFlow } from "../src/container-flow.js";
 import { ensureImage, type ImageRequest } from "../src/image.js";
@@ -12,7 +12,7 @@ import { inspectClone } from "../src/workspace.js";
 
 export const IMAGE = "alpine:3.22";
 /** 受け取ったものを /work に記録する偽の Claude。n 回目の起動では fake-<n>.sh を実行し、無ければ fake.json の内容を返す */
-const FAKE_IMAGE = `asbx-test-claude:${process.pid}`;
+const FAKE_IMAGE = `snpa-test-claude:${process.pid}`;
 const FAKE_DOCKERFILE = `FROM ${IMAGE}
 RUN printf '%s\\n' '#!/bin/sh' 'n=$(($(cat /work/fake-n 2>/dev/null || echo 0) + 1)); echo $n > /work/fake-n' 'cat > /work/got-input; cp /work/got-input /work/got-input-$n' 'printf "%s\\0" "$@" > /work/got-args; cp /work/got-args /work/got-args-$n' 'env > /work/got-env; cp /work/got-env /work/got-env-$n' 'ls -A "$CLAUDE_CONFIG_DIR" > /work/got-config' '[ -e /work/fake-hang ] && sleep 300' '[ -e /work/fake-$n.sh ] && exec sh /work/fake-$n.sh' 'cat /work/fake.json' 'exit "$(cat /work/fake-code)"' > /usr/local/bin/claude && chmod 755 /usr/local/bin/claude
 `;
@@ -65,7 +65,7 @@ export function buildFakeClaude(): string {
 const keys: string[] = [];
 export const caches: string[] = [];
 export const ids = (key: string, what: "ps" | "volume" | "network") =>
-  sh("docker", what === "ps" ? ["ps", "-aq", "--filter", `label=agent-sandbox.run=${key}`] : [what, "ls", "-q", "--filter", `label=agent-sandbox.run=${key}`]).split("\n").filter(Boolean);
+  sh("docker", what === "ps" ? ["ps", "-aq", "--filter", `label=snpa.run=${key}`] : [what, "ls", "-q", "--filter", `label=snpa.run=${key}`]).split("\n").filter(Boolean);
 
 /** テストで作ったコンテナ、volume、イメージを消す */
 export function cleanUp() {

@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { IsoDateTime, Resolution, SeqId, StopClosed } from "@agent-sandbox/common";
+import { IsoDateTime, Resolution, SeqId, StopClosed } from "@snpa/common";
 
 /** オーケストレーターが run ごとに持つ最小の状態（DBなし。トラッカーのラベルとこのファイルで復旧する）。 */
 export const RunStateFile = z.object({

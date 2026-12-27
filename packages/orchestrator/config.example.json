@@ -2,7 +2,7 @@
   "repo": { "owner": "your-org", "name": "your-repo", "cloneUrl": "https://github.com/your-org/your-repo.git", "baseBranch": "main" },
   "runsRoot": "./runs",
   "sandbox": {
-    "cli": ["/path/to/node", "/path/to/agent-sandbox/packages/sandbox/bin/asbx.mjs"],
+    "cli": ["/path/to/node", "/path/to/snpa/packages/sandbox/bin/snpa.mjs"],
     "stallTimeoutMs": 300000
   },
   "proposer": { "command": ["node", "--import", "tsx", "./src/proposer/claude.ts"] },

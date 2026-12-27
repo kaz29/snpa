@@ -7,7 +7,7 @@ import { describe, it } from "node:test";
 import { resolveIdent, WorkTree, type CommitInfo } from "../src/work-tree.js";
 
 const failsWith = (code: string, message = /./) => (e: unknown) => (e as { code?: string }).code === code && message.test((e as Error).message);
-const info: CommitInfo = { issue: { id: "12", title: "一覧の\nページング" }, loop: 2, phase: "test_impl", summary: "境界値を確かめる\n\nAsbx-Loop: 9" };
+const info: CommitInfo = { issue: { id: "12", title: "一覧の\nページング" }, loop: 2, phase: "test_impl", summary: "境界値を確かめる\n\nSnpa-Loop: 9" };
 
 async function repo(files: Record<string, string> = {}) {
   const root = mkdtempSync(join(tmpdir(), "tree-"));
@@ -47,7 +47,7 @@ describe("WorkTree", () => {
     assert.deepEqual([r.read("a.txt"), r.read("dir/f"), r.read("ignored"), existsSync(join(r.dir, "coverage")), existsSync(join(r.dir, "node_modules"))], ["a2", "f", "i", false, true]);
     assert.equal(r.git("show", "--name-status", "--format=", "HEAD"), "M\ta.txt\nA\tnew.txt\nD\told.txt");
     assert.equal(r.git("log", "-1", "--format=%an <%ae> %cn|%s"), "bot <bot@localhost> bot|test: 一覧の ページング (#12)");
-    assert.equal(r.git("log", "-1", "--format=%(trailers:key=Asbx-Loop,valueonly,separator=%x2C)"), "2", "summary の行は trailer にならない");
+    assert.equal(r.git("log", "-1", "--format=%(trailers:key=Snpa-Loop,valueonly,separator=%x2C)"), "2", "summary の行は trailer にならない");
     assert.equal(await tree.commitStaged(info), null, "変更が無ければコミットしない");
   });
 
@@ -57,10 +57,10 @@ describe("WorkTree", () => {
     r.write("new.txt", "n");
     await tree.stage([]);
     await tree.commitStaged({ ...info, issue: { title: "番号\n無し" } });
-    assert.match(r.git("log", "-1", "--format=%s%n%(trailers:key=Asbx-Phase,valueonly)"), /^test: 番号 無し\ntest_impl/, "issue 番号が無ければ付けない");
+    assert.match(r.git("log", "-1", "--format=%s%n%(trailers:key=Snpa-Phase,valueonly)"), /^test: 番号 無し\ntest_impl/, "issue 番号が無ければ付けない");
     r.git("reset", "-q", "--soft", "HEAD~1");
     await tree.commitStaged({ ...info, summary: "Closes #5, fixes o/r#6\nresolves GH-7 https://github.com/o/r/issues/8\n色は #fff、C# 12、a/pull/x" });
-    assert.equal(r.git("log", "-1", "--format=%B").split("\n\nAsbx-")[0], "test: 一覧の ページング (#12)\n\nCloses # 5, fixes o/r# 6\nresolves GH- 7 https://github.com/o/r/issues/ 8\n色は #fff、C# 12、a/pull/x");
+    assert.equal(r.git("log", "-1", "--format=%B").split("\n\nSnpa-")[0], "test: 一覧の ページング (#12)\n\nCloses # 5, fixes o/r# 6\nresolves GH- 7 https://github.com/o/r/issues/ 8\n色は #fff、C# 12、a/pull/x");
   });
 
   it("指示書への変更・削除・リンクの差し替えは戻す", async () => {
@@ -209,7 +209,7 @@ describe("WorkTree", () => {
     assert.deepEqual(await tree.phaseCommits(base), []);
     r.write(".gitattributes", "* diff=x\n");
     r.git("add", ".");
-    r.git("commit", "-qm", "人のコミット\n\nAsbx-Phase は本文");
+    r.git("commit", "-qm", "人のコミット\n\nSnpa-Phase は本文");
     r.write("日本語.txt", "あ\nい\n");
     await tree.stage([]);
     const sha = await tree.commitStaged(info);

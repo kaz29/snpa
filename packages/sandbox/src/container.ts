@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import type { RunRequest } from "@agent-sandbox/common";
+import type { RunRequest } from "@snpa/common";
 import type { AuthEnv } from "./auth.js";
 import { docker, dockerOk, isSupportedDocker, MIN_DOCKER, type DockerResult } from "./docker.js";
 import { EGRESS_DEFAULTS, EGRESS_ENV, startEgress } from "./egress.js";
@@ -15,7 +15,7 @@ import { createMountPoints, expandDepDirs, inspectClone, setupHash } from "./wor
 const WORK = "/work";
 const HOME = "/home/agent";
 const CACHE = "/cache";
-const LABEL = "agent-sandbox";
+const LABEL = "snpa";
 /** run のコンテナと専用 volume に付けるラベル。値は runKey */
 export const RUN_LABEL = `${LABEL}.run`;
 /** setup が成功したときのハッシュ。コンテナから書き換えられないよう、マウントしない outputDir に置く */
@@ -30,7 +30,7 @@ const short = (s: string) => createHash("sha256").update(s).digest("hex").slice(
 /** run の識別子。runId はリポジトリが違うと重なるので、出力先の絶対パスから作る。 */
 export const runKey = (outputDir: string) => short(realpathSync(outputDir));
 /** 共通キャッシュの volume 名。リポジトリとスタックの組ごとに 1 つ（D17） */
-export const cacheVolume = (repo: string, stack: string) => `asbx-cache-${stack.slice(0, 40)}-${short(JSON.stringify([repo, stack]))}`;
+export const cacheVolume = (repo: string, stack: string) => `snpa-cache-${stack.slice(0, 40)}-${short(JSON.stringify([repo, stack]))}`;
 
 /** 次の起動で setup をやり直させる */
 export const forgetSetup = (outputDir: string) => rmSync(join(outputDir, SETUP_HASH_FILE), { force: true });
@@ -120,7 +120,7 @@ export class Sandbox {
     if (!isSupportedDocker(version)) throw new RunFailure("DOCKER_UNSUPPORTED", `Docker ${version} では外への通信を制限できません。${MIN_DOCKER} 以上にしてください`, false);
 
     const key = runKey(req.outputDir);
-    const sandbox = new Sandbox(opts, key, `asbx-${req.runId.slice(0, 40)}-${key}`);
+    const sandbox = new Sandbox(opts, key, `snpa-${req.runId.slice(0, 40)}-${key}`);
     await sandbox.remove(); // CLI が強制終了されると残る
 
     const image = await (opts.prepareImage ?? prepareClaudeImage)({ base: stack.image, stack: req.stack, uid, gid, signal, onLine: opts.onLine });
@@ -128,10 +128,10 @@ export class Sandbox {
     createMountPoints(req.workdir, depDirs);
     sandbox.image = image;
     sandbox.depDirs = depDirs;
-    const deps = depDirs.map((d): Volume => ({ name: `asbx-deps-${key}-${short(d)}`, target: `${WORK}/${d}`, kind: "deps" }));
+    const deps = depDirs.map((d): Volume => ({ name: `snpa-deps-${key}-${short(d)}`, target: `${WORK}/${d}`, kind: "deps" }));
     const volumes: Volume[] = [
       ...deps,
-      { name: `asbx-home-${key}`, target: HOME, kind: "home" },
+      { name: `snpa-home-${key}`, target: HOME, kind: "home" },
       { name: cacheVolume(repo, req.stack), target: CACHE, kind: "cache" },
     ];
     const created = await sandbox.ensureVolumes(volumes, image, uid, gid);
@@ -143,7 +143,7 @@ export class Sandbox {
       ...volumes.map((v) => ({ type: "volume", source: v.name, target: v.target })),
     ];
     const env = { ...EGRESS_DEFAULTS, ...stack.env, ...EGRESS_ENV, HOME, DISABLE_AUTOUPDATER: "1" };
-    const network = `asbx-net-${key}`;
+    const network = `snpa-net-${key}`;
     const helper = { network, signal, onLine: opts.onLine };
     try {
       signal.throwIfAborted();
@@ -151,9 +151,9 @@ export class Sandbox {
       // 同時に起動して待ち時間を減らす。1 つが失敗しても、後から残りができないよう、すべて終わるのを待ってから片付ける
       const started = await Promise.allSettled([
         startEgress({
-          ...helper, name: `asbx-egress-${key}`, labels: sandbox.labels("egress"), allowHosts: stack.allowHosts, onDenied: (t) => sandbox.onDenied(t),
+          ...helper, name: `snpa-egress-${key}`, labels: sandbox.labels("egress"), allowHosts: stack.allowHosts, onDenied: (t) => sandbox.onDenied(t),
         }).then((stop) => (sandbox.stopEgress = stop)),
-        startProxy({ ...helper, auth: opts.auth, name: `asbx-proxy-${key}`, labels: sandbox.labels("proxy") }).then((stop) => (sandbox.stopProxy = stop)),
+        startProxy({ ...helper, auth: opts.auth, name: `snpa-proxy-${key}`, labels: sandbox.labels("proxy") }).then((stop) => (sandbox.stopProxy = stop)),
         // 途中で docker コマンドだけを止めると、後からコンテナができて残るので、signal は渡さない
         dockerOk("コンテナの起動", [
           "run", "-d", "--init", "--name", sandbox.name, "--network", network, ...sandbox.labels("container"),
@@ -227,8 +227,8 @@ export class Sandbox {
     await dockerOk("volume の所有者の変更", [
       "run", "--rm", "--network", "none", "--user", "0:0", "--cap-drop", "ALL", "--cap-add", "CHOWN", "--security-opt", "no-new-privileges",
       ...this.labels("chown"),
-      ...volumes.flatMap((v, i) => ["--mount", mountArg({ type: "volume", source: v.name, target: `/asbx/${i}` })]),
-      "--entrypoint", "chown", image, `${uid}:${gid}`, ...volumes.map((_, i) => `/asbx/${i}`),
+      ...volumes.flatMap((v, i) => ["--mount", mountArg({ type: "volume", source: v.name, target: `/snpa/${i}` })]),
+      "--entrypoint", "chown", image, `${uid}:${gid}`, ...volumes.map((_, i) => `/snpa/${i}`),
     ], { signal });
     return new Set(created.map((v) => v.name));
   }

@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
+import { parseArgs } from "node:util";
 import { z } from "zod";
 import { CommandProposer } from "./adapters/command-proposer.js";
 import { GitHubTracker } from "./adapters/github.js";
+import { diagnose, formatChecks } from "./check.js";
 import { Config } from "./orchestrator/config.js";
 import { GitOps } from "./orchestrator/git.js";
 import { Orchestrator } from "./orchestrator/orchestrator.js";
@@ -9,23 +11,47 @@ import type { Logger } from "./orchestrator/ports.js";
 import { ProcessRunner } from "./orchestrator/runner.js";
 import { LegacyStateError } from "./orchestrator/state.js";
 
-const configPath = process.argv[2];
-if (!configPath) {
-  console.error("usage: tsx src/main.ts <config.json>   (環境変数 GITHUB_TOKEN が必要)");
-  process.exit(2);
-}
-const token = process.env.GITHUB_TOKEN;
-if (!token) {
-  console.error("GITHUB_TOKEN が未設定です");
+const USAGE = `usage: tsx src/main.ts [--check] <config.json>   (環境変数 GITHUB_TOKEN が必要)
+  --check   起動せずに、設定と GitHub などの前提を点検する。NG があれば 1 で終わる`;
+
+function readArgs() {
+  try {
+    const { values, positionals } = parseArgs({ allowPositionals: true, options: { check: { type: "boolean", default: false } } });
+    if (positionals.length === 1) return { check: values.check, configPath: positionals[0]! };
+  } catch (e) {
+    console.error((e as Error).message);
+  }
+  console.error(USAGE);
   process.exit(2);
 }
 
-const parsed = Config.safeParse(JSON.parse(readFileSync(configPath, "utf8")));
+function readJson(path: string): unknown {
+  try {
+    return JSON.parse(readFileSync(path, "utf8"));
+  } catch (e) {
+    console.error(`設定を読めません: ${path}: ${(e as Error).message}`);
+    process.exit(2);
+  }
+}
+
+const { check, configPath } = readArgs();
+const token = process.env.GITHUB_TOKEN;
+
+const parsed = Config.safeParse(readJson(configPath));
 if (!parsed.success) {
   console.error(`設定が不正です: ${configPath}\n${z.prettifyError(parsed.error)}`);
   process.exit(2);
 }
 const config = parsed.data;
+if (check) {
+  const checks = await diagnose({ config, token });
+  console.log(formatChecks(checks));
+  process.exit(checks.some((c) => c.level === "ng") ? 1 : 0);
+}
+if (!token) {
+  console.error("GITHUB_TOKEN が未設定です");
+  process.exit(2);
+}
 if (!config.proposer) {
   console.error("config.proposer が未設定です（ブロッカー解消案を作るコマンド）");
   process.exit(2);

@@ -2,6 +2,14 @@
 
 Symphony 方式のポーリング型オーケストレーター。状態はトラッカーのラベルと `runs/<runId>/` のファイルにのみ持つ（DB なし）。
 
+## 起動
+```bash
+export GITHUB_TOKEN=...
+pnpm --filter @snpa/orchestrator start --check <config.json>   # 起動せずに、設定と前提を点検する
+pnpm --filter @snpa/orchestrator start <config.json>
+```
+設定の相対パスは `packages/orchestrator` から見る。点検の内容は [docs/orchestrator.md](../../docs/orchestrator.md)「起動前の点検」。
+
 ## Issue の書き方
 - 本文に `spec: <指示書のパス>` の行
 - ラベル `stack:<名前>`（無ければ config.defaultStack）
@@ -27,6 +35,7 @@ pnpm --filter @snpa/orchestrator reply ./runs issue-12 abort                # �
 
 ## 構成
 - `src/orchestrator/` 本体（状態遷移、再試行、stall 検知、停止の記録と回答による再開）
+- `src/check.ts` 起動前の点検
 - `src/adapters/` GitHub Issues（REST）、外部コマンド型の提案 AI
 - `src/proposer/` 回答案を作るコマンド（`claude.ts` / `copilot.ts`）
 - `scripts/reply.ts` 停止の表示と回答の書き込み

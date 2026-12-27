@@ -41,6 +41,8 @@ export const EXIT_CODES = {
 
 export const IsoDateTime = z.string().datetime({ offset: true });
 export const RunId = z.string().min(1).regex(/^[A-Za-z0-9._-]+$/, "runId は [A-Za-z0-9._-] のみ");
+/** 認証情報を埋め込んだ URL。clone はコンテナから読めるので、clone 元に使えない */
+export const CREDENTIAL_URL = /\bhttps?:\/\/[^/\s]*@/i;
 const Sha = z.string().regex(/^[0-9a-f]{7,40}$/, "git SHA (7〜40桁の小文字16進)");
 
 /* ------------------------------------------------------------------ */

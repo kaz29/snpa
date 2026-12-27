@@ -1,14 +1,13 @@
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
-import { RunId, RunRequest, readStatus, SCHEMA_VERSION, type Status } from "@snpa/common";
+import { CREDENTIAL_URL, RunId, RunRequest, readStatus, SCHEMA_VERSION, type Status } from "@snpa/common";
 import { AUTH_ENV, selectAuth } from "./auth.js";
 import { forgetSetup } from "./container.js";
 import { RunFailure } from "./flow.js";
 import { loadStack } from "./stack.js";
 import { isAlive } from "./status.js";
 import { hostGit, issueTitle, resolveIdent, WorkTree, type Ident } from "./work-tree.js";
-import { CREDENTIAL_URL } from "./workspace.js";
 
 /* run --spec の準備（docs/human-cli.md）。人の作業ディレクトリは読むだけで、変更しない。 */
 

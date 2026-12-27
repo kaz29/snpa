@@ -8,6 +8,25 @@ GITHUB_TOKEN=... pnpm --filter @snpa/orchestrator start <config.json>
 ```
 `main.ts` は config を検証し、依存（`GitHubTracker` / `CommandProposer` / `GitOps` / `ProcessRunner`）を組み立てて `recover()` → `tick()` を `pollIntervalMs` ごとに回す。SIGINT/SIGTERM を受けると新しい sandbox の起動をやめ、動いている sandbox に SIGTERM を送り、すべて終わるまで待って終了する（`killGraceMs` を過ぎたものは SIGKILL。止めた run は次回起動時の `recover()` で再開）。処理中の tick は 3 秒だけ待つ。常駐の仕組み（systemd など）の停止の猶予は `killGraceMs` より長くする。`node` が Volta の shim だと、shim に送った SIGTERM は本体に届かず、本体が動き続ける。常駐させるときは `volta which node` で得た実体を使い、本体に直接シグナルを送る。
 
+### 起動前の点検（`--check`）
+```bash
+GITHUB_TOKEN=... pnpm --filter @snpa/orchestrator start --check <config.json>
+```
+起動せずに、設定の値が実際に使えるかを点検し、結果と直し方をまとめて表示する（`src/check.ts`）。NG が 1 つでもあれば 1、引数や設定の形が不正なら 2 で終わる。GitHub とリモートのリポジトリは変更しない。常駐させるときと同じユーザーと環境変数で実行する。
+
+| 項目 | 確かめること | NG にしないもの・確かめないこと |
+|---|---|---|
+| GitHub の issue | `GITHUB_TOKEN` で `labels.ready` の付いた issue の一覧を読める | 書き込みの権限（変更せずに確かめる方法が無い） |
+| ラベル | `labels.*` がリポジトリにある。`labels.ready` が無い、または大文字と小文字が違えば NG（GitHub は区別しないが、オーケストレーターは区別する） | `labels.ready` 以外が無いときは注意。付けるときに GitHub が作る |
+| cloneUrl | 認証情報が埋め込まれていない。読めて、`baseBranch` がある | |
+| push | 空のコミットを新しいブランチに `git push --dry-run` できる | ブランチの保護などの規則 |
+| runsRoot | 一時ディレクトリを作れる（すぐ消す）。まだ無ければ、作れる親があるか | |
+| sandbox.cli | `doctor` が通る。`defaultStack` があれば `--stack` で渡し、無ければすべてのスタックを見る | `doctor` の注意は、そのまま注意として表示する |
+| proposer.command | `--check` を付けて実行すると 0 で終わる | AI の認証 |
+
+- clone と push には、`GITHUB_TOKEN` ではなく、このマシンの git の認証（credential helper や SSH）を使う。点検中は、パスワードなどの入力を求めず失敗させる
+- run は clone の中で sandbox CLI を動かすので、`sandbox.cli` の相対パスは見つからない。点検では `runsRoot` に作った一時ディレクトリで動かし、これを見つける
+
 ## Issue の書き方（人の入力）
 - 本文に `spec: <指示書のパス>` の行（`parseSpecPath`）。リポジトリ内の相対パスに限る。絶対パス、`..` でリポジトリの外に出るもの、`.git` 配下は needs-human（`isSafeSpecPath`）。読み書きの直前にも、シンボリックリンク（リンク切れを含む）経由で外を指していないかを realpath で確認する（`resolveSpecFile`）。外を指していれば提案 AI に渡さず、回答も反映しない（回答を却下する）
 - ラベル `stack:<名前>`（無ければ `config.defaultStack`）
@@ -168,7 +187,7 @@ issue の取得、`syncBranch`、起動（`launch`）のどれかに失敗した
 | `approvers` | — | 廃止。残っていれば起動時にエラー |
 | `git.userName` / `userEmail` | `agent-orchestrator` / `agent-orchestrator@localhost` | 仕様コミットと、sandbox が積むコミットの作者（環境変数で自動的に渡す） |
 
-例: `packages/orchestrator/config.example.json`。起動の前に `snpa doctor` で、Docker・Claude の認証・スタックなどを点検できる（オーケストレーターと同じ環境変数で実行する）
+例: `packages/orchestrator/config.example.json`。起動の前に `--check` で点検できる（「起動前の点検」）
 
 ## 差し替え可能なポート（`ports.ts`）
 - `Tracker`: `listByLabel` / `getIssue` / `addComment` / `setLabels` / `labeledAt`。実装は `GitHubTracker`（REST。github.com の実 API で確認済み、GHES は未確認）。一覧系（`listByLabel` / `labeledAt` のイベント）は Link ヘッダーの `rel="next"` を辿って全ページ取得する。イベントは古い順なので、1 ページ目だけでは最後に付いた時刻を取れない。100 ページを超えたとき、または API と別オリジンの URL を指されたときは例外にする（トークンを外に送らない）
@@ -182,6 +201,7 @@ issue の取得、`syncBranch`、起動（`launch`）のどれかに失敗した
     | 出力の形 | JSON Schema で指定する | 指示で伝える（指定する機能が見当たらない）。守られる保証は無い |
     | CLI の場所 | `--claude-bin <パス>`（既定 `claude`） | `--copilot-bin <パス>`（既定 `copilot`） |
 
+  - `command` は、`--check` を付けて呼ばれたら、AI を呼ばずに動かせるかだけを確かめ、動かせるなら 0 で終わる（起動前の点検で使う。stdin は空）。同梱のコマンドは、CLI の `--version` を実行する
   - 共通の引数: `--model <名前>`（任意）、`--timeout-ms <ms>`（既定 240000。`proposer.timeoutMs` より短くする。先に外側で止めると CLI のプロセスが残る）
   - issue と仕様の本文は信頼できない入力なので、ツール・MCP・ユーザー設定を使わせず、空の一時ディレクトリで動かし、オーケストレーター用の GitHub のトークンを環境変数から除く。Copilot では `COPILOT_HOME` も空の一時ディレクトリにし、ツールを自動で許可する `COPILOT_ALLOW_ALL` も除く
   - 出力に全ブロッカーがちょうど 1 回ずつ無ければ失敗とする。妥当な案を出せないブロッカーは `answer` を空にし、人が埋める
@@ -203,6 +223,7 @@ issue の取得、`syncBranch`、起動（`launch`）のどれかに失敗した
   - `test/recovery.e2e.test.ts`: 止めた run が再起動で再開しないこと、完了時のラベルとコメントの伝え直し、終了結果を保存できない場合、再試行の起動失敗、再試行を待つ間の `ai:needs-human` と issue のクローズ、壊れた `state.json`
   - `test/human-loop.e2e.test.ts`: 停止ごとの `resume` / `abort`、不正な回答、適用の途中で落ちた場合、ラベルの更新漏れ、壊れた停止、仕切り直し、`instructions`、反映の失敗の上限、反映済みの回答の訂正、停止の記録の途中で落ちた場合、閉じた issue、`ai:ready` が付いた時刻
   - `test/shutdown.e2e.test.ts`: `main.ts` を別プロセスで動かし、SIGTERM / SIGKILL で止めてすぐ再起動しても sandbox が同時に 2 つ動かないこと。残った sandbox の停止
+- `test/check.test.ts`: 起動前の点検（モック fetch、偽の sandbox CLI、`main.ts --check` の実プロセス）
 - `test/replies.test.ts`（回答の検証）、`test/git.test.ts`（反映コミットの検索と後始末）、`test/reply-script.test.ts`（`scripts/reply.ts`）
 - `test/real/e2e.test.ts`: `e2e.test.ts` と同じ本体を、本物の sandbox CLI で動かす（`pnpm test:real`。Docker が必要。[contract-test.md](contract-test.md)）
 - 偽 CLI は issue タイトルの `[ok|loop|blocked|blocked_empty|cancelled|slow_stop|flaky|crash|fatal|fatal10|stall|hang|loop_blocked|loop_crash]` で挙動を切り替える

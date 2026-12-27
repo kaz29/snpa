@@ -1,0 +1,175 @@
+import { execFile } from "node:child_process";
+import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { promisify } from "node:util";
+import { CREDENTIAL_URL } from "@snpa/common";
+import { GitHubTracker } from "./adapters/github.js";
+import type { Config } from "./orchestrator/config.js";
+import { GitOps } from "./orchestrator/git.js";
+
+/* 起動前の点検（main.ts --check）。sandbox 側の前提は、sandbox.cli の doctor に任せる */
+
+export interface Check {
+  /** ng があれば、issue に着手しても失敗する。warn は動くが、確かめたほうがよい */
+  level: "ok" | "warn" | "ng";
+  name: string;
+  /** 状態と、ok でなければ直し方 */
+  detail: string;
+}
+
+export interface CheckOptions {
+  config: Config;
+  token: string | undefined;
+  fetch?: typeof fetch;
+}
+
+const API_TIMEOUT_MS = 15_000;
+const COMMAND_TIMEOUT_MS = 60_000;
+const ok = (name: string, detail: string): Check => ({ level: "ok", name, detail });
+const warn = (name: string, detail: string): Check => ({ level: "warn", name, detail });
+const ng = (name: string, detail: string): Check => ({ level: "ng", name, detail });
+
+/** 設定の値が実際に使えるかを点検する。GitHub とリモートのリポジトリは変更しない。 */
+export async function diagnose({ config, token, fetch: f = fetch }: CheckOptions): Promise<Check[]> {
+  const groups = await Promise.all([checkGitHub(config, token, f), checkRemote(config), checkRunsRootAndSandbox(config), checkProposer(config)]);
+  return groups.flat();
+}
+
+async function checkGitHub({ repo, labels }: Config, token: string | undefined, f: typeof fetch): Promise<Check[]> {
+  const [issues, label] = ["GitHub の issue", "ラベル"];
+  if (!token) return [ng(issues, "環境変数 GITHUB_TOKEN が未設定です。gh を使っているなら、export GITHUB_TOKEN=$(gh auth token) で設定できます")];
+  const tracker = new GitHubTracker({
+    owner: repo.owner, repo: repo.name, token, apiBase: repo.apiBase,
+    fetch: (url, init) => f(url, { ...init, signal: AbortSignal.timeout(API_TIMEOUT_MS) }),
+  });
+  try {
+    await tracker.listByLabel(labels.ready);
+  } catch (e) {
+    return [ng(issues, `読めません。GITHUB_TOKEN が有効で、このリポジトリの Issues の権限があるか、repo.owner / repo.name / repo.apiBase が正しいかを確かめてください: ${reason(e)}`)];
+  }
+  const readable = ok(issues, `${repo.owner}/${repo.name} を読めます（書き込みの権限は確かめていません）`);
+  try {
+    return [readable, ...checkLabels(await tracker.listLabels(), labels, repo)];
+  } catch (e) {
+    return [readable, ng(label, `一覧を取得できません: ${reason(e)}`)];
+  }
+}
+
+function checkLabels(existing: string[], labels: Config["labels"], repo: Config["repo"]): Check[] {
+  const name = "ラベル";
+  const missing = Object.values(labels).filter((l) => !existing.includes(l));
+  if (missing.length === 0) return [ok(name, Object.values(labels).join("、"))];
+  return missing.map((l) => {
+    // GitHub は大文字と小文字を区別しないが、オーケストレーターは区別するので、付いていても気づけない
+    const similar = existing.find((x) => x.toLowerCase() === l.toLowerCase());
+    if (similar) return ng(name, `設定は ${l} ですが、リポジトリでは ${similar} です。大文字と小文字をそろえてください`);
+    const host = new URL(repo.apiBase).host;
+    const target = `${host === "api.github.com" ? "" : `${host}/`}${repo.owner}/${repo.name}`;
+    const fix = `gh label create ${quote(l)} --repo ${quote(target)}`;
+    return l === labels.ready
+      ? ng(name, `${l} がリポジトリにありません。issue に付けられず、着手できません: ${fix}`)
+      : warn(name, `${l} がリポジトリにありません。必要になったときに GitHub が作りますが、先に作っておくと確実です: ${fix}`);
+  });
+}
+
+const quote = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
+
+async function checkRemote({ repo, git: ident }: Config): Promise<Check[]> {
+  const [read, push] = ["cloneUrl", "push"];
+  if (CREDENTIAL_URL.test(repo.cloneUrl)) {
+    // URL は表示しない。git を動かすとエラーに出るので、この先も確かめない
+    return [ng(read, "認証情報が埋め込まれています。clone はコンテナから読めるので、sandbox が CREDENTIAL_IN_CLONE で止まります。URL から外し、git の credential helper（gh auth setup-git など）か SSH を使ってください")];
+  }
+  const git = new GitOps(ident);
+  try {
+    if (!(await git.remoteHasBranch(repo.cloneUrl, repo.baseBranch))) {
+      return [ng(read, `ブランチ ${repo.baseBranch} がありません。repo.baseBranch を確かめてください: ${repo.cloneUrl}`)];
+    }
+  } catch (e) {
+    return [ng(read, `読めません。repo.cloneUrl と、このマシンの git の認証（GITHUB_TOKEN は使いません）を確かめてください: ${reason(e)}`)];
+  }
+  const readable = ok(read, `${repo.cloneUrl}（${repo.baseBranch}）`);
+  try {
+    await git.tryPush(repo.cloneUrl);
+    return [readable, ok(push, "できます（--dry-run で確認。ブランチの保護などの規則は確かめていません）")];
+  } catch (e) {
+    return [readable, ng(push, `できません。このマシンの git の認証（GITHUB_TOKEN は使いません）に、書き込みの権限があるか確かめてください: ${reason(e)}`)];
+  }
+}
+
+/** sandbox CLI は、起動した場所とは別の場所（run の clone）で動く。相対パスを見つけられるよう、runsRoot に作った一時ディレクトリで動かす。 */
+async function checkRunsRootAndSandbox(config: Config): Promise<Check[]> {
+  const { runsRoot } = config;
+  const name = "runsRoot";
+  let base = runsRoot;
+  while (!existsSync(base) && dirname(base) !== base) base = dirname(base);
+  let dir: string | undefined;
+  let root: Check;
+  try {
+    if (!statSync(base).isDirectory()) throw new Error(`${base} はディレクトリではありません`);
+    dir = mkdtempSync(join(base, ".snpa-check-"));
+    root = ok(name, base === runsRoot ? runsRoot : `${runsRoot}（まだ無いので、最初の run で作ります）`);
+  } catch (e) {
+    root = ng(name, `書き込めません。場所と権限を確かめてください: ${runsRoot}: ${reason(e)}`);
+  }
+  const cwd = dir ?? mkdtempSync(join(tmpdir(), "snpa-check-"));
+  try {
+    return [root, await checkSandbox(config, cwd)];
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}
+
+async function checkSandbox({ sandbox, defaultStack, git }: Config, cwd: string): Promise<Check> {
+  const name = "sandbox.cli";
+  const args = ["doctor", ...(defaultStack === undefined ? [] : ["--stack", defaultStack])];
+  // run と同じ環境変数で動かす
+  const ident = { GIT_AUTHOR_NAME: git.userName, GIT_AUTHOR_EMAIL: git.userEmail, GIT_COMMITTER_NAME: git.userName, GIT_COMMITTER_EMAIL: git.userEmail };
+  const r = await exec([...sandbox.cli, ...args], { cwd, env: { ...process.env, ...ident } });
+  if (r.ok) {
+    const notes = r.stdout.split("\n").filter((l) => l.startsWith("注意"));
+    return notes.length > 0 ? warn(name, `doctor は通りましたが、注意があります\n${notes.join("\n")}`) : ok(name, "doctor が通りました");
+  }
+  if (r.stdout.trim()) return ng(name, `doctor が通りません\n${r.stdout.trim()}`);
+  return ng(name, `doctor を実行できません。clone の中で動かすので、パスは絶対パスで書いてください: ${r.message}`);
+}
+
+async function checkProposer({ proposer }: Config): Promise<Check> {
+  const name = "proposer.command";
+  if (!proposer) return ng(name, "未設定です。回答案を作るコマンドを指定してください（例: packages/orchestrator/config.example.json）");
+  const r = await exec([...proposer.command, "--check"]);
+  return r.ok
+    ? ok(name, `起動できます（AI の認証は確かめていません）${r.stdout.trim() ? `: ${r.stdout.trim().split("\n")[0]}` : ""}`)
+    : ng(name, `--check を付けて実行すると失敗します。コマンドの場所と、使う AI の CLI が入っているかを確かめてください（自作のコマンドは --check に対応させてください）: ${r.message}`);
+}
+
+type ExecResult = { ok: true; stdout: string } | { ok: false; stdout: string; message: string };
+
+async function exec([cmd, ...args]: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv } = {}): Promise<ExecResult> {
+  const p = promisify(execFile)(cmd!, args, { ...opts, encoding: "utf8", timeout: COMMAND_TIMEOUT_MS });
+  p.child.stdin?.on("error", () => {}); // 読まずに終了した場合
+  p.child.stdin?.end();
+  try {
+    return { ok: true, stdout: (await p).stdout };
+  } catch (e) {
+    return { ok: false, stdout: (e as { stdout?: string }).stdout ?? "", message: reason(e) };
+  }
+}
+
+/** 失敗の理由。コマンドなら stderr を、通信なら元の原因を優先する */
+function reason(e: unknown): string {
+  const { message, stderr, killed, cause } = e as Error & { stderr?: string; killed?: boolean };
+  if (killed) return "時間内に終わりませんでした";
+  const text = stderr?.trim() || (cause instanceof Error ? `${message}: ${cause.message}` : message);
+  return text.length > 1_000 ? `${text.slice(0, 1_000)}…` : text;
+}
+
+const MARK = { ok: "OK  ", warn: "注意", ng: "NG  " } as const;
+
+export function formatChecks(checks: Check[]): string {
+  const count = (level: Check["level"]) => checks.filter((c) => c.level === level).length;
+  const lines = checks.map((c) => `${MARK[c.level]} ${c.name}: ${c.detail.replaceAll("\n", "\n     ")}`);
+  const summary = count("ng") ? `NG が ${count("ng")} 件あります。直してから起動してください` : "起動する前提はそろっています";
+  return `${lines.join("\n")}\n\n${summary}${count("warn") ? `（注意 ${count("warn")} 件）` : ""}`;
+}

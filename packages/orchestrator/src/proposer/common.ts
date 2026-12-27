@@ -47,9 +47,13 @@ export interface ProposeOptions {
 
 /**
  * config.proposer.command から起動する入口。stdin に { issue, blockers, specText }、stdout に回答案の JSON 配列だけを出す。
- * 引数は --model / --timeout-ms / --<name>-bin。
+ * 引数は --model / --timeout-ms / --<name>-bin。--check を付けると、AI を呼ばずに CLI を起動できるかだけを確かめる（stdin は読まない）。
  */
-export async function runProposer(name: string, propose: (input: ProposerInput, o: ProposeOptions) => Promise<BlockerProposal[]>): Promise<void> {
+export async function runProposer(
+  name: string,
+  propose: (input: ProposerInput, o: ProposeOptions) => Promise<BlockerProposal[]>,
+  version: (bin: string) => Promise<string>,
+): Promise<void> {
   try {
     const binOption = `${name}-bin`;
     const { values } = parseArgs({
@@ -58,18 +62,27 @@ export async function runProposer(name: string, propose: (input: ProposerInput, 
         // config.proposer.timeoutMs（既定 5 分）より短くする。先に外側で止められると AI の CLI のプロセスが残る
         "timeout-ms": { type: "string", default: "240000" },
         [binOption]: { type: "string", default: name },
+        check: { type: "boolean", default: false },
       },
-    }) as { values: Record<string, string | undefined> };
+    }) as unknown as { values: { check: boolean; model?: string; "timeout-ms": string } & Record<string, unknown> };
+    const bin = values[binOption] as string;
+    if (values.check) {
+      process.stdout.write(`${name} ${(await version(bin)).trim()}\n`);
+      return;
+    }
     const timeoutMs = Number(values["timeout-ms"]);
     if (!Number.isInteger(timeoutMs) || timeoutMs <= 0) throw new Error("--timeout-ms は正の整数で指定してください");
     const input = ProposerInput.parse(JSON.parse(await text(process.stdin)));
-    const proposals = await propose(input, { bin: values[binOption]!, timeoutMs, model: values.model });
+    const proposals = await propose(input, { bin, timeoutMs, model: values.model });
     process.stdout.write(JSON.stringify(proposals) + "\n");
   } catch (e) {
     console.error((e as Error).message);
     process.exitCode = 1;
   }
 }
+
+/** --version を待つ上限 */
+export const VERSION_TIMEOUT_MS = 30_000;
 
 export interface RunCliOptions {
   /** エラーメッセージに使う名前 */

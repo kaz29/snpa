@@ -6,6 +6,9 @@ import { RunFailure } from "./flow.js";
 
 /* workdir の中身はコンテナ内の AI が書き換えられる。ホスト側で触るときは、リンクで外に出ないか確かめる。 */
 
+/** 認証情報を埋め込んだ URL */
+export const CREDENTIAL_URL = /\bhttps?:\/\/[^/\s]*@/i;
+
 const lstat = (p: string): Stats | undefined => lstatSync(p, { throwIfNoEntry: false });
 
 /**
@@ -72,7 +75,7 @@ export function inspectClone(workdir: string): string {
       return i < 0 ? { key: e, value: "" } : { key: e.slice(0, i), value: e.slice(i + 1) };
     });
   // .git はコンテナから読める（D11）
-  const leak = config.find((c) => /\bhttps?:\/\/[^/\s]*@/i.test(`${c.key} ${c.value}`) || /^http\..*extraheader$/i.test(c.key));
+  const leak = config.find((c) => CREDENTIAL_URL.test(`${c.key} ${c.value}`) || /^http\..*extraheader$/i.test(c.key));
   if (leak) {
     // キーにも URL が入りうるので、値と同じく表示しない
     throw new RunFailure("CREDENTIAL_IN_CLONE", "clone の .git/config に認証情報があります。コンテナから読めるので、cloneUrl などから外してください", false);

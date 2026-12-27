@@ -1,6 +1,6 @@
-# sandbox CLI（asbx）仕様 — ドラフト
+# sandbox CLI（asbx）仕様
 
-> **状態: ドラフト（人用の `run --spec` は未実装）**。契約部分（[contract.md](contract.md)）は確定・実装済み。それ以外は方針レベルで、未決事項は「未決」と明記している（一覧は [roadmap.md](roadmap.md)）。
+> **状態: 実装済み**。契約は [contract.md](contract.md)、残作業は [roadmap.md](roadmap.md)。
 
 ## 位置づけ
 1 issue 分の開発フローを、Docker コンテナ内の Claude CLI（headless）で実行する CLI。オーケストレーターからも人の手でも起動できる。
@@ -16,7 +16,8 @@
 - `src/redact.ts`: 秘密情報の除去
 - `src/stack.ts`: スタック定義のスキーマと読み込み（`stacks list` / `stacks validate`）
 - `src/doctor.ts`: 前提の点検
-- `src/status.ts`: `status.json` の人向けの表示と、実行中かどうかの判定
+- `src/prepare.ts`: `run --spec` の準備（前提の確認、専用の clone、指示書のコミット、`request.json`）
+- `src/status.ts`: `status.json` と実行中のイベントの人向けの表示と、実行中かどうかの判定
 - `src/container-flow.ts`: コンテナを用意してフローを実行し、最後に消す
 - `src/spec-analysis.ts`: 仕様分析のプロンプト、結果の形、指示書の読み込み。`src/claude.ts`: コンテナ内の Claude の起動と、失敗の分類
 - `src/impl-loop.ts`: テスト → 実装 → レビューの繰り返しと、テストの実行。`src/impl-prompts.ts`: そのプロンプトと結果の形。`src/findings.ts`: レビューの指摘の保存と判定
@@ -31,7 +32,7 @@
 | コマンド | 用途 |
 |---|---|
 | `run --request <request.json>` | オーケストレーター用。`RunRequest` を検証して実行 |
-| `run --spec <path> --stack <name> [--max-loops N]` | 人用。内部で request を組み立てる（未実装）。設計は [human-cli.md](human-cli.md) |
+| `run --spec <path> --stack <name> [--max-loops N]` | 人用（実装済み）。専用の clone を用意し、内部で request を組み立てて、`run --request` と同じ処理を通る。もう一度実行すると続きから動く。ほかの引数と動きは [human-cli.md](human-cli.md) |
 | `status <dir>` | run の状態を人向けに表示する（実装済み）。`outputDir` か、その親を指定する。読めれば run の状態によらず 0、読めなければ 30。[human-cli.md](human-cli.md)「表示」 |
 | `stacks list` / `stacks validate [name]` | スタック定義の一覧・検証（実装済み）。`--stacks-dir <dir>` で場所を変えられる（`run` も同じ） |
 | `clean --output-dir <dir>` | run のコンテナと専用 volume を消す（実装済み）。共通キャッシュは残す。成功と「何も無い」は 0、実行中や Docker の失敗は 10、引数の誤りは 30。`--stacks-dir` は受け取って無視する（`sandbox.cli` に書くと `run` と同じく付くため）。[container.md](container.md)「片付け」 |

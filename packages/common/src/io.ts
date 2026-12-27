@@ -44,7 +44,8 @@ export class JsonlEventWriter {
     this.seq = existsSync(o.path) ? readFileSync(o.path, "utf8").split("\n").filter(Boolean).length : 0;
   }
 
-  emit(event: { type: string } & Record<string, unknown>): void {
+  /** 書いたイベント（schema で検証済み）を返す */
+  emit(event: { type: string } & Record<string, unknown>): unknown {
     const parsed = this.o.schema.parse({
       schemaVersion: SCHEMA_VERSION,
       runId: this.o.runId,
@@ -55,5 +56,6 @@ export class JsonlEventWriter {
     mkdirSync(dirname(this.o.path), { recursive: true });
     appendFileSync(this.o.path, JSON.stringify(parsed) + "\n");
     this.seq++; // 検証・書き込みに成功してから進める
+    return parsed;
   }
 }

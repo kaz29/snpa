@@ -64,7 +64,7 @@ PR をレビューする前に、push しただけで動く。レビューでは
 - 人が先に push していて拒否されたら `PUSH_REJECTED`。自動では統合しない
 
 ## PR
-- リポジトリは、契約の `RunRequest` に足す `github`（`owner` / `repo` / `apiBase`）で受け取る。オーケストレーターが自分の設定から渡すので、設定項目は増えない。clone の URL からは推測しない（SSH の別名やローカルのパスもあるため）
+- リポジトリは、契約の `RunRequest` に足す `github`（`owner` / `repo` / `apiBase`）で受け取る。オーケストレーターが自分の設定から渡すので、設定項目は増えない。clone の URL からは推測しない（SSH の別名やローカルのパスもあるため）。人用の `run --spec` だけは、github.com の URL から読む（[human-cli.md](human-cli.md)）
 - トークンは、オーケストレーターから引き継ぐ環境変数 `GITHUB_TOKEN` を使う
 - `github` かトークンが無ければ、Claude を動かす前に止める
 - 題名は `<issue の題名> (#N)`。本文は `Closes #N`、レビューの要約、`should` の指摘、コミットの一覧。issue 番号が無ければ（人用の `run --spec`）、`(#N)` と `Closes #N` を書かない

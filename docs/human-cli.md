@@ -1,9 +1,9 @@
 # 人用コマンド（`run --spec` / `status` / `doctor`）
 
-オーケストレーターを使わず、人が手元から 1 つの指示書を実装させるためのコマンドの設計（#19）。
+オーケストレーターを使わず、人が手元から 1 つの指示書を実装させるためのコマンドの設計（#19）。準備は `packages/sandbox/src/prepare.ts`。
 フローそのものは [impl-loop.md](impl-loop.md) と [finalize.md](finalize.md)、契約は [contract.md](contract.md)。
 
-> **状態: `status`・`doctor` と、契約の `issue.id` の変更は実装済み。`run --spec` は設計が確定、未実装**。
+> **状態: 実装済み（#19）。本物の Claude と GitHub では未確認**。決定は [decisions.md](decisions.md) の D30、D31。
 
 ## 要点
 1. **人の作業ディレクトリには触らない**。専用の clone を作り、その中で実装する
@@ -60,7 +60,7 @@ flowchart TD
 | `git worktree` | 不採用。`.git` がファイルになり、`.git` を読み取り専用で重ねる仕組み（D21）が使えない |
 
 - clone 元は、人の clone の `origin`。**push していないコミットは含まれない**。始めるときに、起点のブランチと SHA を表示する
-- 人の clone の `.git/config` は引き継がない。認証は、オーケストレーターと同じくホスト全体の git の設定を使う
+- 人の clone の `.git/config` は引き継がない。認証は、オーケストレーターと同じくホスト全体の git の設定を使う。コミットする人の名前だけは、人の clone で決まるものを使う
 - clone は `work.tmp` に作り、終わったら `work` に改名する。途中で落ちても、作りかけを使わない
 
 ## 決めること 2: 名前と置き場所
@@ -100,7 +100,7 @@ flowchart TD
 
 ### 指示書の扱い
 - 手元の指示書を正とし、clone のものと違えば、作業ブランチにコミットする。**指示書は PR に入り、GitHub に push される**
-- GitHub 上で作業ブランチの指示書も直されていて、手元と違うときは、上書きせずに止める。人が手元のファイルを合わせてから打ち直す
+- GitHub 上で作業ブランチの指示書も直されていて、手元と違うときは、取り込んだうえで一度だけ止める。人が必要な変更を手元のファイルに移してから打ち直すと、手元の内容を使う（毎回止めると、両方を合わせた内容では進められない）
 - `.gitignore` の対象、シンボリックリンク、リポジトリの外にある指示書は断る
 
 ## 決めること 4: issue が無いこと
@@ -122,7 +122,7 @@ flowchart TD
 
 ## 表示
 
-実行中は、フェーズの開始と終了、テスト、レビュー、警告を 1 行ずつ出す。終わったら、`status` と同じ内容と、次にすることを出す。
+実行中は、フェーズの開始と終了、テスト、レビュー、警告、使ったモデルなどの記録を 1 行ずつ出す。コンテナの出力は量が多いので、`out/cli.log` に書く。終わったら、`status` と同じ内容と、次にすることを出す。
 
 ```
 spec-paging-a6d676  不明点があり、止まっています（blocked）
@@ -181,6 +181,8 @@ run が始まった後は契約のまま（0 / 10 / 20 / 30 / 40 / 130）。始�
 ## 制限
 - 指示書だけがコミットされていて実装が空でも、差分があるので `NO_CHANGES` にならず、PR ができる
 - 手元の未コミットの指示書は、PR を取り込んだ後の `git pull` で「上書きされる」と断られることがある。手元のものを消してから pull する
+- PR を取り込んだ後に同じ run を続けると、古い起点の上に積むことになる。別の変更は `--name` で新しい run にする
+- 準備中に `kill` で `asbx` だけを止めると、git の通信用のプロセスが、リモートの応答が終わるまで残ることがある。端末の Ctrl-C では残らない
 - 同じ指示書の run を、最初の clone の間に 2 つ同時に始めた場合は検出できない
 - run のファイルは自動では消えない（`runs/` の保持期間は #27）
 
@@ -190,7 +192,17 @@ run が始まった後は契約のまま（0 / 10 / 20 / 30 / 40 / 130）。始�
 |---|---|---|
 | 1（実装済み） | `status`、`doctor` の 2 項目 | フィクスチャの `status.*.json` の表示、壊れたファイル、制御文字、古い heartbeat |
 | 2（実装済み） | 契約の `issue.id` を任意に。コミットと PR の文面 | 番号の有無それぞれの文面。`pnpm test:real` |
-| 3 | `run --spec`、実行中の表示 | 実際の git（ローカルの bare リポジトリ）と偽の GitHub API で、具体例 1〜6 |
+| 3（実装済み） | `run --spec`、実行中の表示 | 実際の git（ローカルの bare リポジトリ）と偽の GitHub API で、具体例 1〜6 |
 
-- `run --spec` の準備は `src/prepare.ts` に置く。オーケストレーターの `git.ts` とは import し合わない（D3）
-- 実装に合わせて、[decisions.md](decisions.md) に D30（専用の clone）と D31（指示書 1 つに run 1 つ、答えは指示書に書く）を足し、[cli-spec.md](cli-spec.md)・[contract.md](contract.md)・[finalize.md](finalize.md) を直す
+
+## 始まる前のエラー
+
+| エラー | 終了コード | 意味 |
+|---|---|---|
+| `SPEC_INVALID` / `STACK_INVALID` / `NAME_INVALID` | 30 | 引数のファイルや名前が使えない |
+| `AUTH_MISSING` / `GITHUB_NOT_CONFIGURED` / `GIT_IDENT_MISSING` | 30 | 認証情報や、GitHub のリポジトリ、コミットする人の名前が決まらない |
+| `ORIGIN_MISSING` / `CREDENTIAL_IN_CLONE` / `BASE_MISSING` | 30 | `origin` か、起点のブランチが使えない |
+| `BRANCH_EXISTS` / `RUN_MISMATCH` / `RUN_ACTIVE` | 30 | 別の run と重なる、または実行中 |
+| `BRANCH_MISMATCH` / `BRANCH_DIVERGED` / `SPEC_CONFLICT` | 30 | 作業ブランチの状態を人が確かめる必要がある |
+| `REPO_UNSUPPORTED` / `REQUEST_INVALID` | 30 | 扱えないリポジトリ、または前回の記録が壊れている |
+| `CLONE_FAILED` / `FETCH_FAILED` | 10 | 通信などで取得できない |

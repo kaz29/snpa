@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { parseEventsJsonl, readStatus, type Blocker, type Phase, type RunState, type Status } from "@agent-sandbox/common";
+import { parseEventsJsonl, readStatus, type Blocker, type Phase, type RunEvent, type RunState, type Status } from "@agent-sandbox/common";
 
 /* status.json の人向けの表示（docs/human-cli.md） */
 
@@ -106,3 +106,42 @@ export function formatReport({ status: s, warnings }: RunReport, now = Date.now(
   }
   return plain(lines.join("\n"));
 }
+
+/** 実行中の表示。出さないイベントは null */
+export function formatEvent(e: RunEvent): string | null {
+  const text = eventText(e);
+  if (text === null) return null;
+  const d = new Date(e.ts);
+  return plain(`${[d.getHours(), d.getMinutes(), d.getSeconds()].map(pad2).join(":")}  ${indent(text, 10)}`);
+}
+
+function eventText(e: RunEvent): string | null {
+  switch (e.type) {
+    case "phase_started": return `${PHASE[e.phase]}を始めます${e.loop > 0 ? `（ループ ${e.loop}）` : ""}`;
+    case "phase_finished": return `${PHASE[e.phase]}が${e.ok ? "終わりました" : "失敗しました"}（${duration(e.durationMs)}）`;
+    case "tests_ran": return `テスト: ${e.ok ? "成功" : "失敗"}`;
+    case "review_result": return `レビュー: ${e.verdict === "approve" ? "承認" : `必ず直す指摘が ${e.openFindings} 件`}`;
+    case "pushed": return `push しました: ${e.branch}（${e.sha.slice(0, 7)}）`;
+    case "pr_created": return `PR を作りました: ${e.url}`;
+    case "spec_commit": return `指示書をコミットしました: ${e.files.join(", ")}（${e.sha.slice(0, 7)}）`;
+    case "log": return e.level === "warn" ? `警告: ${e.message}` : e.level === "info" ? e.message : null;
+    default: return null; // 始まりと終わりは、別に表示する
+  }
+}
+
+/** run --spec の後に、人がすること。オーケストレーターの run には当てはまらない。 */
+export function nextSteps({ state, branch, error }: Status, { specPath, outputDir }: { specPath: string; outputDir: string }): string {
+  const again = "同じコマンドをもう一度実行してください";
+  const log = `コンテナの出力: ${join(outputDir, "cli.log")}`;
+  const steps: Record<RunState, string[]> = {
+    running: [],
+    succeeded: ["PR をレビューしてください。直したいことがあれば、指示書を直して、同じコマンドを実行すると、同じ PR に積まれます", `終わったら片付けてください: asbx clean --output-dir ${shellQuote(outputDir)}`],
+    blocked: [`手元の ${specPath} に答えを書き足して、${again}`],
+    loop_exceeded: [`残った指摘を見て、手元の ${specPath} を直すか、${branch} に修正を push してから、${again}`],
+    failed: [error?.retryable ? `続きから動かすには、${again}` : `エラーの原因を直してから、${again}`, log],
+    cancelled: [`続きから動かすには、${again}`],
+  };
+  return plain(["次にすること", ...steps[state].map((s) => `  ${s}`)].join("\n"));
+}
+
+const shellQuote = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`);

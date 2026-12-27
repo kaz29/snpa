@@ -14,6 +14,7 @@ agent-sandbox（GitHub Issues を起点に、Docker サンドボックス内の 
 | [impl-loop.md](impl-loop.md) | 実装のループ（テスト → 実装 → レビュー）。認証情報の中継、権限、コミット、判定 | 実装済み（#17） |
 | [finalize.md](finalize.md) | push と Draft PR の作成、CI の定義の保護 | 実装済み（#18） |
 | [contract-test.md](contract-test.md) | 契約適合テスト。オーケストレーターの e2e を実 CLI で通す | 実装済み（#20） |
+| [human-cli.md](human-cli.md) | 人用コマンド（`run --spec` / `status` / `doctor`） | **設計は確定、未実装**（#19） |
 | [decisions.md](decisions.md) | 決定済みの方針とその理由 | — |
 | [roadmap.md](roadmap.md) | 未決事項・既知の課題・残作業 | 作業の起点 |
 

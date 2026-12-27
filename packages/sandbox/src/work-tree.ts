@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { readdirSync, realpathSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
+import type { RunRequest } from "@agent-sandbox/common";
 import { RunFailure } from "./flow.js";
 
 /* ホスト側で行う git の操作（docs/impl-loop.md「ホスト側のコミット」）。作業ツリーの中身は、コンテナ内の AI が書き換えられる。 */
@@ -67,7 +68,7 @@ export type CommitPhase = "test_impl" | "prod_impl";
 const COMMIT_TYPE: Record<CommitPhase, string> = { test_impl: "test", prod_impl: "feat" };
 
 export interface CommitInfo {
-  issue: { id: string; title: string };
+  issue: RunRequest["issue"];
   loop: number;
   phase: CommitPhase;
   summary: string;
@@ -281,8 +282,13 @@ function clip(text: string, maxBytes: number): Pick<Diff, "text" | "truncated"> 
 /** AI の要約に「Closes #5」などとあっても、マージしたときに別の issue が閉じないよう、番号を離して参照と見なされない形にする。 */
 const unlinkIssues = (text: string) => text.replace(/(#|\bGH-|\/(?:issues|pull|discussions)\/)(?=\d)/gi, "$1 ");
 
+/** コミットと PR の題名。issue 番号があれば、末尾に付ける */
+export function issueTitle({ id, title }: RunRequest["issue"], maxChars = Infinity): string {
+  const line = title.replace(/\s+/g, " ").trim().slice(0, maxChars);
+  return id === undefined ? line : `${line} (#${id})`;
+}
+
 function commitMessage({ issue, loop, phase, summary }: CommitInfo): string {
-  const title = issue.title.replace(/\s+/g, " ").trim();
   // Asbx- の行は最後の段落に置く。summary に似た行があっても、git は trailer として読まない
-  return [`${COMMIT_TYPE[phase]}: ${title} (#${issue.id})`, unlinkIssues(summary.trim()), `Asbx-Loop: ${loop}\nAsbx-Phase: ${phase}`].filter(Boolean).join("\n\n") + "\n";
+  return [`${COMMIT_TYPE[phase]}: ${issueTitle(issue)}`, unlinkIssues(summary.trim()), `Asbx-Loop: ${loop}\nAsbx-Phase: ${phase}`].filter(Boolean).join("\n\n") + "\n";
 }

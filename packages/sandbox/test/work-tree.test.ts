@@ -56,6 +56,9 @@ describe("WorkTree", () => {
     const tree = await r.open();
     r.write("new.txt", "n");
     await tree.stage([]);
+    await tree.commitStaged({ ...info, issue: { title: "番号\n無し" } });
+    assert.match(r.git("log", "-1", "--format=%s%n%(trailers:key=Asbx-Phase,valueonly)"), /^test: 番号 無し\ntest_impl/, "issue 番号が無ければ付けない");
+    r.git("reset", "-q", "--soft", "HEAD~1");
     await tree.commitStaged({ ...info, summary: "Closes #5, fixes o/r#6\nresolves GH-7 https://github.com/o/r/issues/8\n色は #fff、C# 12、a/pull/x" });
     assert.equal(r.git("log", "-1", "--format=%B").split("\n\nAsbx-")[0], "test: 一覧の ページング (#12)\n\nCloses # 5, fixes o/r# 6\nresolves GH- 7 https://github.com/o/r/issues/ 8\n色は #fff、C# 12、a/pull/x");
   });

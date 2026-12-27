@@ -82,7 +82,8 @@ export const RunRequest = z.object({
   /** 同じ runId での再実行時の挙動。resume は status.json / 作業ツリーを引き継ぐ。 */
   mode: z.enum(["new", "resume"]).default("new"),
   issue: z.object({
-    id: z.string().min(1),
+    /** issue 番号。人が指示書から直接動かすときは無い */
+    id: z.string().min(1).optional(),
     title: z.string(),
     url: z.string().url().optional(),
   }),

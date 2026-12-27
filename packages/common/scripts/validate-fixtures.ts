@@ -84,6 +84,9 @@ for (const id of ["", "1", "01", "000", "0001", "0100", "001\n", "../001"]) asse
 
 // 不正入力は弾く
 assert.throws(() => RunRequest.parse({ ...req, runId: "a b/c" }));
+assert.equal(RunRequest.parse({ ...req, issue: { title: "t" } }).issue.id, undefined, "issue 番号は省略できる");
+assert.throws(() => RunRequest.parse({ ...req, issue: { id: "", title: "t" } }), "空の番号は不正");
+assert.throws(() => RunRequest.parse({ ...req, issue: { id: "1" } }), "題名は必須");
 assert.throws(() => RunRequest.parse({ ...req, maxLoops: 0 }));
 assert.equal(RunRequest.parse({ ...req, loopStart: req.maxLoops }).loopStart, req.maxLoops);
 assert.throws(() => RunRequest.parse({ ...req, loopStart: req.maxLoops + 1 }), "loopStart は maxLoops 以下");

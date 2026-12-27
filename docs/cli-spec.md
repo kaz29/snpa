@@ -66,7 +66,7 @@ flowchart LR
   V -->|形が不正・id が重複| I([CLAUDE_OUTPUT_INVALID 10])
 ```
 
-- Claude に渡すのは、issue の番号と題名、指示書の本文、スタックの `conventions`。リポジトリの `CLAUDE.md` は自動では読み込まれず、材料として読めるだけ
+- Claude に渡すのは、issue の番号（あれば）と題名、指示書の本文、スタックの `conventions`。リポジトリの `CLAUDE.md` は自動では読み込まれず、材料として読めるだけ
 - モデルは指定せず、Claude CLI の既定に任せる。使ったモデル、ターン数、API 料金に換算した額を `log` イベントに残す
 - 再開では `resolutions`（回答）と `instructions`（人の指示）も渡す
 

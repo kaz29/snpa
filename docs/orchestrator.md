@@ -38,7 +38,7 @@ GITHUB_TOKEN=... pnpm --filter @snpa/orchestrator start --check <config.json>
 | sandbox.cli | `doctor` が通る。`defaultStack` があれば `--stack` で渡し、無ければすべてのスタックを見る | `doctor` の注意は、そのまま注意として表示する |
 | proposer.command | `--check` を付けて実行すると 0 で終わる | AI の認証 |
 
-- clone と push には、`GITHUB_TOKEN` ではなく、このマシンの git の認証（credential helper や SSH）を使う。点検中は、パスワードなどの入力を求めず失敗させる
+- clone と push には、`GITHUB_TOKEN` ではなく、このマシンの git の認証（credential helper や SSH）を使う。パスワードなどの入力は求めず、失敗させる（点検中も run の途中も同じ。「git の時間の上限」）
 - run は clone の中で sandbox CLI を動かすので、`sandbox.cli` の相対パスは見つからない。点検では `runsRoot` に作った一時ディレクトリで動かし、これを見つける
 
 ## Issue の書き方（人の入力）
@@ -187,6 +187,36 @@ issue の取得、`syncBranch`、起動（`launch`）のどれかに失敗した
 - **反映の失敗**: 間隔を空けて `maxRetries` 回までやり直し、上限に達したら後始末をして却下する（`giveUpReply`）
 - **閉じた issue**: `resume` の適用前に確認し、閉じていれば停止を `issue_closed` で閉じる（`closeForIssue`）
 
+## git の時間の上限
+オーケストレーターが動かす git（clone / fetch / push など）は、1 回 10 分で打ち切る（`GIT_TIMEOUT_MS`）。パスワードなどの入力も求めず、聞かれたらその場で失敗させる。`tick` は run を順に処理するので、1 つの git が止まると、ほかの run の終了の処理・再試行・回答の反映・着手もすべて止まる。
+
+```mermaid
+sequenceDiagram
+  participant O as オーケストレーター
+  participant G as git（別のプロセスグループ）
+  participant S as ssh / credential helper
+  O->>G: 起動（GIT_TERMINAL_PROMPT=0、端末なし）
+  G->>S: リモートへ接続
+  Note over S: 応答が無い
+  O->>G: 10 分で SIGTERM（グループ全体）
+  G-->>O: 終了（作りかけの clone は git が消す）
+  Note over O: 2 秒たっても残っていれば SIGKILL
+  O->>O: 「git fetch が 600 秒以内に終わりませんでした」で失敗
+```
+
+| 場面 | 起きること |
+|---|---|
+| 着手時の clone や fetch が、リモートの応答を待ち続ける | 10 分で打ち切り、`ai:needs-human`（「ワークスペースの準備に失敗しました: git clone が 600 秒以内に終わりませんでした」）。作りかけの clone は残さないので、`ai:ready` を付け直せば clone からやり直す |
+| 再試行の前の fetch が止まる | 起動の失敗として数え、間隔を空けてやり直す（「再試行の起動に失敗したとき」） |
+| 回答を反映する push が止まる | 反映の失敗として、`maxRetries` 回までやり直す（「停止と回答」） |
+| credential helper が無く、git がユーザー名を聞こうとする | 待たずに失敗する（`terminal prompts disabled`）。SSH の鍵のパスフレーズや、接続先の確認も同じ |
+
+- 入力を求めない設定は、起動前の点検（`--check`）と同じ（`GIT_TERMINAL_PROMPT=0`、`SSH_ASKPASS=false`、`SSH_ASKPASS_REQUIRE=force`）。点検を通った認証なら、run の途中でも入力を求められない。点検の上限は、人が結果を待つので 30 秒
+- git は別のプロセスグループで動かす。打ち切るときは、git が起動した ssh や credential helper もまとめて止める。端末から切り離されるので、ssh が端末に直接聞くこともない
+- 端末の Ctrl-C は git に直接は届かない。オーケストレーターが終了するときに、動いている git を止める（SIGKILL で落とされたときは残り、git が自分で終わるのを待つことになる）
+- 10 分は設定で変えられない。clone に 10 分以上かかるリポジトリは、今は扱えない
+- sandbox が動かす git（コミット、push）は対象外（[finalize.md](finalize.md)）
+
 ## 閉じた issue の片付け（cleanClosed）
 `cleanIntervalMs` ごとに、`needsClean` の run の issue を `getIssue` で確かめ、閉じていれば `sandbox.cli` に `clean --output-dir <out>` を付けて実行する（上限 60 秒）。実行中・再試行待ち・前回の sandbox が残っている run は対象にしない。issue の確認や片付けに失敗したら、次の機会にやり直す。消すものは [container.md](container.md)「片付け」。`runs/` のファイルは、保持期間が過ぎてから消す（次の節）。
 
@@ -295,7 +325,7 @@ flowchart TD
   - `test/shutdown.e2e.test.ts`: `main.ts` を別プロセスで動かし、SIGTERM / SIGKILL で止めてすぐ再起動しても sandbox が同時に 2 つ動かないこと。残った sandbox の停止
 - `test/clean.e2e.test.ts` / `test/retention.e2e.test.ts`: 閉じた issue の volume の片付けと、`runs/` の保持期間
 - `test/check.test.ts`: 起動前の点検（モック fetch、偽の sandbox CLI、`main.ts --check` の実プロセス）
-- `test/replies.test.ts`（回答の検証）、`test/git.test.ts`（反映コミットの検索と後始末）、`test/reply-script.test.ts`（`scripts/reply.ts`）
+- `test/replies.test.ts`（回答の検証）、`test/git.test.ts`（反映コミットの検索と後始末、応答しないリモートの打ち切り）、`test/reply-script.test.ts`（`scripts/reply.ts`）
 - `test/real/e2e.test.ts`: `e2e.test.ts` と同じ本体を、本物の sandbox CLI で動かす（`pnpm test:real`。Docker が必要。[contract-test.md](contract-test.md)）
 - 偽 CLI は issue タイトルの `[ok|loop|blocked|blocked_empty|cancelled|slow_stop|flaky|crash|fatal|fatal10|stall|hang|loop_blocked|loop_crash]` で挙動を切り替える
 - `test/proposer.test.ts`: 回答案を作るコマンド（偽の `claude` と `copilot`。出力の検証、異常終了、タイムアウト、トークンを渡さないこと。`copilot` は、子プロセスと一時ディレクトリが残らないことも）

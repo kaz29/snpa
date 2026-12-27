@@ -1,6 +1,6 @@
 /**
  * テスト用の偽 agent.sandbox CLI。契約（request.json → status.json / events.jsonl / 終了コード）だけを実装する。
- * issue タイトルの [scenario] で挙動を切り替える: ok | loop | blocked | blocked_empty | cancelled | flaky | crash | fatal | fatal10 | stall | slow_stop | loop_blocked | loop_crash
+ * issue タイトルの [scenario] で挙動を切り替える: ok | loop | blocked | blocked_empty | cancelled | flaky | crash | fatal | fatal10 | stall | hang | slow_stop | loop_blocked | loop_crash
  */
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -61,6 +61,7 @@ emit({ type: "run_started", stack: req.stack, maxLoops: req.maxLoops });
 writeStatus({ state: "running", exitCode: null, phase: "spec_analysis" });
 
 switch (scenario) {
+  case "hang": // 偽 sandbox では stall と同じ。実 CLI は、hang では heartbeat を書き続ける
   case "stall":
     // 無応答を再現: 以降 status/events を更新せず居座る（SIGTERM で終了する）
     setInterval(() => {}, 1_000_000);

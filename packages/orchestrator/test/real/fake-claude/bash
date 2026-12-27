@@ -1,0 +1,3 @@
+#!/bin/sh
+# インストーラーの代わり。公式と同じ場所に偽の claude を置く
+mkdir -p "$HOME/.local/bin" && cp /opt/fake-claude/claude.mjs "$HOME/.local/bin/claude"

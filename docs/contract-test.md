@@ -3,7 +3,7 @@
 オーケストレーターの e2e（`packages/orchestrator/test/e2e.test.ts`）を、偽 sandbox（`scripts/fake-sandbox.ts`）だけでなく実 CLI（`asbx`）でも通すための設計（#20）。M2 の受け入れ基準。
 契約は [contract.md](contract.md)、CLI は [cli-spec.md](cli-spec.md)。
 
-> **状態: 実装中**（「実装の分け方」の PR 2 まで）。成り立つかは試作で確認済み（下記「試作で確かめたこと」）。
+> **状態: 実装済み（#20）**。先に試作で確かめた結果は、下記「試作で確かめたこと」。
 
 ## 要点
 1. **本物の `bin/asbx.mjs` を、テスト用の口を足さずに動かす**。偽物にするのは Claude と GitHub API だけ
@@ -62,10 +62,10 @@ flowchart LR
 | `loop_blocked` | `loop.current` = 3 で `blocked` | ループ 1、2 は `must`、ループ 3 の `test_impl` で不明点を返す。回答があれば承認する |
 | `flaky` | 1 回目は再試行可の失敗 | 1 回目の起動だけ 529（混雑）を返す。回数は `HOME` に残す（run ごとの volume なので、再試行でも残る） |
 | `fatal` | 終了コード 30、`retryable: false` | 401 を返す |
-| `crash` | 最終状態を書かずに落ちる | Claude が待ち続け、テストが CLI に **SIGKILL** を送る |
+| `crash` | 最終状態を書かずに落ちる | Claude が 10 秒待つ間に、テストが CLI に **SIGKILL** を送る |
 | `loop_crash` | 3 周目、次は起動直後に落ちる | 1 回目はループ 3 に入ったとき、2 回目は `run_started` の直後に **SIGKILL** |
 | `stall`（無応答） | 何も書かずに居座る | Claude が待ち続け、テストが CLI に **SIGSTOP** を送る |
-| `stall`（再起動復旧） | 同上 | Claude が待ち続けるだけ。CLI は SIGTERM に応じて `cancelled` で終わる |
+| `hang`（再起動復旧） | `stall` と同じ | Claude が待ち続けるだけ。CLI は SIGTERM に応じて `cancelled` で終わる |
 
 無応答に SIGSTOP が要るのは、Claude が止まっていても、CLI は heartbeat を書き続けるため（正しい動作）。
 
@@ -87,9 +87,10 @@ flowchart LR
 packages/orchestrator/test/
   e2e-cases.ts        21 件の本体。defineE2e(target) として両方から使う
   e2e.test.ts         偽 sandbox で動かす（pnpm test）
-  targets.ts          偽 sandbox / 実 CLI の違い（起動コマンド、待ち時間、見張り、後始末）
+  targets.ts          相手ごとの違いの型と、偽 sandbox の定義。出力が契約どおりかの確認
   real/
-    e2e.test.ts       実 CLI で動かす（pnpm test:real）
+    e2e.test.ts       実 CLI で動かす（pnpm test:real）。clean の確認
+    target.ts         実 CLI の定義（起動コマンド、シグナルを送る見張り、後始末）
     fake-claude/      テスト用イメージ（Dockerfile、claude.mjs、偽の curl / bash）
 ```
 
@@ -117,7 +118,7 @@ packages/orchestrator/test/
 ### 安全と後始末
 - 認証情報は必ずダミーで上書きし、本物の環境変数を引き継がない。`apiBase` は偽の API に固定し、違えば始めない
 - 後始末は `asbx clean` に頼らない。強制終了から 2 分間は「実行中」とみなして消さないため。`agent-sandbox.output-dir` のラベルが、そのテストの出力先と一致するものだけを消す
-- 共通キャッシュとイメージは、そのテストが作った名前だけを消す
+- スタック名をプロセスごとに変える（`asbx-e2e-<pid>`）。共通キャッシュとイメージの名前に入るので、そのテストが作ったものだけを消せる
 
 ## 動かす場所
 
@@ -129,8 +130,8 @@ packages/orchestrator/test/
 
 job を分けるのは、コンテナのテストどうしが同じマシンで競合しないようにするため。`pnpm -r test` は各パッケージを並列に動かすので、混ぜると時間切れによる不安定な失敗が増えやすい。
 
-## 先に直すもの
-**`sandbox.cli` に `--stacks-dir` を含めると、片付けが必ず失敗する**（試作で判明）。オーケストレーターは `sandbox.cli` の後ろに `run` や `clean` を足すが、`asbx clean` は `--stacks-dir` を usage エラーにする。`run` は動くので気づきにくく、閉じた issue の volume が残り続ける。
+## 先に直したもの
+`sandbox.cli` に `--stacks-dir` を含めると、片付けが必ず失敗していた（試作で判明、#68 で修正）。オーケストレーターは `sandbox.cli` の後ろに `run` や `clean` を足すが、`asbx clean` は `--stacks-dir` を usage エラーにしていた。`run` は動くので気づきにくく、閉じた issue の volume が残り続ける。
 
 → `clean` は `--stacks-dir` を受け取り、使わずに無視する。スタックの場所を変えて使う人にも必要な修正で、このテストもこの指定を使う。
 
@@ -146,8 +147,8 @@ job を分けるのは、コンテナのテストどうしが同じマシンで�
 | 停止 → 再起動 | `cancelled` で終わり、再起動後に `ai:review` |
 | リンクの指示書 | `ai:failed`。外の内容は `cli.log` と `status.json` に出ない |
 
-**未確認**: `loop_blocked` と `loop_crash`、並列で動かしたときの安定性、Linux（CI）での動作と時間。
-所要時間は、CLI の起動が約 30 回なので、4 並列で 1〜2 分と見込んでいる（1 件ごとの時間からの概算）。
+## 実装後の確認
+2026-12-27 に、手元（macOS）で 22 件（共通の 21 件と `clean`）が通った。単独では約 1 分。負荷をかけるため 2 つ同時に動かしても、それぞれ約 95 秒で全件通った。
 
 ## このテストで分からないこと
 - 本物の Claude の判断と、本物の Claude CLI の引数や出力の形
@@ -163,5 +164,3 @@ job を分けるのは、コンテナのテストどうしが同じマシンで�
 | 1 | `clean` が `--stacks-dir` を受け取る | 引数のテスト |
 | 2 | テスト本体の切り出し、起動回数の数え方、契約どおりかの確認 | 偽 sandbox で 21 件が今までどおり通る |
 | 3 | 偽の Claude、見張り、`test:real`、CI の job、`clean` の確認 | 実 CLI で 21 件と `clean` が通る。CI で繰り返し動かし、不安定でないことを見る |
-
-終わったら、[cli-spec.md](cli-spec.md)「受け入れ基準」と [roadmap.md](roadmap.md) を更新する。

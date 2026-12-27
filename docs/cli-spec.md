@@ -183,4 +183,4 @@ reviewPoints: ["セキュリティ", "テストの網羅性", ...]
 - `blocked` / `loop_exceeded` で止まるとき積んだコミットを push する（D28、[finalize.md](finalize.md)）。
 
 ## 受け入れ基準
-オーケストレーターの e2e（`packages/orchestrator/test/e2e.test.ts`）の `sandbox.cli` を実 CLI に差し替えても通ること（契約適合テスト）。
+オーケストレーターの e2e（`packages/orchestrator/test/e2e.test.ts`）の `sandbox.cli` を実 CLI に差し替えても通ること。`pnpm test:real` で確かめる（[contract-test.md](contract-test.md)）。

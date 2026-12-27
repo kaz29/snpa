@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/snpa-logo-dark.svg">
+  <img alt="snpa" src="docs/assets/snpa-logo-light.svg" width="280">
+</picture>
+
 # snpa
 
 **snpa**（スナパ）は、GitHub Issues を起点に、Docker サンドボックスの中の Claude に実装させ、人のレビューへ引き渡す仕組み。サンドボックスで開発させる CLI（`snpa`）と、複数の sandbox を管理するオーケストレーターの monorepo。

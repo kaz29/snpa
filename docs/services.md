@@ -3,7 +3,7 @@
 MySQL や Redis などが要るテストを動かすため、`stack.yaml` に書いたサービスを run ごとに起動する設計（#87、D38）。
 コンテナ全体の構成は [container.md](container.md)、外への通信の制限は [egress.md](egress.md)、スタック定義は [cli-spec.md](cli-spec.md)「スタック定義」。
 
-> **状態**: 実装済み（書き方と検証は #97、起動と作り直しは #98）。本物の Claude での run は未確認。
+> **状態**: 実装済み（書き方と検証は #97、起動と作り直しは #98）。本物の Claude でも確認済み（下記「本物の Claude での確認」）。
 
 ## 要点
 1. サービスは、作業用コンテナと同じ**外に出られないネットワーク**に置く。作業用コンテナからは、付けた名前（`db` など）でつなぐ
@@ -180,4 +180,13 @@ sequenceDiagram
 | `packages/sandbox/test/services.test.ts`（`pnpm test`） | Redis と偽の Claude で、起動、作り直し、失敗、中断、片付け、並行する run |
 | `packages/sandbox/test/stacks/services.test.ts`（`pnpm test:stacks`） | MySQL、PostgreSQL、Redis の本物のイメージが、上の権限で起動し、作り直すと空に戻ること |
 
-本物の Claude での run は未確認。
+## 本物の Claude での確認
+2026-12-28 に、試験用リポジトリ（非公開）で `snpa run --spec` を 1 回通した（macOS、`claude-sonnet-5-6`）。題材は、PostgreSQL を使う小さな Node.js のサンプルに、新しいテーブルと、それを読み書きする関数を 2 つ足すこと。スタックは `node-npm` を継承し、`test` を `npm run db:migrate && npm test` にした。
+
+- 1 ループで承認され、Draft PR ができた。87 秒、API 料金に換算して約 $0.30
+- Claude は、テーブルを作るマイグレーションを足した。既存のものは変えていない
+- 「DB は空から始まる」ことを確かめる既存のテストが、作り直した後の CLI のテストで通った
+- サービスの起動は 1 回 1.2〜1.9 秒で、全部で 3 回（最初の起動と、作り直しが 2 回）
+- 終わった後に、コンテナとネットワークは残らなかった
+
+Claude が作業中に自分で DB につないだかは、記録に残らないので確かめていない（偽の Claude では、つながることを確認済み）。MySQL と、オーケストレーターからの run は、本物の Claude では未確認。

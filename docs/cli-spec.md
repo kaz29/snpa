@@ -35,7 +35,7 @@
 | `run --request <request.json>` | オーケストレーター用。`RunRequest` を検証して実行 |
 | `run --spec <path> --stack <name> [--max-loops N]` | 人用（実装済み）。専用の clone を用意し、内部で request を組み立てて、`run --request` と同じ処理を通る。もう一度実行すると続きから動く。ほかの引数と動きは [human-cli.md](human-cli.md) |
 | `status <dir>` | run の状態を人向けに表示する（実装済み）。`outputDir` か、その親を指定する。読めれば run の状態によらず 0、読めなければ 30。[human-cli.md](human-cli.md)「表示」 |
-| `stacks list` / `stacks validate [name]` | スタック定義の一覧・検証（実装済み）。`--stacks-dir <dir>` で場所を変えられる（`run` も同じ） |
+| `stacks list` / `stacks validate [name]` | スタック定義の一覧・検証（実装済み）。利用者のものと同梱のものを、出所を付けて表示する。`--stacks-dir <dir>` で利用者の置き場を変えられる（`run` と `doctor` も同じ）。[置き場所](#置き場所) |
 | `clean --output-dir <dir>` | run のコンテナと専用 volume を消す（実装済み）。共通キャッシュは残す。成功と「何も無い」は 0、実行中や Docker の失敗は 10、引数の誤りは 30。`--stacks-dir` は受け取って無視する（`sandbox.cli` に書くと `run` と同じく付くため）。[container.md](container.md)「片付け」 |
 | `doctor [--stack <name>]` | 前提の点検（実装済み）。Node.js（Volta などの shim を経由していないか）、ユーザー、git とコミットする人の名前、Docker、Claude と GitHub の認証、ディスク、スタック定義。何も変更しない。NG が 1 つでもあれば 30。API キーはモデルの一覧の取得で確かめる（料金はかからない）。トークンは有無だけを見る |
 
@@ -137,7 +137,7 @@ flowchart TD
 | 致命的失敗 | `state=failed, error.retryable=false` | `error`, `run_finished` | 30 |
 | SIGTERM | `state=cancelled` | `run_finished` | 130 |
 
-## スタック定義 `stacks/<name>/stack.yaml`
+## スタック定義 `<置き場>/<name>/stack.yaml`
 
 ```yaml
 image: ghcr.io/example/node22:latest
@@ -156,7 +156,35 @@ prompts:
 conventions: conventions.md
 reviewPoints: ["セキュリティ", "テストの網羅性", ...]
 ```
-置き場所はこのリポジトリの `stacks/`（D18）。スキーマは `packages/sandbox/src/stack.ts`、サンプルは `stacks/node-pnpm`。
+スキーマは `packages/sandbox/src/stack.ts`、サンプルは `stacks/node-pnpm`。
+
+### 置き場所
+同梱のスタック（このリポジトリの `stacks/`）は常に使える。利用者は `~/.snpa/stacks/<name>/` に自分のスタックを足せる。チームで共有するときは、別のリポジトリなどに置いて `--stacks-dir <dir>` で指定する（`~/.snpa/stacks` の代わりにそこを見る）。対象リポジトリには置かない（D18）。
+
+```mermaid
+flowchart TD
+  N([スタック名]) --> U{"利用者の置き場に<br/>同名がある？"}
+  U -- ある --> V{"定義は正しい？"}
+  V -- はい --> UU["利用者のものを使う"]
+  V -- いいえ --> E["エラー<br/>（同梱に切り替えない）"]
+  U -- ない --> B{"同梱にある？"}
+  B -- ある --> BB["同梱のものを使う"]
+  B -- ない --> X["エラー<br/>（探した場所を表示）"]
+```
+
+| 場面 | 起きること |
+|---|---|
+| 利用者の `my-app` と、同梱の `node-pnpm` がある | どちらも使える |
+| 利用者も `node-pnpm` を持っている | 利用者のものを使う。`stacks list` では「利用者（同梱を上書き）」と出る |
+| 利用者の `node-pnpm` が不正、または `stack.yaml` が無い | エラー。気づかずに同梱の定義で動くのを防ぐ |
+| `~/.snpa/stacks` が無い | 同梱だけを使う |
+| `--stacks-dir` で指定した場所が無い | エラー。同梱にある名前でも動かさない |
+
+- どちらを使ったかは、`stacks list`、`stacks validate`、`doctor`、run のログに出る。run のログにはパスも出る。
+- `prompts` と `conventions` のファイルは、使うことになった定義のディレクトリから読む。
+- 名前を省いた `stacks validate` と `doctor` は、両方の置き場を見る。上書きされて使われない同梱の定義は見ない。
+
+### 項目
 
 - 必須は `image` と `test`。知らない項目はエラーにする。
 - スタック名は英数字で始まり、`[A-Za-z0-9._-]` だけを使える。
@@ -166,8 +194,8 @@ reviewPoints: ["セキュリティ", "テストの網羅性", ...]
 - `allowHosts` はホスト名だけ。通せるのは HTTPS の 443 番だけで、省略すると Claude の API 以外には通信できない（[egress.md](egress.md)）。
 - `env` に秘密情報を書かない。`HOME`・`DISABLE_AUTOUPDATER` と、Claude の認証情報（`CLAUDE_CODE_OAUTH_TOKEN`・`ANTHROPIC_API_KEY`・`ANTHROPIC_AUTH_TOKEN`）、プロキシの指定（`HTTPS_PROXY` など）は指定できない。
 - `prompts` は省略でき、省略したフェーズは標準のプロンプトを使う。差し替わるのは「進め方」（`spec_analysis` では「挙げるもの・挙げないもの」も）の部分だけで、役割、材料に含まれる指示に従わないこと、出力の決まりは常に付く。
-- `stacks validate` は、`prompts` と `conventions` のファイルがあることも確かめる。不正な定義が 1 つでもあるか、定義が 1 つも無ければ 30、問題なければ 0 で終わる。イメージの有無やコマンドが動くかは確かめない。
-- `stacks list` は不正な定義もその旨を付けて表示し、0 で終わる。
+- `stacks validate` は、`prompts` と `conventions` のファイルがあることも確かめる。不正な定義が 1 つでもあれば 30、問題なければ 0 で終わる。イメージの有無やコマンドが動くかは確かめない。
+- `stacks list` は不正な定義もその旨を付けて表示し、0 で終わる。`--stacks-dir` で指定した場所が無ければ 30。
 
 ## コンテナ実行モデル
 詳細と図は [container.md](container.md)。

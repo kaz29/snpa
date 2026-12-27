@@ -10,7 +10,7 @@ import { RunFailure } from "./flow.js";
 import { prepareRun, type Prepared, type SpecRunOptions } from "./prepare.js";
 import { createRedactor, type Redact } from "./redact.js";
 import { executeRun, type RunOptions } from "./run.js";
-import { DEFAULT_STACKS_DIR, listStacks, loadStack } from "./stack.js";
+import { describeStackErrors, listStacks, loadStack, originLabel } from "./stack.js";
 import { formatEvent, formatReport, loadReport, nextSteps, shellQuote } from "./status.js";
 
 const USAGE = `usage:
@@ -24,7 +24,7 @@ const USAGE = `usage:
   snpa doctor [--stack <name>]        Docker や、Claude と GitHub の認証などの前提を点検する
 
 options:
-  --stacks-dir <dir>   スタック定義の場所（既定: このリポジトリの stacks/）
+  --stacks-dir <dir>   利用者のスタック定義の置き場（既定: ~/.snpa/stacks）。同梱のスタックは常に使え、同名なら利用者のものを使う
 
 run --spec の options:
   --max-loops <N>         実装とレビューを繰り返す上限（1〜50。既定: 5）
@@ -66,7 +66,7 @@ export async function main(argv: string[], opts: Partial<RunOptions> = {}): Prom
   const [command, ...args] = positionals;
   /** 引数の数と、使えるオプションを確かめる。書き間違いを無視して動かさない */
   const accepts = (count: number, ...names: (keyof Values)[]) => args.length === count && Object.keys(values).every((k) => names.includes(k as keyof Values));
-  const stacksDir = values["stacks-dir"] ?? DEFAULT_STACKS_DIR;
+  const stacksDir = values["stacks-dir"];
   switch (command) {
     case "clean":
       // --stacks-dir は使わないが、受け取る。オーケストレーターは sandbox.cli に書かれた指定を、run にも clean にも付ける
@@ -112,7 +112,7 @@ async function withSignals(body: (signal: AbortSignal) => Promise<number>): Prom
   }
 }
 
-async function runRequest(requestPath: string, stacksDir: string, opts: RunOverrides, fail: (m: string) => number): Promise<number> {
+async function runRequest(requestPath: string, stacksDir: string | undefined, opts: RunOverrides, fail: (m: string) => number): Promise<number> {
   let req: RunRequest;
   try {
     const parsed = RunRequest.safeParse(JSON.parse(readFileSync(requestPath, "utf8")));
@@ -219,30 +219,25 @@ async function cleanCommand(outputDir: string, print: (m: string) => void, fail:
   }
 }
 
-function stacksCommand(args: string[], stacksDir: string, print: (m: string) => void, fail: (m: string) => number): number {
+function stacksCommand(args: string[], stacksDir: string | undefined, print: (m: string) => void, fail: (m: string) => number): number {
   const [command, name] = args;
   const isList = command === "list" && args.length === 1;
   if (!isList && !(command === "validate" && args.length <= 2)) return fail(USAGE);
 
   let names: string[];
   try {
-    names = name === undefined ? listStacks(stacksDir) : [name];
+    names = name === undefined ? listStacks(stacksDir).map((s) => s.name) : [name];
   } catch (e) {
-    return fail(`スタック定義の場所を読めません: ${stacksDir}: ${(e as Error).message}`);
-  }
-  if (names.length === 0) {
-    const message = `スタック定義がありません: ${stacksDir}`;
-    if (!isList) return fail(message); // 何も検証していないのに成功と見せない
-    print(message);
-    return 0;
+    return fail((e as Error).message);
   }
 
   let code = 0;
   for (const n of names) {
     const r = loadStack(stacksDir, n);
-    if (isList) print(`${n}\t${r.ok ? r.stack.image : "（不正。stacks validate で確認）"}`);
-    else if (r.ok) print(`OK ${n}`);
-    else code = fail(`NG ${n}\n${r.errors.map((e) => `- ${e}`).join("\n")}`);
+    const label = r.source ? `\t${originLabel(r.source)}` : "";
+    if (isList) print(`${n}\t${r.ok ? r.stack.image : "（不正。stacks validate で確認）"}${label}`);
+    else if (r.ok) print(`OK ${n}${label}`);
+    else code = fail(`NG ${n}\n${describeStackErrors(r)}`);
   }
   return code;
 }

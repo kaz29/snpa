@@ -3,7 +3,7 @@ import { statfsSync } from "node:fs";
 import { basename } from "node:path";
 import { selectAuth } from "./auth.js";
 import { docker, isSupportedDocker, MIN_DOCKER } from "./docker.js";
-import { listStacks, loadStack } from "./stack.js";
+import { describeStackErrors, listStacks, loadStack, originLabel } from "./stack.js";
 import { resolveIdent } from "./work-tree.js";
 
 export interface Check {
@@ -15,7 +15,8 @@ export interface Check {
 }
 
 export interface DoctorOptions {
-  stacksDir: string;
+  /** 利用者のスタックの置き場。省略時は ~/.snpa/stacks */
+  stacksDir?: string;
   /** 省略時はすべてのスタック */
   stack?: string;
   env?: NodeJS.ProcessEnv;
@@ -153,20 +154,20 @@ function checkDisk(): Check {
 async function checkStacks({ stacksDir, stack }: DoctorOptions, dockerOk: boolean): Promise<Check[]> {
   let names: string[];
   try {
-    names = stack === undefined ? listStacks(stacksDir) : [stack];
+    names = stack === undefined ? listStacks(stacksDir).map((s) => s.name) : [stack];
   } catch (e) {
-    return [ng("スタック", `スタック定義の場所を読めません: ${stacksDir}: ${(e as Error).message}`)];
+    return [ng("スタック", (e as Error).message)];
   }
-  if (names.length === 0) return [ng("スタック", `スタック定義がありません: ${stacksDir}`)];
   return Promise.all(
     names.map(async (n) => {
       const name = `スタック ${n}`;
       const r = loadStack(stacksDir, n);
-      if (!r.ok) return ng(name, r.errors.join("\n"));
+      if (!r.ok) return ng(name, describeStackErrors(r));
       const { image } = r.stack;
-      if (!dockerOk) return warn(name, `定義は正しいです。イメージは、Docker につながらないため確かめていません: ${image}`);
+      const label = originLabel(r.source);
+      if (!dockerOk) return warn(name, `${label}: 定義は正しいです。イメージは、Docker につながらないため確かめていません: ${image}`);
       const local = (await docker(["image", "inspect", "--format", "{{.Id}}", image])).code === 0;
-      return ok(name, local ? image : `${image}（手元に無いので、最初の run で取得します）`);
+      return ok(name, `${label}: ${image}${local ? "" : "（手元に無いので、最初の run で取得します）"}`);
     }),
   );
 }

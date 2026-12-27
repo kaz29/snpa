@@ -312,6 +312,7 @@ describe("Sandbox（実際の Docker）", { skip: noDocker }, () => {
     assert.deepEqual([st.state, st.phase, st.blockers], ["blocked", "spec_analysis", [blocker]]);
     assert.match(p.events(), /"type":"blocked","blockerIds":\["max"\]/);
     assert.match(p.events(), /claude-x、3 ターン/);
+    assert.ok(p.events().includes(`スタック s: 利用者 ${join(p.root, "stacks/s")}`));
     assert.deepEqual(ids(p.key, "ps"), []);
 
     const input = JSON.parse(p.got("input"));

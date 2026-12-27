@@ -13,6 +13,7 @@ snpa（GitHub Issues を起点に、Docker サンドボックス内の Claude �
 | [container.md](container.md) | コンテナ実行と、依存パッケージの置き場所（図と具体例） | 実装済み（フェーズの実行を除く） |
 | [impl-loop.md](impl-loop.md) | 実装のループ（テスト → 実装 → レビュー）。認証情報の中継、権限、コミット、判定 | 実装済み（#17） |
 | [egress.md](egress.md) | 外向きの通信の制限。許可する宛先の書き方と、残るリスク | 実装済み（#49） |
+| [services.md](services.md) | テストに必要な付随サービス（DB など）の起動と初期化 | 設計のみ（実装は #97、#98） |
 | [finalize.md](finalize.md) | push と Draft PR の作成、CI の定義の保護 | 実装済み（#18、#23） |
 | [contract-test.md](contract-test.md) | 契約適合テスト。オーケストレーターの e2e を実 CLI で通す | 実装済み（#20） |
 | [human-cli.md](human-cli.md) | 人用コマンド（`run --spec` / `status` / `doctor`） | 実装済み（#19） |

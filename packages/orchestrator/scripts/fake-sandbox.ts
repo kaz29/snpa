@@ -68,14 +68,15 @@ switch (scenario) {
     break;
 
   case "slow_stop": // 1 回目は居座り、SIGTERM の後始末に時間がかかる。同時に動いていないことを lifecycle.log で確かめる
-    appendFileSync(join(out, "lifecycle.log"), `start ${attempt}\n`);
-    if (attempt > 1) finishOk();
+    // 記録を見た側がすぐ SIGTERM を送っても取りこぼさないよう、記録より先に登録する
     process.on("SIGTERM", () =>
       setTimeout(() => {
         appendFileSync(join(out, "lifecycle.log"), `end ${attempt}\n`);
         process.exit(EXIT_CODES.cancelled);
       }, 1_500),
     );
+    appendFileSync(join(out, "lifecycle.log"), `start ${attempt}\n`);
+    if (attempt > 1) finishOk();
     setTimeout(() => process.exit(1), 30_000); // 取り残し防止
     break;
 

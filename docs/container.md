@@ -3,7 +3,7 @@
 sandbox CLI が、1 つの run（= issue）のために Docker コンテナをどう用意し、依存パッケージをどこに置くかの設計。
 決定の一覧は [decisions.md](decisions.md)（D10, D11, D16〜D23, D25）、CLI 全体の仕様は [cli-spec.md](cli-spec.md)。
 
-> **状態**: コンテナの起動・停止、依存のインストール、volume の片付け（#14）と、`spec_analysis`（#15）、再開（#16）まで実装済み。それ以降のフェーズ（#17、#18）は未実装。
+> **状態**: コンテナの起動・停止、依存のインストール、volume の片付け（#14）と、`spec_analysis`（#15）、再開（#16）、実装のループ（#17）まで実装済み。finalize（#18）は未実装。
 
 ## 依存パッケージの考え方
 
@@ -180,9 +180,11 @@ flowchart LR
 | 毎回、空の `CLAUDE_CONFIG_DIR` を作って使う | `HOME` の設定 |
 | `--setting-sources ""` | リポジトリの設定。**`--safe-mode` だけでは、`env` と `apiKeyHelper` が効いてしまう** |
 | `--safe-mode`、`--strict-mcp-config` | リポジトリの hooks、`CLAUDE.md`、MCP サーバーなど |
-| `--tools Read,Grep,Glob` | ファイルの変更とコマンドの実行 |
-| `--permission-mode dontAsk` | 作業ディレクトリの外の読み取り（外を指すリンクを含む）。`bypassPermissions` では外も読める |
-| `--disallowedTools "Read(//proc/**)"` | `/proc` の読み取り。上の設定でも拒否されるが、念のため明示する |
+| `--tools Read,Grep,Glob`（仕様分析とレビュー） | ファイルの変更とコマンドの実行 |
+| `--permission-mode dontAsk`（仕様分析とレビュー） | 作業ディレクトリの外の読み取り（外を指すリンクを含む）。`bypassPermissions` では外も読める |
+| `--disallowedTools "Read(//proc/**)"`（仕様分析とレビュー） | `/proc` の読み取り。上の設定でも拒否されるが、念のため明示する |
+
+test_impl と prod_impl では、`--tools` に `Edit,Write,Bash` を足し、`--permission-mode bypassPermissions` で動かす。コンテナの中では制限しない（D25、[impl-loop.md](impl-loop.md)「Claude に渡す権限」）。
 
 2026-12-27 に、Claude CLI 2.1.358 と偽の API を使い、ネットワークを切ったコンテナで、これらが効くことを確かめた。`CLAUDE_VERSION` を上げるときは確かめ直す。
 

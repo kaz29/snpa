@@ -59,6 +59,24 @@ export interface CommitInfo {
   summary: string;
 }
 
+/** CLI が作ったコミット */
+export interface PhaseCommit {
+  sha: string;
+  phase: string;
+  loop: string;
+  files: { status: string; path: string }[];
+}
+
+export interface Diff {
+  /** `状態 パス` の一覧。text を途中で切っても、すべて入る */
+  files: string[];
+  text: string;
+  truncated: boolean;
+}
+
+/** 差分の表示に、リポジトリの設定にあるコマンドを使わせない */
+const DIFF_ARGS = ["--no-ext-diff", "--no-textconv", "--no-color", "--no-renames"];
+
 /** 作業ツリーへの git の操作。どの操作も、先に別の `.git` が無いことを確かめる。 */
 export class WorkTree {
   private readonly env: NodeJS.ProcessEnv;
@@ -85,8 +103,9 @@ export class WorkTree {
   async stashLeftovers(message: string): Promise<boolean> {
     this.checkNested();
     if (!(await this.git(["status", "--porcelain", "--untracked-files=normal"]))) return false;
-    // --literal-pathspecs を付けると、内部で呼ばれる git clean の `:/` が効かず、未追跡のファイルが残る
-    await run(this.workdir, [...SAFE_ARGS, "stash", "push", "--quiet", "--include-untracked", "-m", message], { env: this.env });
+    // --include-untracked は、空のディレクトリも消そうとする。コンテナを消した直後のマウント先は消せないことがあり、退避が途中で止まる
+    await this.git(["add", "--all"]);
+    await this.git(["stash", "push", "--quiet", "-m", message]);
     return true;
   }
 
@@ -138,6 +157,38 @@ export class WorkTree {
     return (await this.git(["rev-parse", "HEAD"])).trim();
   }
 
+  /** base より後に CLI が作ったコミットを、古い順に返す。 */
+  async phaseCommits(base: string): Promise<PhaseCommit[]> {
+    this.checkNested();
+    const trailer = (key: string) => `%(trailers:key=${key},valueonly,separator=%x2C)`;
+    const lines = (await this.git(["log", "--reverse", `--format=%H %x09${trailer("Asbx-Phase")}%x09${trailer("Asbx-Loop")}`, `${base}..HEAD`])).split("\n").filter(Boolean);
+    const commits: PhaseCommit[] = [];
+    for (const line of lines) {
+      const [sha, phase, loop] = line.split("\t").map((s) => s.trim());
+      if (phase) commits.push({ sha: sha!, phase, loop: loop!, files: await this.nameStatus(["diff-tree", "-r", "--no-commit-id", sha!]) });
+    }
+    return commits;
+  }
+
+  /** base から分かれた後の変更。maxBytes を超えた分は、行の区切りで切る。 */
+  async diffSince(base: string, maxBytes: number): Promise<Diff> {
+    this.checkNested();
+    const range = `${base}...HEAD`;
+    const files = (await this.nameStatus(["diff", range])).map((f) => `${f.status} ${f.path}`);
+    return { files, ...clip(await this.git(["-c", "core.quotePath=false", "diff", ...DIFF_ARGS, range]), maxBytes) };
+  }
+
+  /** 指定したファイルについて、1 つのコミットでの変更を返す。 */
+  async commitDiff(sha: string, paths: string[], maxBytes: number): Promise<string> {
+    this.checkNested();
+    return clip(await this.git(["-c", "core.quotePath=false", "show", "--format=", ...DIFF_ARGS, sha, "--", ...paths]), maxBytes).text;
+  }
+
+  private async nameStatus([command, ...args]: string[]): Promise<PhaseCommit["files"]> {
+    const parts = (await this.git([command!, "--name-status", "--no-renames", "-z", ...args])).split("\0");
+    return Array.from({ length: Math.floor(parts.length / 2) }, (_, i) => ({ status: parts[i * 2]!, path: parts[i * 2 + 1]! }));
+  }
+
   private git(args: string[], input?: string): Promise<string> {
     return run(this.workdir, ["--literal-pathspecs", ...SAFE_ARGS, ...args], { env: this.env, input });
   }
@@ -170,6 +221,12 @@ export class WorkTree {
       if (filter) throw bad(`Git LFS などの filter を使っています: ${path}: ${filter.trim()}`);
     }
   }
+}
+
+function clip(text: string, maxBytes: number): Pick<Diff, "text" | "truncated"> {
+  const bytes = Buffer.from(text);
+  if (bytes.length <= maxBytes) return { text, truncated: false };
+  return { text: bytes.subarray(0, bytes.lastIndexOf("\n", maxBytes - 1) + 1).toString(), truncated: true };
 }
 
 function commitMessage({ issue, loop, phase, summary }: CommitInfo): string {

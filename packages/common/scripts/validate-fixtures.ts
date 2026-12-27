@@ -32,6 +32,9 @@ const ok = parseEventsJsonl(read("fixtures/events.jsonl"));
 assert.equal(ok.errors.length, 0, JSON.stringify(ok.errors));
 assert.equal(ok.events.length, 11);
 assert.deepEqual(ok.events.map((e) => e.seq), [...ok.events.keys()], "seq は 0 始まりの連番");
+const testsRan = { ...ok.events.find((e) => e.type === "tests_ran")!, passed: undefined, failed: undefined };
+assert.equal(parseEventsJsonl(JSON.stringify(testsRan)).errors.length, 0, "件数は省略できる");
+assert.equal(parseEventsJsonl(JSON.stringify({ ...testsRan, ok: undefined })).errors.length, 1, "成否は必須");
 const bad = parseEventsJsonl('{"type":"nope"}\nnot json\n');
 assert.equal(bad.errors.length, 2);
 

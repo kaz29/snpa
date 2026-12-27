@@ -94,6 +94,21 @@ describe("WorkTree", () => {
     assert.deepEqual([r.read("a.txt"), r.read("b/new.txt")], ["途中", "n"]);
   });
 
+  it("消せない空のディレクトリ（コンテナのマウント先）があっても、stash に退避できる", async () => {
+    const r = await repo();
+    const tree = await r.open();
+    mkdirSync(join(r.dir, "pkg/node_modules"), { recursive: true });
+    r.write("new.txt", "n");
+    chmodSync(join(r.dir, "pkg"), 0o555);
+    try {
+      assert.equal(await tree.stashLeftovers("m"), true);
+    } finally {
+      chmodSync(join(r.dir, "pkg"), 0o755);
+    }
+    assert.equal(r.git("status", "--porcelain"), "");
+    assert.equal(r.git("stash", "show", "--name-only"), "new.txt");
+  });
+
   it("別の .git があれば、git を動かさずに止める", async () => {
     for (const [path, text] of [["sub/.git/config", "[core]\n"], ["sub/.git", "gitdir: x"], ["ignored/deep/.GIT/HEAD", "x"]] as const) {
       const r = await repo();
@@ -132,6 +147,30 @@ describe("WorkTree", () => {
       else process.env.GIT_CONFIG_GLOBAL = before;
     }
     assert.equal(existsSync(mark), false);
+  });
+
+  it("CLI のコミットと差分を調べる。人のコミットは含めず、長い差分は行の区切りで切る", async () => {
+    const r = await repo();
+    const mark = join(r.root, "ran");
+    r.git("config", "diff.x.command", `touch '${mark}'`);
+    r.git("config", "diff.x.textconv", `touch '${mark}'; cat`);
+    const base = r.git("rev-parse", "HEAD");
+    const tree = await r.open();
+    assert.deepEqual(await tree.phaseCommits(base), []);
+    r.write(".gitattributes", "* diff=x\n");
+    r.git("add", ".");
+    r.git("commit", "-qm", "人のコミット\n\nAsbx-Phase は本文");
+    r.write("日本語.txt", "あ\nい\n");
+    await tree.stage([]);
+    const sha = await tree.commitStaged(info);
+    assert.deepEqual(await tree.phaseCommits(base), [{ sha, phase: "test_impl", loop: "2", files: [{ status: "A", path: "日本語.txt" }] }]);
+    const full = await tree.diffSince(base, 100_000);
+    assert.deepEqual([full.files, full.truncated], [["A .gitattributes", "A 日本語.txt"], false]);
+    assert.match(full.text, /b\/日本語\.txt[^]*\+い\n$/);
+    const cut = await tree.diffSince(base, Buffer.byteLength(full.text) - 1);
+    assert.deepEqual([cut.files.length, cut.truncated, cut.text], [2, true, full.text.slice(0, full.text.lastIndexOf("+い"))]);
+    assert.match(await tree.commitDiff(sha!, ["日本語.txt"], 1_000), /\+あ/);
+    assert.equal(existsSync(mark), false, "設定にある差分用のコマンドを実行しない");
   });
 
   it("submodule と filter を使うリポジトリは扱わない", async () => {

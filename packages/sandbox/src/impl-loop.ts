@@ -1,0 +1,262 @@
+import type { z } from "zod";
+import type { Blocker } from "@agent-sandbox/common";
+import type { AuthEnv } from "./auth.js";
+import { askClaude } from "./claude.js";
+import type { ExecResult, Sandbox } from "./container.js";
+import { clearFindings, loadFindings, saveFindings, toReview, type Finding, type Findings } from "./findings.js";
+import { RunFailure, type FlowContext, type Outcome } from "./flow.js";
+import { implPrompt, ImplResult, ReviewResult, type ImplPhase } from "./impl-prompts.js";
+import { phaseInput, renameAnswered } from "./spec-analysis.js";
+import type { Stack } from "./stack.js";
+import type { CommitPhase, PhaseCommit, WorkTree } from "./work-tree.js";
+
+/* テスト → 実装 → レビューの繰り返し（docs/impl-loop.md） */
+
+const CLAUDE_TIMEOUT_MS: Record<ImplPhase, number> = { test_impl: 60 * 60_000, prod_impl: 60 * 60_000, review: 20 * 60_000 };
+const COMMAND_TIMEOUT_MS = 30 * 60_000;
+/** prod_impl の Claude を起動する回数。1 回目の後は、CLI の確認で失敗したときの修正 */
+const PROD_ATTEMPTS = 3;
+/** Claude に渡す、コマンドの出力の末尾 */
+const OUTPUT_LINES = 200;
+const OUTPUT_CHARS = 20_000;
+const DIFF_BYTES = 200_000;
+/** 実装がテストを変えた差分の上限 */
+const TEST_EDITS_BYTES = 50_000;
+/** 人が見る要約に入れる、失敗の出力の末尾 */
+const FAILURE_CHARS = 2_000;
+
+export interface ImplLoopOptions {
+  ctx: FlowContext;
+  sandbox: Sandbox;
+  tree: WorkTree;
+  stack: Stack;
+  auth: AuthEnv;
+  specText: string;
+  conventions?: string;
+  /** スタックが差し替えたプロンプト */
+  prompt: (phase: ImplPhase) => string | undefined;
+  /** AI に変えさせないファイル（指示書） */
+  protect: string[];
+  log: (message: string) => void;
+  warn: (message: string) => void;
+  /** Claude とコマンドの 1 回の実行を打ち切る時間 */
+  claudeTimeoutMs?: number;
+  commandTimeoutMs?: number;
+}
+
+/** CLI が実行したコマンドの結果。Claude に渡す形 */
+interface Check {
+  command: string;
+  ok: boolean;
+  exitCode: number | null;
+  /** 時間切れなどの補足 */
+  note?: string;
+  output: string;
+}
+
+type Command = "test" | "lint";
+
+export class ImplLoop {
+  private previous: Findings | null = null;
+
+  constructor(private readonly o: ImplLoopOptions) {}
+
+  /** 前回までの作業を確かめる。まだ CLI のコミットが無ければ、今あるテストが通ることを確かめる。 */
+  async prepare(): Promise<void> {
+    const { ctx, tree, log, warn } = this.o;
+    const { outputDir, git } = ctx.req;
+    if ((await tree.phaseCommits(git.baseSha)).length > 0) {
+      try {
+        this.previous = loadFindings(outputDir);
+      } catch (e) {
+        warn(`前回の指摘を読めないので、渡さずに続けます: ${(e as Error).message}`);
+      }
+      return;
+    }
+    clearFindings(outputDir); // 今のブランチには無いコードへの指摘
+    log("実装を始める前に、今あるテストが通るかを確かめます");
+    await this.stage();
+    const [test] = await this.check(0, ["test"], { setup: false });
+    if (!test!.ok) {
+      throw new RunFailure("BASELINE_TESTS_FAILED", `実装を始める前から、テストが通りません。直してから再開してください\n${describe(test!)}`, false);
+    }
+  }
+
+  /** レビューで承認されるか、ループの上限か、不明点で止まるまで繰り返す。 */
+  async run(): Promise<{ state: "approved" } | Exclude<Outcome, { state: "succeeded" }>> {
+    const { ctx } = this.o;
+    const { loopStart, maxLoops, resolutions } = ctx.req;
+    const blocked = (blockers: Blocker[]) => ({ state: "blocked" as const, blockers: renameAnswered(blockers, resolutions) });
+    for (let loop = Math.max(1, loopStart); loop <= maxLoops; loop++) {
+      ctx.update({ loop: { current: loop, max: maxLoops } });
+      const tests = await ctx.phase("test_impl", () => this.testImpl(loop));
+      if (tests.blockers.length > 0) return blocked(tests.blockers);
+      const impl = await ctx.phase("prod_impl", () => this.prodImpl(loop, tests.checks));
+      if (impl.blockers.length > 0) return blocked(impl.blockers);
+      const failed = impl.checks.filter((c) => !c.ok);
+      if (failed.length > 0) {
+        this.recordFailure(loop, failed);
+        continue;
+      }
+      const review = await ctx.phase("review", () => this.review(loop, loop === 1 && tests.checks.every((c) => c.ok)));
+      if (review.blockers.length > 0) return blocked(review.blockers);
+      if (review.approved) return { state: "approved" };
+    }
+    return { state: "loop_exceeded" };
+  }
+
+  private async testImpl(loop: number): Promise<{ blockers: Blocker[]; checks: Check[] }> {
+    const { summary, blockers } = await this.ask("test_impl", ImplResult, { loop, ...this.commands(), previousFindings: this.previous?.findings });
+    await this.stage();
+    // 実装の前なので、失敗するのが普通。合否は問わない
+    const checks = blockers.length > 0 ? [] : await this.check(loop, ["test"]);
+    await this.commit(loop, "test_impl", summary);
+    return { blockers, checks };
+  }
+
+  private async prodImpl(loop: number, before: Check[]): Promise<{ blockers: Blocker[]; checks: Check[] }> {
+    const { log, stack } = this.o;
+    const summaries: string[] = [];
+    let checks = before;
+    let blockers: Blocker[] = [];
+    for (let attempt = 1; attempt <= PROD_ATTEMPTS; attempt++) {
+      if (attempt > 1) log(`確認が通らなかったので、修正します（${attempt - 1}/${PROD_ATTEMPTS - 1}）`);
+      const result = await this.ask("prod_impl", ImplResult, { loop, ...this.commands(), previousFindings: this.previous?.findings, checks });
+      summaries.push(result.summary.trim());
+      blockers = result.blockers;
+      await this.stage();
+      if (blockers.length > 0) break;
+      checks = await this.check(loop, stack.lint ? ["test", "lint"] : ["test"]);
+      if (checks.every((c) => c.ok)) break;
+    }
+    if (blockers.length === 0 && checks.some((c) => !c.ok)) summaries.push("（テストか lint が通らないままのコミット）");
+    await this.commit(loop, "prod_impl", summaries.join("\n\n"));
+    return { blockers, checks };
+  }
+
+  private async review(loop: number, testsPassedBeforeImpl: boolean): Promise<{ blockers: Blocker[]; approved: boolean }> {
+    const { ctx, tree, stack } = this.o;
+    const { baseSha } = ctx.req.git;
+    const commits = await tree.phaseCommits(baseSha);
+    const diff = await tree.diffSince(baseSha, DIFF_BYTES);
+    const { summary, findings, blockers } = await this.ask("review", ReviewResult, {
+      loop,
+      reviewPoints: stack.reviewPoints,
+      previousFindings: this.previous?.findings,
+      testsPassedBeforeImpl,
+      commits: commits.map((c) => ({ ...c, files: c.files.map((f) => `${f.status} ${f.path}`) })),
+      testEditsByImpl: await this.testEdits(commits),
+      changedFiles: diff.files,
+      diffTruncated: diff.truncated,
+      diff: diff.text,
+    });
+    this.keep({ loop, summary, findings });
+    const lastReview = toReview(summary, findings);
+    ctx.update({ lastReview });
+    ctx.emit({ type: "review_result", loop, ...lastReview });
+    return { blockers, approved: lastReview.verdict === "approve" };
+  }
+
+  /** テストのコミットで書いたファイルを、その後の実装のコミットで変えた差分。最後の姿だけでは、弱めたことが分からない。 */
+  private async testEdits(commits: PhaseCommit[]): Promise<string> {
+    const written = new Set<string>();
+    let text = "";
+    for (const { sha, phase, files } of commits) {
+      const edited = files.map((f) => f.path).filter((p) => written.has(p));
+      if (phase === "test_impl") for (const f of files) written.add(f.path);
+      else if (edited.length > 0) text += await this.o.tree.commitDiff(sha, edited, Math.max(0, TEST_EDITS_BYTES - Buffer.byteLength(text)));
+    }
+    return text;
+  }
+
+  /** テストか lint が通らないまま、修正の回数を使い切った。レビューはしていないので review_result は出さない。 */
+  private recordFailure(loop: number, failed: Check[]): void {
+    const { ctx, warn } = this.o;
+    const summary = `テストか lint が通らないため、レビューを省きました（ループ ${loop}）`;
+    warn(summary);
+    const finding: Finding = {
+      severity: "must", file: "", line: null,
+      problem: `テストか lint が通らない\n${failed.map(describe).join("\n")}`,
+      suggestion: "失敗の原因を調べて直す",
+    };
+    // 前の指摘は、直ったかをまだ確かめていないので残す
+    const rest = (this.previous?.findings ?? []).filter((f) => f.file !== "");
+    this.keep({ loop, summary, findings: [finding, ...rest] });
+    ctx.update({ lastReview: toReview(summary, [finding]) });
+  }
+
+  private keep(findings: Findings): void {
+    this.previous = findings;
+    saveFindings(this.o.ctx.req.outputDir, findings);
+  }
+
+  private commands() {
+    return { testCommand: this.o.stack.test, lintCommand: this.o.stack.lint };
+  }
+
+  private ask<T>(phase: ImplPhase, output: z.ZodType<T>, extra: Record<string, unknown>): Promise<T> {
+    const { ctx, sandbox, auth, log, specText, conventions, prompt, claudeTimeoutMs } = this.o;
+    return askClaude(sandbox, {
+      systemPrompt: implPrompt(phase, prompt(phase)),
+      input: phaseInput(ctx.req, specText, conventions, extra),
+      output,
+      access: phase === "review" ? "read" : "edit",
+      auth,
+      signal: ctx.signal,
+      timeoutMs: claudeTimeoutMs ?? CLAUDE_TIMEOUT_MS[phase],
+      log,
+    });
+  }
+
+  /** 残ったプロセスを止めてから、今の内容をコミットの対象にする。 */
+  private async stage(): Promise<void> {
+    await this.o.sandbox.restart();
+    const reverted = await this.o.tree.stage(this.o.protect);
+    if (reverted.length > 0) this.o.warn(`指示書への変更を元に戻しました: ${reverted.join(", ")}`);
+  }
+
+  /** stage した内容でコマンドを実行する。コマンドが作ったものや書き換えは捨てる。 */
+  private async check(loop: number, commands: Command[], { setup = true } = {}): Promise<Check[]> {
+    const { ctx, sandbox, stack, tree, log } = this.o;
+    const limits = { timeoutMs: this.o.commandTimeoutMs ?? COMMAND_TIMEOUT_MS, tailLines: OUTPUT_LINES };
+    const results: Check[] = [];
+    // AI が依存を変えていれば入れ直す。ロックファイルどおりに入らなければ、テストの失敗と同じく AI に直させる
+    const broken = setup ? await sandbox.setup(false, limits) : null;
+    if (broken) {
+      log(`setup に失敗しました: ${broken.command}`);
+      results.push(toCheck(broken.command, broken, limits.timeoutMs));
+    } else {
+      for (const name of commands) {
+        const command = stack[name]!;
+        const r = await sandbox.exec(command, limits);
+        const result = toCheck(command, r, limits.timeoutMs);
+        results.push(result);
+        log(`${name}: ${result.ok ? "成功" : `失敗（${result.note ?? `終了コード ${r.code}`}）`}: ${command}`);
+        if (name === "test") ctx.emit({ type: "tests_ran", loop, ok: result.ok });
+        if (r.timedOut) await sandbox.restart(); // 残ったプロセスが、次のコマンドの邪魔をしないようにする
+      }
+    }
+    await sandbox.restart();
+    await tree.discardUnstaged(sandbox.depDirs);
+    return results;
+  }
+
+  private async commit(loop: number, phase: CommitPhase, summary: string): Promise<void> {
+    const { ctx, tree, log } = this.o;
+    const sha = await tree.commitStaged({ issue: ctx.req.issue, loop, phase, summary });
+    if (sha) ctx.update({ headSha: sha });
+    else log(`${phase}: 変更が無いので、コミットしません`);
+  }
+}
+
+function toCheck(command: string, r: ExecResult, timeoutMs: number): Check {
+  return {
+    command,
+    ok: r.code === 0 && !r.timedOut,
+    exitCode: r.timedOut ? null : r.code,
+    note: r.timedOut ? `${Math.round(timeoutMs / 1000)} 秒以内に終わらないため打ち切り` : undefined,
+    output: r.tail.slice(-OUTPUT_CHARS),
+  };
+}
+
+const describe = (c: Check) => `${c.command}（${c.note ?? `終了コード ${c.exitCode}`}）:\n${c.output.slice(-FAILURE_CHARS)}`;

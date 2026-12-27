@@ -67,8 +67,14 @@ export interface SandboxOptions {
 export interface ExecOptions {
   /** このコマンドにだけ渡す環境変数。ホストのプロセス一覧から見え、コンテナ内の AI も読めるので、秘密情報を入れない */
   env?: Record<string, string>;
+  /** これを過ぎたら timedOut で返す。中のプロセスは restart するまで残る */
+  timeoutMs?: number;
+  /** tail に残す行数 */
+  tailLines?: number;
 }
-export interface ExecFileOptions extends ExecOptions {
+export type ExecResult = Pick<DockerResult, "code" | "timedOut" | "tail">;
+export interface ExecFileOptions {
+  env?: Record<string, string>;
   /** 標準入力に渡す内容 */
   input: string;
   /** 省略時は run の中断だけで止まる。止まるのは docker コマンドで、中のプロセスは remove するまで残る */
@@ -87,6 +93,10 @@ export class Sandbox {
     readonly name: string,
   ) {}
 
+  private image = "";
+  /** 専用 volume を重ねたディレクトリ（clone からの相対パス） */
+  depDirs: string[] = [];
+
   static async start(opts: SandboxOptions): Promise<Sandbox> {
     const { req, stack, signal } = opts;
     const uid = process.getuid?.() ?? 0;
@@ -102,6 +112,8 @@ export class Sandbox {
     const image = await (opts.prepareImage ?? prepareClaudeImage)({ base: stack.image, stack: req.stack, uid, gid, signal, onLine: opts.onLine });
     const depDirs = expandDepDirs(req.workdir, stack.depDirs);
     createMountPoints(req.workdir, depDirs);
+    sandbox.image = image;
+    sandbox.depDirs = depDirs;
     const deps = depDirs.map((d): Volume => ({ name: `asbx-deps-${key}-${short(d)}`, target: `${WORK}/${d}`, kind: "deps" }));
     const volumes: Volume[] = [
       ...deps,
@@ -129,7 +141,8 @@ export class Sandbox {
         ...envArgs(env),
         "--entrypoint", "sleep", image, "infinity",
       ]);
-      await sandbox.setup(image, depDirs, volumes.some((v) => v.kind !== "cache" && created.has(v.name)));
+      const failed = await sandbox.setup(volumes.some((v) => v.kind !== "cache" && created.has(v.name)));
+      if (failed) throw new RunFailure("SETUP_FAILED", `setup に失敗しました（終了コード ${failed.code}）: ${failed.command}\n${failed.tail}`, true);
       sandbox.stopProxy = await startProxy({ auth: opts.auth, name: `asbx-proxy-${key}`, network, labels: sandbox.labels("proxy"), signal, onLine: opts.onLine });
     } catch (e) {
       await sandbox.remove().catch((err: Error) => opts.log(err.message)); // 元の失敗を隠さない
@@ -139,13 +152,18 @@ export class Sandbox {
   }
 
   /** シェルのコマンドを実行し、終了コードと出力の末尾を返す。 */
-  async exec(command: string, opts: ExecOptions = {}): Promise<{ code: number; tail: string }> {
-    return docker(["exec", ...envArgs(opts.env), this.name, "sh", "-c", command], { signal: this.opts.signal, onLine: this.opts.onLine });
+  async exec(command: string, { env, ...limits }: ExecOptions = {}): Promise<ExecResult> {
+    return docker(["exec", ...envArgs(env), this.name, "sh", "-c", command], { signal: this.opts.signal, onLine: this.opts.onLine, ...limits });
   }
 
   /** シェルを通さずにコマンドを実行し、標準出力の全体も返す。出力は onLine に流さない。 */
   async execFile(argv: string[], opts: ExecFileOptions): Promise<DockerResult> {
     return docker(["exec", "-i", ...envArgs(opts.env), this.name, ...argv], { signal: opts.signal ?? this.opts.signal, input: opts.input });
+  }
+
+  /** 作業用コンテナを再起動し、裏に残ったプロセスも含めてすべて止める。volume と作業ファイルは残る。 */
+  async restart(): Promise<void> {
+    await dockerOk("コンテナの再起動", ["restart", "-t", "1", this.name], { signal: this.opts.signal });
   }
 
   /** この run のコンテナとネットワークをすべて消す。中のプロセスも止まる。中断の後始末で使うので、中断されていても実行する。 */
@@ -179,23 +197,24 @@ export class Sandbox {
     return new Set(created.map((v) => v.name));
   }
 
-  /** 依存をインストールする。前回の成功時から何も変わっていなければ省く。 */
-  private async setup(image: string, depDirs: string[], fresh: boolean): Promise<void> {
+  /** 依存をインストールする。前回の成功時から何も変わっていなければ省く。失敗したら、そのコマンドと出力を返す。 */
+  async setup(fresh = false, limits: Pick<ExecOptions, "timeoutMs" | "tailLines"> = {}): Promise<(ExecResult & { command: string }) | null> {
     const { req, stack, log } = this.opts;
-    if (stack.setup.length === 0) return;
+    if (stack.setup.length === 0) return null;
     const path = join(req.outputDir, SETUP_HASH_FILE);
-    const hash = () => setupHash(req.workdir, stack.lockfiles, [image, stack.setup, stack.env, depDirs]);
+    const hash = () => setupHash(req.workdir, stack.lockfiles, [this.image, stack.setup, stack.env, this.depDirs]);
     if (!fresh && stack.lockfiles.length > 0 && readOrNull(path) === hash()) {
       log("依存は前回のままなので、setup を省略します");
-      return;
+      return null;
     }
     rmSync(path, { force: true }); // 途中で失敗したら、次回やり直す
     for (const command of stack.setup) {
       log(`setup: ${command}`);
-      const r = await this.exec(command);
-      if (r.code !== 0) throw new RunFailure("SETUP_FAILED", `setup に失敗しました（終了コード ${r.code}）: ${command}\n${r.tail}`, true);
+      const r = await this.exec(command, limits);
+      if (r.code !== 0 || r.timedOut) return { ...r, command };
     }
     writeFileSync(path, hash()); // setup がロックファイルを書き換えることもあるので、終わった後の内容で記録する
+    return null;
   }
 }
 

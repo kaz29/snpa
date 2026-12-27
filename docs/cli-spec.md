@@ -1,13 +1,13 @@
 # sandbox CLI（asbx）仕様 — ドラフト
 
-> **状態: ドラフト（`run --request` の基盤、コンテナの用意と片付け、`spec_analysis`、`stacks`、`doctor` だけ実装済み）**。契約部分（[contract.md](contract.md)）は確定・実装済み。それ以外は方針レベルで、未決事項は「未決」と明記している（一覧は [roadmap.md](roadmap.md)）。
+> **状態: ドラフト（finalize、人用の `run --spec`、`status` は未実装）**。契約部分（[contract.md](contract.md)）は確定・実装済み。それ以外は方針レベルで、未決事項は「未決」と明記している（一覧は [roadmap.md](roadmap.md)）。
 
 ## 位置づけ
 1 issue 分の開発フローを、Docker コンテナ内の Claude CLI（headless）で実行する CLI。オーケストレーターからも人の手でも起動できる。
 実装場所は `packages/sandbox`。新規に作る（[decisions.md](decisions.md) の D15）。
 
 ## 実装状況
-`run --request` の入出力・heartbeat・中断・終了処理と、コンテナの用意（依存のインストールまで）、`spec_analysis` は実装済み。再開（`resume`）では回答を渡して分析し直すか、ループの途中なら分析を省く。不明点があれば `blocked`（40）で終わる。無ければ、`test_impl` 以降が未実装なので `NOT_IMPLEMENTED`（30）で終わる。
+`run --request` の入出力・heartbeat・中断・終了処理と、コンテナの用意（依存のインストールまで）、`spec_analysis`、実装のループは実装済み。再開（`resume`）では回答を渡して分析し直すか、ループの途中なら分析を省く。不明点があれば `blocked`（40）で終わる。無ければテスト・実装・レビューを繰り返し、上限なら `loop_exceeded`（20）。レビューで承認されても、finalize（#18）が未実装なので `NOT_IMPLEMENTED`（30）で終わる。
 
 - `bin/asbx.mjs`: 入口。どのディレクトリからでも起動できる
 - `src/cli.ts`: 引数と request の検証、シグナルの受け取り
@@ -18,6 +18,7 @@
 - `src/doctor.ts`: 前提の点検
 - `src/container-flow.ts`: コンテナを用意してフローを実行し、最後に消す
 - `src/spec-analysis.ts`: 仕様分析のプロンプト、結果の形、指示書の読み込み。`src/claude.ts`: コンテナ内の Claude の起動と、失敗の分類
+- `src/impl-loop.ts`: テスト → 実装 → レビューの繰り返しと、テストの実行。`src/impl-prompts.ts`: そのプロンプトと結果の形。`src/findings.ts`: レビューの指摘の保存と判定
 - `src/proxy.ts`: 中継用コンテナの起動。`src/proxy-server.mjs`: その中で動く本体
 - `src/work-tree.ts`: ホスト側の git の操作（書きかけの退避、コミット、指示書の保護）
 - `src/container.ts`: コンテナと volume の操作、`setup`。`src/image.ts`: 派生イメージ。`src/clean.ts`: 片付け。`src/workspace.ts`: clone の検査と `depDirs` の展開。`src/docker.ts`: `docker` コマンドの実行
@@ -47,6 +48,7 @@ flowchart LR
 ```
 
 - **spec_analysis**: 指示書とコードを読み、不明点があれば `blockers[]`（id, kind, question, evidence, impact, options）を出して `blocked`（40）で終了。再開時の扱いは下記「再開（resume）」。
+- **実装のループ**の詳細は [impl-loop.md](impl-loop.md)。
 - **test_impl → prod_impl**: TDD。テスト実行結果は `tests_ran` イベント。
 - **review**: 実装とは**別セッション**の Claude で行う。`review_result` イベントと `status.lastReview` を出す。
 - **ループ**: `request.loopStart` から数える（1 以上なら、そのループをやり直す）。`changes_requested` かつ `loop < maxLoops` なら再実装。上限で `loop_exceeded`（20）、`lastReview` に未解消の指摘数と要約を入れる。
@@ -92,9 +94,9 @@ flowchart TD
   T -- はい --> W[警告を出す] --> L
   T -- いいえ --> X([SPEC_NOT_APPLIED 30])
   L -- 0 --> A["spec_analysis<br/>（回答と指示を渡す）"]
-  L -- 1 以上 --> I["分析を省き、<br/>そのループからやり直す（#17）"]
+  L -- 1 以上 --> I["分析を省き、<br/>そのループからやり直す"]
   A -- 不明点あり --> B([blocked 40])
-  A -- 不明点なし --> I2[実装のループへ（#17）]
+  A -- 不明点なし --> I2[実装のループへ]
 ```
 
 具体例:
@@ -107,12 +109,12 @@ flowchart TD
 | 4. ループの上限で止まり、人が `resume` で回答 | 0 | 指示（`instructions`）を渡して分析からやり直す |
 | 5. 人がブランチを rebase し、回答のコミットの SHA が変わった | — | 文面が仕様に残っていれば、警告だけで続ける |
 
-- **ループの途中で分析を省く理由**: 書きかけの実装を見て新しい質問が出ると、再試行のたびに人を待たせるため。ループ中に見つかった不明点は、実装のフェーズが `blocked` にする（#17）
-- **`loop.current`**: 実装のループに入ったら 1 以上にする（#17）。0 のまま落ちると、次の起動で分析からやり直す
+- **ループの途中で分析を省く理由**: 書きかけの実装を見て新しい質問が出ると、再試行のたびに人を待たせるため。ループ中に見つかった不明点は、実装のフェーズが `blocked` にする
+- **`loop.current`**: 実装のループに入ったら 1 以上にする。0 のまま落ちると、次の起動で分析からやり直す
 - **`SPEC_NOT_APPLIED` からの戻し方**: 反映のコミットを取り込むか、回答の文面を仕様に書き戻してから再開する。履歴にあれば文面は調べないので、人が後から仕様を書き直してもよい
 - **id を付け替える理由**: id は run 内で一意で、回答との対応付けに使う。エラーにすると、分析のやり直しで利用枠を無駄に使う
 
-**分かっている制限**: 再開後の分析は、新しい不明点を見落とすことがある。2026-12-27 に、小さなサンプルで 5 件の不明点のうち 4 件だけに回答を渡し、本物の Claude（`claude-sonnet-5-6`）で試したところ、残りの 1 件を質問したのは 3 回中 2 回だった（回答済みの聞き直しは無し）。分析を通っても不明点が無いとは限らないので、実装のフェーズでも、決まっていないことに気づいたら推測で進めずに `blocked` にする（#17）。
+**分かっている制限**: 再開後の分析は、新しい不明点を見落とすことがある。2026-12-27 に、小さなサンプルで 5 件の不明点のうち 4 件だけに回答を渡し、本物の Claude（`claude-sonnet-5-6`）で試したところ、残りの 1 件を質問したのは 3 回中 2 回だった（回答済みの聞き直しは無し）。分析を通っても不明点が無いとは限らないので、実装のフェーズでも、決まっていないことに気づいたら推測で進めずに `blocked` にする。
 
 ## 契約との対応
 
@@ -157,7 +159,7 @@ reviewPoints: ["セキュリティ", "テストの網羅性", ...]
 - `depDirs` の `*` は途中の階層だけに使える（`**` は不可）。
 - `lockfiles` を省略すると、毎回 `setup` を実行する。
 - `env` に秘密情報を書かない。`HOME`・`DISABLE_AUTOUPDATER` と、Claude の認証情報（`CLAUDE_CODE_OAUTH_TOKEN`・`ANTHROPIC_API_KEY`・`ANTHROPIC_AUTH_TOKEN`）は指定できない。
-- `prompts` は省略でき、省略したフェーズは標準のプロンプトを使う（`spec_analysis` 以外は #17 で用意する）。`spec_analysis` で差し替わるのは「進め方・挙げるもの・挙げないもの」の部分だけで、役割、材料に含まれる指示に従わないこと、出力の決まりは常に付く。
+- `prompts` は省略でき、省略したフェーズは標準のプロンプトを使う。差し替わるのは「進め方」（`spec_analysis` では「挙げるもの・挙げないもの」も）の部分だけで、役割、材料に含まれる指示に従わないこと、出力の決まりは常に付く。
 - `stacks validate` は、`prompts` と `conventions` のファイルがあることも確かめる。不正な定義が 1 つでもあるか、定義が 1 つも無ければ 30、問題なければ 0 で終わる。イメージの有無やコマンドが動くかは確かめない。
 - `stacks list` は不正な定義もその旨を付けて表示し、0 で終わる。
 

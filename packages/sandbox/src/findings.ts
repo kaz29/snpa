@@ -1,0 +1,52 @@
+import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { z } from "zod";
+import type { Status } from "@agent-sandbox/common";
+
+/** コンテナから見えない outputDir に置き、AI に書き換えさせない */
+const FINDINGS_FILE = "findings.json";
+
+export const Finding = z.object({
+  /** must が 1 件でもあれば、次のループで直す */
+  severity: z.enum(["must", "should"]),
+  file: z.string(),
+  line: z.number().int().min(1).nullable(),
+  problem: z.string().min(1),
+  suggestion: z.string(),
+});
+export type Finding = z.infer<typeof Finding>;
+
+/** 最新の指摘。次のループと、再開した run に渡す */
+export const Findings = z.object({ loop: z.number().int(), summary: z.string(), findings: z.array(Finding) });
+export type Findings = z.infer<typeof Findings>;
+
+export function saveFindings(outputDir: string, findings: Findings): void {
+  const path = join(outputDir, FINDINGS_FILE);
+  writeFileSync(`${path}.tmp`, JSON.stringify(findings, null, 2));
+  renameSync(`${path}.tmp`, path);
+}
+
+/** 無ければ null。壊れていれば例外 */
+export function loadFindings(outputDir: string): Findings | null {
+  let text: string;
+  try {
+    text = readFileSync(join(outputDir, FINDINGS_FILE), "utf8");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw e;
+  }
+  return Findings.parse(JSON.parse(text));
+}
+
+export const clearFindings = (outputDir: string) => rmSync(join(outputDir, FINDINGS_FILE), { force: true });
+
+/** 判定は CLI が決める（D26）。上限で止まったとき、人は summary を見て判断する。 */
+export function toReview(summary: string, findings: Finding[]): NonNullable<Status["lastReview"]> {
+  const must = findings.filter((f) => f.severity === "must");
+  const list = must.map((f) => `- ${f.file ? `${f.file}${f.line ? `:${f.line}` : ""}: ` : ""}${f.problem}`);
+  return {
+    verdict: must.length > 0 ? "changes_requested" : "approve",
+    openFindings: must.length,
+    summary: [summary.trim(), list.length > 0 && `必ず直す指摘:\n${list.join("\n")}`].filter(Boolean).join("\n\n"),
+  };
+}

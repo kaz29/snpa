@@ -114,6 +114,14 @@ export const RunRequest = z.object({
     /** Draft PR を使うか（最終PRは常にこのブランチから） */
     draftPr: z.boolean().default(true),
   }),
+  /** PR を作るリポジトリ。無ければ CLI は始める前に止める。トークンは環境変数 GITHUB_TOKEN で渡す */
+  github: z
+    .object({
+      owner: z.string().min(1),
+      repo: z.string().min(1),
+      apiBase: z.string().url().default("https://api.github.com"),
+    })
+    .optional(),
   /** mode=resume 時: 承認済みブロッカー解消の内容 */
   resolutions: z.array(Resolution).default([]),
   /** 人が再開時に付けた進め方の指示。仕様の変更はここではなく仕様ドキュメントに書く。 */

@@ -5,6 +5,7 @@ import type { Status } from "@agent-sandbox/common";
 
 /** コンテナから見えない outputDir に置き、AI に書き換えさせない */
 const FINDINGS_FILE = "findings.json";
+const APPROVAL_FILE = "approved.json";
 
 export const Finding = z.object({
   /** must が 1 件でもあれば、次のループで直す */
@@ -20,25 +21,34 @@ export type Finding = z.infer<typeof Finding>;
 export const Findings = z.object({ loop: z.number().int(), summary: z.string(), findings: z.array(Finding) });
 export type Findings = z.infer<typeof Findings>;
 
-export function saveFindings(outputDir: string, findings: Findings): void {
-  const path = join(outputDir, FINDINGS_FILE);
-  writeFileSync(`${path}.tmp`, JSON.stringify(findings, null, 2));
+/** 承認された HEAD と、そのレビュー。push や PR の作成に失敗した後、実装をやり直さずに続けるために残す */
+export const Approval = z.object({ headSha: z.string(), review: Findings });
+export type Approval = z.infer<typeof Approval>;
+
+function save(path: string, value: unknown): void {
+  writeFileSync(`${path}.tmp`, JSON.stringify(value, null, 2));
   renameSync(`${path}.tmp`, path);
 }
 
 /** 無ければ null。壊れていれば例外 */
-export function loadFindings(outputDir: string): Findings | null {
+function load<T>(path: string, schema: z.ZodType<T>): T | null {
   let text: string;
   try {
-    text = readFileSync(join(outputDir, FINDINGS_FILE), "utf8");
+    text = readFileSync(path, "utf8");
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw e;
   }
-  return Findings.parse(JSON.parse(text));
+  return schema.parse(JSON.parse(text));
 }
 
+export const saveFindings = (outputDir: string, findings: Findings) => save(join(outputDir, FINDINGS_FILE), findings);
+export const loadFindings = (outputDir: string) => load(join(outputDir, FINDINGS_FILE), Findings);
 export const clearFindings = (outputDir: string) => rmSync(join(outputDir, FINDINGS_FILE), { force: true });
+
+export const saveApproval = (outputDir: string, approval: Approval) => save(join(outputDir, APPROVAL_FILE), approval);
+export const loadApproval = (outputDir: string) => load(join(outputDir, APPROVAL_FILE), Approval);
+export const clearApproval = (outputDir: string) => rmSync(join(outputDir, APPROVAL_FILE), { force: true });
 
 /** 判定は CLI が決める（D26）。上限で止まったとき、人は summary を見て判断する。 */
 export function toReview(summary: string, findings: Finding[]): NonNullable<Status["lastReview"]> {

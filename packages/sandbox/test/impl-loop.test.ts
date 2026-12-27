@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { after, describe, it } from "node:test";
+import { after, before, describe, it } from "node:test";
 import { parseEventsJsonl, type RunRequest } from "@agent-sandbox/common";
 import { cacheVolume } from "../src/container.js";
 import { loadFindings, saveFindings, toReview, type Finding } from "../src/findings.js";
 import { inspectClone } from "../src/workspace.js";
+import { startFakeGitHub, type FakeGitHub } from "./fake-github.js";
 import { blocker, caches, cleanUp, commitAll, ids, noDocker, ok, prepareAnalysis, sh } from "./container-helpers.js";
 
 const must: Finding = { severity: "must", file: "app.sh", line: 3, problem: "上限を超えても通る", suggestion: "確かめる" };
@@ -27,6 +28,10 @@ const work = (run: string, summary = "s", blockers: unknown[] = []): Step => ({ 
 const review = (findings: Finding[] = [], blockers: unknown[] = []): Step => ({ out: { summary: "レビュー", findings, blockers } });
 
 describe("実装のループ（偽の Claude と実際の Docker）", { skip: noDocker }, () => {
+  let github: FakeGitHub;
+  let repos = 0;
+  before(async () => { github = await startFakeGitHub(); });
+  after(() => github.close());
   after(cleanUp);
 
   /** テストは t/ の、lint は lint/ のファイルをすべて実行する */
@@ -37,6 +42,8 @@ describe("実装のループ（偽の Claude と実際の Docker）", { skip: no
     for (const [path, text] of Object.entries({ "t/base.sh": "true", "lint/base.sh": "true", ...files })) writeFileSync(join(p.workdir, path), text);
     commitAll(p.workdir);
     p.req.git.baseSha = sh("git", ["rev-parse", "HEAD"], p.workdir);
+    const repo = `r${++repos}`;
+    p.req.github = { owner: "o", repo, apiBase: github.apiBase };
     const origin = join(p.root, "origin.git");
     sh("git", ["init", "-q", "--bare", origin]);
     sh("git", ["remote", "add", "origin", origin], p.workdir);
@@ -55,7 +62,8 @@ describe("実装のループ（偽の Claude と実際の Docker）", { skip: no
     };
     script(steps);
     return {
-      ...p, script, origin,
+      ...p, script, origin, repo,
+      pulls: () => github.pulls(repo),
       remoteHead: () => sh("git", ["rev-parse", p.req.git.branch], origin),
       head: () => sh("git", ["rev-parse", "HEAD"], p.workdir),
       /** 実行し、終了コードを確かめる。違えば、理由も表示する */
@@ -86,8 +94,12 @@ describe("実装のループ（偽の Claude と実際の Docker）", { skip: no
     ], { stack: { lint: all("lint"), reviewPoints: ["安全"], conventions: "conv.md", prompts: { test_impl: "p.md" } } });
     writeFileSync(join(s.root, "stacks/s/conv.md"), "規約");
     writeFileSync(join(s.root, "stacks/s/p.md"), "独自の進め方");
-    await s.go(30);
-    assert.equal(s.status().error!.code, "NOT_IMPLEMENTED", "finalize は #18");
+    await s.go(0);
+    const [pull] = s.pulls();
+    assert.deepEqual([s.pulls().length, pull!.title, pull!.draft, pull!.base], [1, "t (#1)", true, "main"]);
+    assert.match(pull!.body, /^Closes #1\n[^]*レビュー\n[^]*名前が分かりにくい[^]*[0-9a-f]{7,} test: t \(#1\)\n[0-9a-f]{7,} feat: t \(#1\)\n/);
+    assert.deepEqual(s.status().pr, { number: pull!.number, url: pull!.html_url });
+    assert.equal(s.list().filter((e) => e.type === "pr_created").length, 1);
     assert.deepEqual(s.log(), ["test: t (#1)|1", "feat: t (#1)|1"]);
     const files = (rev: string) => sh("git", ["show", "--name-only", "--format=", rev], s.workdir).split("\n");
     assert.deepEqual(files("HEAD~1"), ["t/new.sh"], "指示書への変更は戻す");
@@ -125,8 +137,7 @@ describe("実装のループ（偽の Claude と実際の Docker）", { skip: no
       work("touch formatted", "3 回目"),
       review(),
     ], { stack: { lint: all("lint") } });
-    await s.go(30);
-    assert.equal(s.status().error!.code, "NOT_IMPLEMENTED");
+    await s.go(0);
     assert.deepEqual(s.input(4).checks.map((c: { ok: boolean; output: string }) => [c.ok, c.output]), [[false, "app が無い"], [false, "書式が違う"]]);
     assert.deepEqual(s.input(5).checks.map((c: { ok: boolean }) => c.ok), [true, false]);
     assert.equal(s.log().length, 2);
@@ -144,8 +155,7 @@ describe("実装のループ（偽の Claude と実際の Docker）", { skip: no
       work("touch strict"),
       review(),
     ]);
-    await s.go(30);
-    assert.equal(s.status().error!.code, "NOT_IMPLEMENTED");
+    await s.go(0);
     assert.equal(s.status().loop.current, 2);
     assert.match(s.input(4).testEditsByImpl, /^-test -e app && test -e strict$/m);
     for (const n of [5, 6, 7]) assert.equal(s.input(n).previousFindings.length, 2);
@@ -166,8 +176,7 @@ describe("実装のループ（偽の Claude と実際の Docker）", { skip: no
 
     s.script([work("true"), work("touch fixed"), review()]);
     writeFileSync(join(s.req.outputDir, "events.jsonl"), "");
-    await s.go(30, { mode: "resume", loopStart: 2 });
-    assert.equal(s.status().error!.code, "NOT_IMPLEMENTED");
+    await s.go(0, { mode: "resume", loopStart: 2 });
     assert.deepEqual(s.input(1).previousFindings, [must]);
     assert.equal(s.list().some((e) => e.type === "tests_ran" && e.loop === 0), false);
     assert.deepEqual(s.log().slice(2), ["test: t (#1)|2", "feat: t (#1)|2"], "変更の無いフェーズはコミットしない");
@@ -178,6 +187,7 @@ describe("実装のループ（偽の Claude と実際の Docker）", { skip: no
     const s = scenario([analysis, work("touch t1", "s", [blocker])]);
     await s.go(40);
     assert.deepEqual([s.status().phase, s.status().loop.current, s.log().length], ["test_impl", 1, 1]);
+    assert.deepEqual(github.requests(s.repo), [], "承認されなければ PR を作らない");
     assert.deepEqual([s.remoteHead(), s.status().pushedSha], [s.head(), s.head()], "止まっても push する");
 
     s.script([work("true"), work("touch half", "s", [blocker])]);
@@ -236,8 +246,7 @@ describe("実装のループ（偽の Claude と実際の Docker）", { skip: no
     const s = scenario([analysis, work("touch t1"), work("echo bad > lock"), work("echo good > lock"), review()], {
       stack: { setup: ["echo run >> /cache/setups; echo 入らない; ! grep -q bad lock"] },
     });
-    await s.go(30);
-    assert.equal(s.status().error!.code, "NOT_IMPLEMENTED");
+    await s.go(0);
     assert.deepEqual(s.input(4).checks.map((c: { ok: boolean; output: string }) => [c.ok, c.output]), [[false, "入らない"]]);
     s.clean();
   });
@@ -258,6 +267,43 @@ describe("実装のループ（偽の Claude と実際の Docker）", { skip: no
     s.script([work("true"), work("touch app"), review()]);
     await s.go(30, { mode: "resume", loopStart: 1 });
     assert.deepEqual([s.status().error!.code, s.remoteHead()], ["PUSH_REJECTED", theirs]);
+    s.clean();
+  });
+
+  it("承認後に push や PR の作成に失敗したら、再試行は push から続ける。仕切り直しでは、最初から実行して同じ PR に積む", async () => {
+    const s = scenario([analysis, work("touch t1"), work("touch app"), review([should])]);
+    renameSync(s.origin, `${s.origin}.off`);
+    await s.go(10);
+    assert.deepEqual([s.status().error!.code, s.status().phase, s.pulls().length], ["PUSH_FAILED", "finalize", 0]);
+    renameSync(`${s.origin}.off`, s.origin);
+
+    s.script([]);
+    const retry = { mode: "resume", loopStart: 1 } as const;
+    github.fail("POST", s.repo, { status: 502, message: "落ちている" });
+    await s.go(10, retry);
+    assert.deepEqual([s.status().error!.code, s.remoteHead(), s.pulls().length], ["PR_FAILED", s.head(), 0]);
+    await s.go(0, retry);
+    assert.deepEqual([s.calls(), s.pulls().length, s.status().lastReview!.verdict, s.status().pushedSha], [0, 1, "approve", s.head()]);
+    assert.match(s.pulls()[0]!.body, /名前が分かりにくい/);
+    writeFileSync(join(s.req.outputDir, "events.jsonl"), "");
+    await s.go(0, retry); // PR を作った直後に落ちた場合と同じ
+    assert.equal(s.pulls().length, 1);
+    assert.equal(s.list().some((e) => e.type === "pr_created"), false);
+
+    // 仕切り直しで新しい質問が出たら、回答の後の再開でも前の承認は使わない
+    s.script([{ out: { blockers: [blocker] } }]);
+    await s.go(40, { mode: "resume" });
+    s.script([work("touch t2"), work("touch app2"), review()]);
+    await s.go(0, retry);
+    assert.deepEqual([s.calls(), s.pulls().length, s.remoteHead(), s.log().length], [3, 1, s.head(), 4]);
+    assert.equal(s.status().pr!.number, s.pulls()[0]!.number);
+    s.clean();
+  });
+
+  it("承認されても base との差分が無ければ、PR を作らずに止める", async () => {
+    const s = scenario([analysis, work("true"), work("true"), review()]);
+    await s.go(30);
+    assert.deepEqual([s.status().error!.code, github.requests(s.repo)], ["NO_CHANGES", []]);
     s.clean();
   });
 

@@ -3,7 +3,7 @@
 sandbox CLI が、1 つの run（= issue）のために Docker コンテナをどう用意し、依存パッケージをどこに置くかの設計。
 決定の一覧は [decisions.md](decisions.md)（D10, D11, D16〜D23, D25）、CLI 全体の仕様は [cli-spec.md](cli-spec.md)。
 
-> **状態**: コンテナの起動・停止、依存のインストール、volume の片付け（#14）と、`spec_analysis`（#15）、再開（#16）、実装のループ（#17）まで実装済み。finalize（#18）は未実装。
+> **状態**: コンテナの起動・停止、依存のインストール、volume の片付け（#14）と、`spec_analysis`（#15）、再開（#16）、実装のループ（#17）、finalize（#18）まで実装済み。
 
 ## 依存パッケージの考え方
 
@@ -230,7 +230,7 @@ sequenceDiagram
 6. 必要なら `setup` を実行し、中継用コンテナを起動する
 7. 各フェーズを `docker exec` で実行する（[impl-loop.md](impl-loop.md)）
 8. 成功・失敗・中断のどれでも、コンテナとネットワークを消す
-9. 中断でなければ、コミットを push する（[finalize.md](finalize.md)）
+9. 中断でなければ、コミットを push する。承認されていれば Draft PR を作る（[finalize.md](finalize.md)）
 
 | エラー | 再試行 | 意味 |
 |---|---|---|

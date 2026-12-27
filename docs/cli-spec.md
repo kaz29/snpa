@@ -1,13 +1,13 @@
 # sandbox CLI（asbx）仕様 — ドラフト
 
-> **状態: ドラフト（finalize、人用の `run --spec`、`status` は未実装）**。契約部分（[contract.md](contract.md)）は確定・実装済み。それ以外は方針レベルで、未決事項は「未決」と明記している（一覧は [roadmap.md](roadmap.md)）。
+> **状態: ドラフト（人用の `run --spec`、`status` は未実装）**。契約部分（[contract.md](contract.md)）は確定・実装済み。それ以外は方針レベルで、未決事項は「未決」と明記している（一覧は [roadmap.md](roadmap.md)）。
 
 ## 位置づけ
 1 issue 分の開発フローを、Docker コンテナ内の Claude CLI（headless）で実行する CLI。オーケストレーターからも人の手でも起動できる。
 実装場所は `packages/sandbox`。新規に作る（[decisions.md](decisions.md) の D15）。
 
 ## 実装状況
-`run --request` の入出力・heartbeat・中断・終了処理と、コンテナの用意（依存のインストールまで）、`spec_analysis`、実装のループは実装済み。再開（`resume`）では回答を渡して分析し直すか、ループの途中なら分析を省く。不明点があれば `blocked`（40）で終わる。無ければテスト・実装・レビューを繰り返し、上限なら `loop_exceeded`（20）。どの終わり方でもコミットを push する。承認されても、PR の作成（#18）が未実装なので `NOT_IMPLEMENTED`（30）で終わる。
+`run --request` の入出力・heartbeat・中断・終了処理と、コンテナの用意（依存のインストールまで）、`spec_analysis`、実装のループは実装済み。再開（`resume`）では回答を渡して分析し直すか、ループの途中なら分析を省く。不明点があれば `blocked`（40）で終わる。無ければテスト・実装・レビューを繰り返し、上限なら `loop_exceeded`（20）。中断のほかは、どの終わり方でもコミットを push する。承認されたら Draft PR を作り、`succeeded`（0）で終わる（[finalize.md](finalize.md)）。
 
 - `bin/asbx.mjs`: 入口。どのディレクトリからでも起動できる
 - `src/cli.ts`: 引数と request の検証、シグナルの受け取り

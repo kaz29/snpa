@@ -4,9 +4,12 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { AUTH_ENV, selectAuth } from "./auth.js";
 import { askClaude } from "./claude.js";
 import { forgetSetup, Sandbox } from "./container.js";
+import { clearApproval, loadApproval, saveApproval, toReview, type Approval } from "./findings.js";
 import { RunFailure, type Flow, type Outcome } from "./flow.js";
 import type { PrepareImage } from "./image.js";
 import { ImplLoop } from "./impl-loop.js";
+import { ensurePullRequest, noChanges, pullRequestText, selectGitHub } from "./pull-request.js";
+import { createRedactor } from "./redact.js";
 import { checkResolutions, phaseInput, readSpec, renameAnswered, SpecAnalysis, specAnalysisPrompt } from "./spec-analysis.js";
 import { loadStack } from "./stack.js";
 import { resolveIdent, WorkTree } from "./work-tree.js";
@@ -35,6 +38,7 @@ export function containerFlow(opts: ContainerFlowOptions): Flow {
     const selected = selectAuth(process.env);
     if (!selected) throw new RunFailure("AUTH_MISSING", `Claude の認証情報がありません。${AUTH_ENV.join(" か ")} を設定してください`, false);
     const auth = selected;
+    const github = selectGitHub(req, process.env);
     const log = (message: string) => ctx.emit({ type: "log", level: "info", message });
     const warn = (message: string) => ctx.emit({ type: "log", level: "warn", message });
     // 時間のかかるコンテナの用意より先に確かめる
@@ -66,6 +70,13 @@ export function containerFlow(opts: ContainerFlowOptions): Flow {
         }
       }
     };
+    const approved = await approvedBefore();
+    if (approved) {
+      log("この内容は承認済みなので、push から続けます");
+      ctx.update({ lastReview: toReview(approved.review.summary, approved.review.findings) });
+      return finalize(approved);
+    }
+    clearApproval(req.outputDir); // 今回の指示や回答を反映しないまま、後の再試行で使わないようにする
     const result = await runInContainer().finally(async () => {
       // 退避できなくても結果は変えない。次の起動でやり直す
       await stash().catch((e: Error) => warn(`書きかけを退避できません: ${e.message}`));
@@ -77,9 +88,33 @@ export function containerFlow(opts: ContainerFlowOptions): Flow {
       await pushQuietly();
       return result;
     }
-    await ctx.phase("finalize", push);
-    // PR の作成ができるまで、成功と誤解されないよう、再試行しない失敗で終える
-    throw new RunFailure("NOT_IMPLEMENTED", "レビューで承認され、push しましたが、PR の作成は未実装です（#18）", false);
+    return finalize(result.approval);
+
+    /** 自動の再試行で、前回承認された内容のままなら、それを返す。人の仕切り直し（loopStart が 0）では使わない。 */
+    async function approvedBefore(): Promise<Approval | null> {
+      if (req.loopStart === 0) return null;
+      try {
+        const approval = loadApproval(req.outputDir);
+        return approval?.headSha === (await tree.head()) ? approval : null;
+      } catch (e) {
+        warn(`前回の承認を確かめられないので、ループからやり直します: ${(e as Error).message}`);
+        return null;
+      }
+    }
+
+    async function finalize({ review }: Approval): Promise<Outcome> {
+      return ctx.phase("finalize", async () => {
+        await push();
+        const { baseSha, baseBranch, branch, draftPr: draft } = req.git;
+        if ((await tree.diffSince(baseSha, 1)).files.length === 0) throw noChanges(`${baseSha}...${branch}`);
+        const text = createRedactor()(pullRequestText(req.issue, review, await tree.commitList(baseSha)));
+        const { number, url, created } = await ensurePullRequest(github, { ...text, branch, baseBranch, draft }, signal, warn);
+        ctx.update({ pr: { number, url } });
+        if (created) ctx.emit({ type: "pr_created", number, url });
+        else log(`開いている PR を使います: ${url}`);
+        return { state: "succeeded" };
+      });
+    }
 
     /** 途中までの作業も人が見られるようにする（D28）。失敗しても、終わり方は変えない。中断では猶予が短いので push しない。 */
     async function pushQuietly(): Promise<void> {
@@ -87,7 +122,7 @@ export function containerFlow(opts: ContainerFlowOptions): Flow {
       await push().catch((e: Error) => warn(`途中までのコミットを push できません: ${e.message}`));
     }
 
-    async function runInContainer(): Promise<Outcome | { state: "approved" }> {
+    async function runInContainer(): Promise<Outcome | { state: "approved"; approval: Approval }> {
       const sandbox = await Sandbox.start({ req, stack, auth, signal, onLine: opts.onLine, log, prepareImage: opts.prepareImage });
       try {
         log("コンテナの準備ができました");
@@ -116,7 +151,11 @@ export function containerFlow(opts: ContainerFlowOptions): Flow {
           // 仕様分析は済んでいる。書きかけの実装を見て、再開のたびに新しい質問で止まらないようにする
           log(`ループ ${req.loopStart} から再開するため、仕様分析を省きます`);
         }
-        return await loop.run();
+        const result = await loop.run();
+        if (result.state !== "approved") return result;
+        const approval = { headSha: await tree.head(), review: result.review };
+        saveApproval(req.outputDir, approval);
+        return { state: "approved", approval };
       } finally {
         // 消せなくても結果は変えない。残ったものは次の起動で消す
         await sandbox.remove().catch((e: Error) => warn(e.message));

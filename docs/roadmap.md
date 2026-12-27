@@ -4,9 +4,7 @@
 残作業は GitHub Issues に起票済み（各項目末尾の `#N`）。M4 は必要になったら起票する。
 
 ## 未決事項（先に決める）
-| ID | 論点 | 影響先 | 案 |
-|---|---|---|---|
-| Q4 (#18) | `blocked` / ループ上限超過で止まるとき、積んだコミットを CLI が push するか | sandbox, 人の確認手順 | 常に push してから終了。push しないと、`ai:ready` の付け直しで `prepareWorkspace` の `checkout -B` が未 push のコミットを捨て、人が push していれば `resume` 時の `syncBranch` も分岐で失敗する |
+今は無し。
 
 ## 既知の課題（コード調査で判明）
 ✅ は対応済み（内容は当時の記録）。
@@ -40,7 +38,7 @@
 - [x] オーケストレーターの終了時に sandbox の終了を待つ（再起動時の二重実行を防ぐ）。強制終了で残った sandbox も、次の起動で止めてから再開する (#45)
 - [x] K11: 壊れた `state.json` があっても起動できるようにする (#34)
 
-### M2: sandbox CLI（`packages/sandbox`）— 残る未決は Q4（Q1 は D16、Q2 は D15、Q3 は D17 で決定）
+### M2: sandbox CLI（`packages/sandbox`）— 未決は無し（Q1 は D16、Q2 は D15、Q3 は D17、Q4 は D28 で決定）
 仕様: [cli-spec.md](cli-spec.md)
 - [x] `run --request` の基盤: `RunRequest` で入力を検証し、`writeStatusAtomic` / `JsonlEventWriter` で出力。heartbeat、SIGTERM→130、秘密情報の除去。フローは未実装で、`NOT_IMPLEMENTED`（30）で終わる。コンテナの停止は #14 で中断の合図につなぐ (#12)
 - [x] スタック定義 `stacks/<name>/stack.yaml` のスキーマと `stacks list|validate` (#13)
@@ -49,7 +47,7 @@
 - [x] test_impl → prod_impl → review（別セッション）のループ、`review_result` / `lastReview`、上限で `loop_exceeded`（20） (#17)。詳細は [impl-loop.md](impl-loop.md)。仕様分析は不明点を見落とすことがあるので、実装中に気づいた不明点も `blocked` になる（[cli-spec.md](cli-spec.md)「再開（resume）」）
 - [x] コンテナ実行: clone マウント、depDirs への volume 重ね掛け（ロックファイルハッシュで再インストール判定）、キャッシュ volume（D17）、UID/権限、issue クローズ時の volume 削除 (#14)。詳細は [container.md](container.md)
 - [ ] コンテナから外向きの通信を制限する (#49)
-- [ ] finalize（ホスト側）: push → Draft PR → `pushed` / `pr_created` (#18)
+- [ ] finalize（ホスト側）: push → Draft PR → `pushed` / `pr_created` (#18)。設計は [finalize.md](finalize.md)
 - [ ] `run --spec ... --stack ...`（人用）、`status` (#19)。`doctor` は実装済み
 - [ ] 契約適合テスト: e2e の `sandbox.cli` を実 CLI に差し替えても通る (#20)
 

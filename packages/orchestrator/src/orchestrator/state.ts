@@ -24,6 +24,8 @@ export const RunStateFile = z.object({
   lastClosed: z.object({ stopId: SeqId, reason: StopClosed.shape.reason, replyId: SeqId.optional() }).optional(),
   /** issue にまだ反映できていない状態ラベル。label が null なら「すべて外す」。反映できたら消す。 */
   pendingLabel: z.object({ label: z.string().nullable(), since: IsoDateTime }).optional(),
+  /** issue にまだ投稿できていない完了のコメント。投稿できたら消す。 */
+  pendingComment: z.string().min(1).optional(),
   /** 承認済みの解消内容。再開のたびに sandbox へ渡す。 */
   resolutions: z.array(Resolution).default([]),
   /** 起動した後、まだ片付けていない（sandbox の volume が残っていることがある）。issue が閉じたら片付けて false に戻す。 */

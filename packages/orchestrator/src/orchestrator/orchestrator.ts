@@ -156,6 +156,8 @@ export class Orchestrator {
   private readonly retryQueue = new Map<string, number>();
   /** runId → issue にまだ反映できていない状態ラベル（次の tick でやり直す） */
   private readonly pendingLabels = new Map<string, PendingLabel>();
+  /** runId → issue にまだ投稿できていない完了のコメント（次の tick でやり直す） */
+  private readonly pendingComments = new Map<string, { issueId: string; body: string }>();
   /** runId → 反映に失敗した回答、失敗した回数、やり直してよい時刻(epoch ms) */
   private readonly replyRetries = new Map<string, { replyId: string; failures: number; at: number }>();
   /** 仕様に反映済みと確かめた回答（Reply-Key）。人の次の回答を待つ間、tick のたびにリモートを見ないため */
@@ -190,7 +192,7 @@ export class Orchestrator {
   }
 
   /**
-   * 再起動後の復旧: state.json から「実行中だったもの」「再試行待ち」「反映できていないラベル」を拾い直す。
+   * 再起動後の復旧: state.json から「実行中だったもの」「再試行待ち」「反映できていないラベル」「投稿できていないコメント」を拾い直す。
    * 以前の版で処理中だった run が残っていれば LegacyStateError。
    */
   recover(): void {
@@ -228,6 +230,7 @@ export class Orchestrator {
   /** 1 件の run を復旧する。順序は docs/human-loop.md「再起動時の復旧」 */
   private recoverRun(runId: string, state: RunStateFile | null, unreadable: boolean): void {
     if (state?.pendingLabel) this.pendingLabels.set(runId, { issueId: state.issueId, ...state.pendingLabel });
+    if (state?.pendingComment) this.pendingComments.set(runId, { issueId: state.issueId, body: state.pendingComment });
     if (state) this.settleClosed(state);
     this.closeAccepted(runId);
 
@@ -294,6 +297,7 @@ export class Orchestrator {
     this.actions = 0;
     for (const runId of [...this.orphans]) if (!this.orphanAlive(runId)) this.orphans.delete(runId);
     await this.flushLabels();
+    await this.flushComments();
     await this.stopUnreadableRuns();
     await this.checkRecoveredStops();
     await this.drainFinished();
@@ -472,14 +476,23 @@ export class Orchestrator {
   /* ------------------------- 終了時の振り分け ------------------------- */
 
   private async drainFinished(): Promise<void> {
-    while (this.finished.length) {
-      const exit = this.finished.shift()!;
-      const r = this.running.get(exit.runId);
+    for (const exit of this.finished.splice(0)) {
+      const { runId } = exit;
+      const r = this.running.get(runId);
       if (!r) continue;
-      this.running.delete(exit.runId);
       this.actions++;
-      if (exit.cancelledByUs) continue; // 再起動後に recover が拾う
-      await this.handleExit(r.issue, exit);
+      // 1 件の失敗で他の run を止めない。処理が済むまで running に残し、結果を扱う前に起動し直さない
+      try {
+        if (!exit.cancelledByUs) await this.handleExit(r.issue, exit); // 止めたものは、再起動後に recover が拾う
+      } catch (e) {
+        this.log("error", "failed to handle exit; will try again", { runId, error: (e as Error).message });
+        // 再試行を予約済みなら、そちらに任せる
+        if (!this.retryQueue.has(runId)) {
+          this.finished.push(exit);
+          continue;
+        }
+      }
+      this.running.delete(runId);
     }
   }
 
@@ -505,14 +518,15 @@ export class Orchestrator {
 
     switch (kind) {
       case "succeeded": {
-        this.finishRun(state, this.cfg.labels.review);
-        await this.applyLabel(runId);
-        await this.comment(
-          issue.id,
+        this.finishRun(
+          state,
+          this.cfg.labels.review,
           status?.pr
             ? `実装が完了し、PRを作成しました。レビューをお願いします: ${status.pr.url}`
             : `実装が完了しました（PR URLが取得できていません。ブランチ \`${state.branch}\` を確認してください）。`,
         );
+        await this.applyLabel(runId);
+        await this.postComment(runId);
         break;
       }
       case "loop_exceeded": {
@@ -1017,13 +1031,15 @@ export class Orchestrator {
     return runDir(this.cfg.runsRoot, runId);
   }
 
-  /** run を終える state を保存する。ラベルは続けて applyLabel で反映する。 */
-  private finishRun(state: RunStateFile, label: string | null): void {
+  /** run を終える state を保存する。ラベルは続けて applyLabel で、コメントは postComment で反映する。 */
+  private finishRun(state: RunStateFile, label: string | null, comment?: string): void {
     state.status = "done";
     state.instructions = undefined;
     state.pendingLabel = { label, since: this.now().toISOString() };
+    if (comment) state.pendingComment = comment;
     saveState(this.cfg.runsRoot, state);
     this.pendingLabels.set(state.runId, { issueId: state.issueId, ...state.pendingLabel });
+    if (comment) this.pendingComments.set(state.runId, { issueId: state.issueId, body: comment });
   }
 
   /** 解決した停止の記録（receipts/ と closed.json）を、無ければ書く。 */
@@ -1111,7 +1127,34 @@ export class Orchestrator {
     });
   }
 
-  /** issue にコメントする。失敗してもログに残すだけにする（内容は stops/ と state.json にある）。 */
+  /**
+   * 投稿できていない完了のコメントを投稿する。失敗したら、次の tick（再起動後も含む）でやり直す。
+   * 投稿してから state に記録するまでに落ちると 2 回投稿するが、伝わらないよりよい。
+   */
+  private async postComment(runId: string): Promise<void> {
+    const p = this.pendingComments.get(runId);
+    if (!p) return;
+    try {
+      await this.d.tracker.addComment(p.issueId, p.body);
+    } catch (e) {
+      this.log("error", "failed to comment; will try again", { runId, error: (e as Error).message });
+      return;
+    }
+    this.pendingComments.delete(runId);
+    this.updateState(runId, (s) => {
+      s.pendingComment = undefined;
+    });
+  }
+
+  /** 前回までに投稿できなかった完了のコメントをやり直す */
+  private async flushComments(): Promise<void> {
+    for (const runId of [...this.pendingComments.keys()]) {
+      this.actions++;
+      await this.postComment(runId);
+    }
+  }
+
+  /** 停止を issue にコメントする。失敗してもログに残すだけにする（内容は stops/ と state.json にある）。 */
   private async comment(issueId: string, body: string): Promise<void> {
     try {
       await this.d.tracker.addComment(issueId, body);

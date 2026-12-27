@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { writeClosed } from "@agent-sandbox/common";
+import { readStatus, writeClosed } from "@agent-sandbox/common";
 import { saveState } from "../src/orchestrator/state.js";
 import { T, attemptsOf, body, clock, closings, dirOf, lastStop, reply, requestOf, settle, setup, sleep, stateOf, type Setup } from "./helpers.js";
 
@@ -70,6 +70,68 @@ describe("e2e: 失敗と再起動からの復旧", () => {
     await settle(orch2);
     assert.match(lastStop(s, 34).message, /中断/);
     await assertParkedUntilReady(s, 34);
+  });
+
+  /** 実行中の run が終わり、その結果を 1 回処理するまで tick を回す */
+  async function untilExitHandled(s: Setup) {
+    while (s.orch.runningCount > 0) {
+      await s.orch.tick();
+      await sleep(20);
+    }
+  }
+
+  for (const [name, n, labelFails, commentFails] of [
+    ["コメント", 70, 0, 1],
+    ["ラベル", 71, 1, 0],
+    ["ラベルとコメント", 72, 1, 1],
+  ] as const) {
+    for (const restart of [false, true]) {
+      it(`完了時の${name}の更新に失敗したら、${restart ? "再起動後" : "次の tick"}に 1 回だけ伝え直す（#33）`, T, async () => {
+        const s = setup();
+        const id = String(n);
+        s.tracker.add({ number: n, title: "[ok]", body, labels: ["ai:ready"] });
+        await s.orch.tick();
+        s.tracker.failNext("setLabels", labelFails);
+        s.tracker.failNext("addComment", commentFails);
+        await untilExitHandled(s);
+        assert.deepEqual(s.tracker.labelsOf(id), [labelFails ? "ai:running" : "ai:review"]);
+        assert.equal(s.tracker.comments.get(id)?.length ?? 0, commentFails ? 0 : 1, "片方が失敗しても、もう片方は伝える");
+        const st = stateOf(s, n);
+        assert.deepEqual([st.status, !!st.pendingLabel, !!st.pendingComment], ["done", !!labelFails, !!commentFails]);
+
+        const orch = restart ? s.make() : s.orch;
+        if (restart) orch.recover();
+        await settle(orch);
+        assert.deepEqual(s.tracker.labelsOf(id), ["ai:review"]);
+        assert.equal(s.tracker.comments.get(id)!.length, 1);
+        assert.match(s.tracker.lastComment(id)!.body, /PRを作成しました/);
+        assert.deepEqual([stateOf(s, n).pendingLabel, stateOf(s, n).pendingComment], [undefined, undefined]);
+        assert.equal(attemptsOf(s, n), 1);
+      });
+    }
+  }
+
+  it("終了結果を state に保存できなくても、他の run を止めず、保存できるようになったら処理する（#33）", T, async () => {
+    const s = setup();
+    for (const n of [73, 74]) s.tracker.add({ number: n, title: "[ok]", body, labels: ["ai:ready"] });
+    await s.orch.tick();
+    const obstacle = join(dirOf(s, 73), "state.json.tmp"); // 保存に使う一時ファイルの場所をふさぐ
+    mkdirSync(obstacle);
+    const deadline = Date.now() + 60_000;
+    while (!s.tracker.labelsOf("74").includes("ai:review") || readStatus(join(dirOf(s, 73), "out"))?.state !== "succeeded") {
+      assert.ok(Date.now() < deadline, "他の run が処理されない");
+      await s.orch.tick();
+      await sleep(20);
+    }
+    for (let i = 0; i < 3; i++) await s.orch.tick();
+    assert.equal(stateOf(s, 73).status, "running");
+    assert.equal(s.orch.runningCount, 1, "処理が済むまで起動し直さない");
+
+    rmdirSync(obstacle);
+    await settle(s.orch);
+    assert.deepEqual(s.tracker.labelsOf("73"), ["ai:review"]);
+    assert.equal(s.tracker.comments.get("73")!.length, 1);
+    assert.equal(attemptsOf(s, 73), 1);
   });
 
   it("停止が未解決なら、state が running のまま残っていても再開せず、waiting_human に直す（K3）", T, async () => {

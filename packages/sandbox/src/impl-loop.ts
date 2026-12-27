@@ -84,8 +84,10 @@ export class ImplLoop {
 
   /** レビューで承認されるか、ループの上限か、不明点で止まるまで繰り返す。 */
   async run(): Promise<{ state: "approved"; review: Findings } | Exclude<Outcome, { state: "succeeded" }>> {
-    const { ctx } = this.o;
-    const { loopStart, maxLoops, resolutions } = ctx.req;
+    const { ctx, tree } = this.o;
+    const { loopStart, maxLoops, resolutions, git } = ctx.req;
+    // 前の run の実装があれば、新しいテストが最初から通っても、テストを疑う理由にはならない
+    const hadImpl = (await tree.phaseCommits(git.baseSha)).some((c) => c.phase === "prod_impl");
     const blocked = (blockers: Blocker[]) => ({ state: "blocked" as const, blockers: renameAnswered(blockers, resolutions) });
     for (let loop = Math.max(1, loopStart); loop <= maxLoops; loop++) {
       ctx.update({ loop: { current: loop, max: maxLoops } });
@@ -98,7 +100,7 @@ export class ImplLoop {
         this.recordFailure(loop, failed);
         continue;
       }
-      const review = await ctx.phase("review", () => this.review(loop, loop === 1 && tests.checks.every((c) => c.ok)));
+      const review = await ctx.phase("review", () => this.review(loop, loop === 1 && !hadImpl && tests.checks.every((c) => c.ok)));
       if (review.blockers.length > 0) return blocked(review.blockers);
       if (review.approved) return { state: "approved", review: this.previous! };
     }

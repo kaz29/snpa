@@ -176,7 +176,7 @@ Asbx-Loop: 1
 Asbx-Phase: test_impl
 ```
 
-題名は test_impl が `test:`、prod_impl が `feat:`。内容は issue の題名で、Claude の `summary` を本文に入れる。
+題名は test_impl が `test:`、prod_impl が `feat:`。内容は issue の題名で、Claude の `summary` を本文に入れる。`summary` の中の `#5` などは `# 5` のように番号を離し、マージしたときに別の issue が閉じないようにする。
 
 **書きかけの扱い**: 失敗や中断でコミットされなかった変更は、run の開始時と終了時に `git stash` に退避する。残すと、オーケストレーターが人の変更を取り込むときに失敗しうる。消さないので、後から取り出せる。退避したら、次の起動で `setup` をやり直す（`setup` が作ったファイルも退避したかもしれないため）。
 

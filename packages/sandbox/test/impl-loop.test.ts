@@ -275,6 +275,7 @@ describe("実装のループ（偽の Claude と実際の Docker）", { skip: no
     renameSync(s.origin, `${s.origin}.off`);
     await s.go(10);
     assert.deepEqual([s.status().error!.code, s.status().phase, s.pulls().length], ["PUSH_FAILED", "finalize", 0]);
+    assert.equal(s.input(4).testsPassedBeforeImpl, true);
     renameSync(`${s.origin}.off`, s.origin);
 
     s.script([]);
@@ -296,6 +297,7 @@ describe("実装のループ（偽の Claude と実際の Docker）", { skip: no
     s.script([work("touch t2"), work("touch app2"), review()]);
     await s.go(0, retry);
     assert.deepEqual([s.calls(), s.pulls().length, s.remoteHead(), s.log().length], [3, 1, s.head(), 4]);
+    assert.equal(s.input(3).testsPassedBeforeImpl, false, "前の run の実装があれば、テストを疑わせない");
     assert.equal(s.status().pr!.number, s.pulls()[0]!.number);
     s.clean();
   });

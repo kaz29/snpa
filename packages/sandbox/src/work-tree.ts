@@ -278,8 +278,11 @@ function clip(text: string, maxBytes: number): Pick<Diff, "text" | "truncated"> 
   return { text: bytes.subarray(0, bytes.lastIndexOf("\n", maxBytes - 1) + 1).toString(), truncated: true };
 }
 
+/** AI の要約に「Closes #5」などとあっても、マージしたときに別の issue が閉じないよう、番号を離して参照と見なされない形にする。 */
+const unlinkIssues = (text: string) => text.replace(/(#|\bGH-|\/(?:issues|pull|discussions)\/)(?=\d)/gi, "$1 ");
+
 function commitMessage({ issue, loop, phase, summary }: CommitInfo): string {
   const title = issue.title.replace(/\s+/g, " ").trim();
   // Asbx- の行は最後の段落に置く。summary に似た行があっても、git は trailer として読まない
-  return [`${COMMIT_TYPE[phase]}: ${title} (#${issue.id})`, summary.trim(), `Asbx-Loop: ${loop}\nAsbx-Phase: ${phase}`].filter(Boolean).join("\n\n") + "\n";
+  return [`${COMMIT_TYPE[phase]}: ${title} (#${issue.id})`, unlinkIssues(summary.trim()), `Asbx-Loop: ${loop}\nAsbx-Phase: ${phase}`].filter(Boolean).join("\n\n") + "\n";
 }

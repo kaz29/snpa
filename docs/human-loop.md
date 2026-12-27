@@ -9,7 +9,7 @@ run が止まったときの質問・回答案・回答を、issue ではなく�
 将来の `factory inbox`（停止中の run の一覧）と `factory assist`（回答の作成支援）は、このファイルを読み書きする。
 
 ## 実装状況
-この文書のとおり実装済み。偽 sandbox を使い、github.com の試験用リポジトリで停止 → 回答 → 再開を確認した（#37）。本物の sandbox との組み合わせと GHES（#22）は未確認。
+この文書のとおり実装済み。偽 sandbox を使い、github.com の試験用リポジトリで停止 → 回答 → 再開を確認した（#37）。本物の sandbox との組み合わせと GHES（#89）は未確認。
 
 `factory` コマンドができるまでは `packages/orchestrator/scripts/reply.ts` で回答する（[README](../packages/orchestrator/README.md)）。
 

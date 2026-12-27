@@ -180,6 +180,20 @@ export const defineE2e = (target: E2eTarget) => describe(`orchestrator e2e（実
     assert.deepEqual(s.tracker.labelsOf("7"), ["ai:review"]);
   });
 
+  test("依存issueを取得できなければ、その issue だけ待たせ、ほかの issue には着手する", async (setup) => {
+    const s = setup();
+    // #99 は無いので取得に失敗する。先に並ぶ #10 で tick が止まると、#11 に着手できない
+    s.tracker.add({ number: 10, title: "[ok]", body: body + "blocked by #99\n", labels: ["ai:ready"] });
+    s.tracker.add({ number: 11, title: "[ok]", body, labels: ["ai:ready"] });
+    await settle(s.orch);
+    assert.deepEqual(s.tracker.labelsOf("10"), ["ai:ready"]);
+    assert.deepEqual(s.tracker.labelsOf("11"), ["ai:review"]);
+    // 取得できるようになり、閉じていれば着手する
+    s.tracker.add({ number: 99, title: "dep", state: "closed" });
+    await settle(s.orch);
+    assert.deepEqual(s.tracker.labelsOf("10"), ["ai:review"]);
+  });
+
   test("spec指定が無いissueは needs-human に回す", async (setup) => {
     const s = setup();
     s.tracker.add({ number: 9, title: "[ok]", body: "説明だけ", labels: ["ai:ready"] });

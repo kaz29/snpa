@@ -201,9 +201,13 @@ export const RunEvent = z.discriminatedUnion("type", [
   z.object({
     ...EventBase,
     type: z.literal("tests_ran"),
+    /** 0 は、実装を始める前の確認 */
     loop: z.number().int().min(0),
-    passed: z.number().int().min(0),
-    failed: z.number().int().min(0),
+    /** テストのコマンドが成功したか（終了コードが 0 か） */
+    ok: z.boolean(),
+    /** 件数。数えられる実装だけが入れる */
+    passed: z.number().int().min(0).optional(),
+    failed: z.number().int().min(0).optional(),
   }),
   z.object({
     ...EventBase,

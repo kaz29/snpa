@@ -5,10 +5,17 @@ import { Blocker, type Resolution, type RunRequest } from "@agent-sandbox/common
 import { RunFailure } from "./flow.js";
 import { isInHistory } from "./workspace.js";
 
-/** 不明点が無ければ blockers は空 */
-export const SpecAnalysis = z.object({
-  blockers: z.array(Blocker).refine((bs) => new Set(bs.map((b) => b.id)).size === bs.length, "id が重複しています"),
-});
+/** 不明点が無ければ空 */
+export const Blockers = z.array(Blocker).refine((bs) => new Set(bs.map((b) => b.id)).size === bs.length, "id が重複しています");
+export const SpecAnalysis = z.object({ blockers: Blockers });
+
+/** blockers の各項目の書き方。どのフェーズでも同じ */
+export const BLOCKER_FIELDS = `  - id: 内容の分かる短い英数字（例: max-upload-size）。重複させず、resolutions の blockerId も使わない
+  - kind: spec_ambiguity（仕様が曖昧・矛盾している）、missing_dependency（前提となる機能や変更が無い）、missing_info（決めるための情報が足りない）、other
+  - question: 人がこれだけを読んで答えられる、具体的な質問
+  - evidence: 根拠。指示書の該当箇所や、コードのパスと行
+  - impact: 決めないまま進めたときの影響
+  - options: 考えられる選択肢。確認していないことを事実のように書かない`;
 
 /** 役割と守ること。スタックのプロンプトでは変えられない */
 const FRAME = `あなたは、指示書をもとに実装を始める前の仕様分析を担当する。指示書と、作業ディレクトリにあるリポジトリのコードを読み、人に確認しないと実装を進められない不明点を見つける。
@@ -21,12 +28,7 @@ const FRAME = `あなたは、指示書をもとに実装を始める前の仕�
 - resolutions で決まったことは、言い方を変えても聞き直さない。「任せる」という趣旨の回答も決定として扱うが、効くのはその blockerId の質問だけで、他の点まで任されたとは考えない。
 - resolutions があっても、分析は指示書の全体に対して初回と同じ基準で行う。resolutions は不明点をすべて挙げ終えた印ではない。resolutions が触れていない不明点、回答を踏まえてもなお決まらない点、回答によって新しく生じた点は、新しい質問として挙げる。
 - 不明点が無ければ blockers を空にする。あれば、重要なものから順に、1 つの質問を 1 件にして返す。
-  - id: 内容の分かる短い英数字（例: max-upload-size）。重複させず、resolutions の blockerId も使わない
-  - kind: spec_ambiguity（仕様が曖昧・矛盾している）、missing_dependency（前提となる機能や変更が無い）、missing_info（決めるための情報が足りない）、other
-  - question: 人がこれだけを読んで答えられる、具体的な質問
-  - evidence: 根拠。指示書の該当箇所や、コードのパスと行
-  - impact: 決めないまま進めたときの影響
-  - options: 考えられる選択肢。確認していないことを事実のように書かない
+${BLOCKER_FIELDS}
 - 指示書と同じ言語で書く。`;
 
 const DEFAULT_PROMPT = `## 進め方
@@ -46,8 +48,9 @@ const DEFAULT_PROMPT = `## 進め方
 
 export const specAnalysisPrompt = (custom?: string) => `${FRAME}\n\n${custom ?? DEFAULT_PROMPT}`;
 
-export const specAnalysisInput = (req: RunRequest, specText: string, conventions?: string) =>
-  JSON.stringify({ issue: { id: req.issue.id, title: req.issue.title }, specPath: req.specPath, specText, conventions, resolutions: req.resolutions.map(({ blockerId, answer }) => ({ blockerId, answer })), instructions: req.instructions }, null, 2);
+/** どのフェーズにも渡す材料に、フェーズごとの材料（extra）を足した入力 */
+export const phaseInput = (req: RunRequest, specText: string, conventions?: string, extra: Record<string, unknown> = {}) =>
+  JSON.stringify({ issue: { id: req.issue.id, title: req.issue.title }, specPath: req.specPath, specText, conventions, resolutions: req.resolutions.map(({ blockerId, answer }) => ({ blockerId, answer })), instructions: req.instructions, ...extra }, null, 2);
 
 /** 回答済みの id が再び使われたら、番号を付けて区別する。id は run 内で一意で、回答との対応付けに使う（docs/contract.md）。 */
 export function renameAnswered(blockers: Blocker[], resolutions: Resolution[]): Blocker[] {

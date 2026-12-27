@@ -9,21 +9,43 @@ const CLAUDE_BIN = "/usr/local/bin/claude";
 /** 毎回、空の設定ディレクトリで動かす。HOME の設定は、setup で動く依存パッケージのスクリプトも書き換えられる */
 const LAUNCH = `CLAUDE_CONFIG_DIR=$(mktemp -d) && export CLAUDE_CONFIG_DIR && exec ${CLAUDE_BIN} "$@"`;
 
-/** コードを読むだけの権限。どの項目が何を防ぐかは docs/container.md「Claude の起動」 */
-const READ_ONLY_ARGS = [
+/** どの項目が何を防ぐかは docs/container.md「Claude の起動」 */
+const COMMON_ARGS = [
   "--safe-mode",
   "--setting-sources", "", // safe-mode でも、設定ファイルの env（通信先）と apiKeyHelper（コマンド）は効く
   "--strict-mcp-config",
-  "--tools", "Read,Grep,Glob",
-  "--permission-mode", "dontAsk", // 作業ディレクトリの外は、確認の代わりに拒否する
-  "--disallowedTools", "Read(//proc/**)",
 ];
+
+const ACCESS = {
+  /** コードを読むだけ */
+  read: {
+    args: [
+      "--tools", "Read,Grep,Glob",
+      "--permission-mode", "dontAsk", // 作業ディレクトリの外は、確認の代わりに拒否する
+      "--disallowedTools", "Read(//proc/**)",
+    ],
+    env: {},
+  },
+  /** 編集とコマンドも許す。制限はコンテナに任せる（D25） */
+  edit: {
+    args: ["--tools", "Read,Grep,Glob,Edit,Write,Bash", "--permission-mode", "bypassPermissions"],
+    env: {
+      // 既定は 2 分、最大 10 分。長いテストのために延ばす
+      BASH_DEFAULT_TIMEOUT_MS: String(10 * 60_000),
+      BASH_MAX_TIMEOUT_MS: String(30 * 60_000),
+      // 時間切れのコマンドが裏で続くと、終わるたびに Claude が呼び戻され、結果を返した後も終わらない
+      CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
+    },
+  },
+} as const;
 
 export interface ClaudeRequest<T> {
   systemPrompt: string;
   input: string;
   /** 結果の形 */
   output: z.ZodType<T>;
+  /** read は読むだけ、edit は作業ファイルの編集とコマンドの実行もできる */
+  access: keyof typeof ACCESS;
   auth: AuthEnv;
   signal: AbortSignal;
   timeoutMs: number;
@@ -45,7 +67,7 @@ const ClaudeResult = z.object({
 });
 type ClaudeResult = z.infer<typeof ClaudeResult>;
 
-/** コンテナ内の Claude に、コードを読んで決まった形の結果を返させる。ファイルの変更やコマンドの実行はできない。 */
+/** コンテナ内の Claude に作業させ、決まった形の結果を返させる。 */
 export async function askClaude<T>(sandbox: Sandbox, req: ClaudeRequest<T>): Promise<T> {
   const args = [
     "-p",
@@ -53,13 +75,14 @@ export async function askClaude<T>(sandbox: Sandbox, req: ClaudeRequest<T>): Pro
     "--json-schema", JSON.stringify(z.toJSONSchema(req.output, { target: "draft-7" })),
     "--system-prompt", req.systemPrompt,
     "--no-session-persistence",
-    ...READ_ONLY_ARGS,
+    ...COMMON_ARGS,
+    ...ACCESS[req.access].args,
   ];
   const timeout = AbortSignal.timeout(req.timeoutMs);
   let r;
   try {
     r = await sandbox.execFile(["sh", "-c", LAUNCH, "claude", ...args], {
-      env: claudeEnv(req.auth),
+      env: { ...claudeEnv(req.auth), ...ACCESS[req.access].env },
       input: req.input,
       signal: AbortSignal.any([req.signal, timeout]),
     });

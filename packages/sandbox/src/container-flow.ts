@@ -5,7 +5,8 @@ import { askClaude } from "./claude.js";
 import { forgetSetup, Sandbox } from "./container.js";
 import { RunFailure, type Flow, type Outcome } from "./flow.js";
 import type { PrepareImage } from "./image.js";
-import { checkResolutions, readSpec, renameAnswered, SpecAnalysis, specAnalysisInput, specAnalysisPrompt } from "./spec-analysis.js";
+import { ImplLoop } from "./impl-loop.js";
+import { checkResolutions, phaseInput, readSpec, renameAnswered, SpecAnalysis, specAnalysisPrompt } from "./spec-analysis.js";
 import { loadStack } from "./stack.js";
 import { resolveIdent, WorkTree } from "./work-tree.js";
 
@@ -16,6 +17,8 @@ export interface ContainerFlowOptions {
   prepareImage?: PrepareImage;
   /** Claude の 1 回の実行を打ち切る時間 */
   claudeTimeoutMs?: number;
+  /** テストなどの 1 回の実行を打ち切る時間 */
+  commandTimeoutMs?: number;
 }
 
 /** コンテナを用意し、その中で開発フローを実行する。終わり方によらず、コンテナを消してから戻る。 */
@@ -43,6 +46,7 @@ export function containerFlow(opts: ContainerFlowOptions): Flow {
     await stash();
     const specText = readSpec(req);
     checkResolutions(req, specText, warn);
+    const protect = await tree.specFiles(req.specPath);
     try {
       return await runInContainer();
     } finally {
@@ -54,12 +58,20 @@ export function containerFlow(opts: ContainerFlowOptions): Flow {
       const sandbox = await Sandbox.start({ req, stack, auth, signal, onLine: opts.onLine, log, prepareImage: opts.prepareImage });
       try {
         log("コンテナの準備ができました");
+        const conventions = stackFile(stack.conventions);
+        const loop = new ImplLoop({
+          ctx, sandbox, tree, stack, auth, specText, conventions, protect, log, warn,
+          prompt: (phase) => stackFile(stack.prompts[phase]),
+          claudeTimeoutMs: opts.claudeTimeoutMs, commandTimeoutMs: opts.commandTimeoutMs,
+        });
+        await loop.prepare();
         if (req.loopStart === 0) {
           const { blockers } = await ctx.phase("spec_analysis", () =>
             askClaude(sandbox, {
               systemPrompt: specAnalysisPrompt(stackFile(stack.prompts.spec_analysis)),
-              input: specAnalysisInput(req, specText, stackFile(stack.conventions)),
+              input: phaseInput(req, specText, conventions),
               output: SpecAnalysis,
+              access: "read",
               auth,
               signal,
               timeoutMs: opts.claudeTimeoutMs ?? 20 * 60_000,
@@ -71,8 +83,10 @@ export function containerFlow(opts: ContainerFlowOptions): Flow {
           // 仕様分析は済んでいる。書きかけの実装を見て、再開のたびに新しい質問で止まらないようにする
           log(`ループ ${req.loopStart} から再開するため、仕様分析を省きます`);
         }
-        // 続きのフェーズ（#17、#18）ができるまで、成功と誤解されないよう、再試行しない失敗で終える
-        throw new RunFailure("NOT_IMPLEMENTED", "実装のフェーズは未実装です（docs/cli-spec.md）", false);
+        const result = await loop.run();
+        if (result.state !== "approved") return result;
+        // finalize（#18）ができるまで、成功と誤解されないよう、再試行しない失敗で終える
+        throw new RunFailure("NOT_IMPLEMENTED", "レビューで承認されましたが、push と PR の作成は未実装です（#18）", false);
       } finally {
         // 消せなくても結果は変えない。残ったものは次の起動で消す
         await sandbox.remove().catch((e: Error) => warn(e.message));

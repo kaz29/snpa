@@ -8,16 +8,21 @@ export interface DockerOptions {
   input?: string;
   /** 出力を 1 行ずつ受け取る */
   onLine?: (line: string) => void;
+  /** これを過ぎたら docker コマンドを止め、timedOut で返す。中のプロセスは止まらない */
+  timeoutMs?: number;
+  /** tail に残す行数 */
+  tailLines?: number;
 }
 
 export interface DockerResult {
   code: number;
+  timedOut: boolean;
   stdout: string;
   /** stdout と stderr の末尾。失敗の説明に使う */
   tail: string;
 }
 
-const TAIL_LINES = 20;
+const DEFAULT_TAIL_LINES = 20;
 /** これより長い行は途中で切る。改行の無い大量の出力でメモリを使い切らないため */
 const MAX_LINE = 8_192;
 
@@ -27,10 +32,15 @@ export function docker(args: string[], opts: DockerOptions = {}): Promise<Docker
   return new Promise((resolve, reject) => {
     const child = spawn("docker", args, { stdio: ["pipe", "pipe", "pipe"], signal: opts.signal });
     let stdout = "";
+    let timedOut = false;
+    const timer = opts.timeoutMs === undefined ? undefined : setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGKILL");
+    }, opts.timeoutMs);
     const tail: string[] = [];
     const onLine = (line: string) => {
       tail.push(line);
-      if (tail.length > TAIL_LINES) tail.shift();
+      if (tail.length > (opts.tailLines ?? DEFAULT_TAIL_LINES)) tail.shift();
       opts.onLine?.(line);
     };
     const outs = [child.stdout, child.stderr].map((stream) => {
@@ -46,12 +56,14 @@ export function docker(args: string[], opts: DockerOptions = {}): Promise<Docker
     child.stdin.on("error", () => {}); // 読まずに終了した場合。理由は終了コードで分かる
     child.stdin.end(opts.input ?? "");
     child.on("error", (e) => {
+      clearTimeout(timer);
       if (opts.signal?.aborted) reject(e);
       else reject(new RunFailure("DOCKER_UNAVAILABLE", `docker を起動できません: ${e.message}`, true));
     });
     child.on("close", (code) => {
+      clearTimeout(timer);
       for (const o of outs) o.end();
-      resolve({ code: code ?? 1, stdout: stdout.trim(), tail: tail.join("\n") });
+      resolve({ code: code ?? 1, timedOut, stdout: stdout.trim(), tail: tail.join("\n") });
     });
   });
 }

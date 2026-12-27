@@ -1,52 +1,15 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
-import { RunRequest, readStatus, writeStatusAtomic } from "@agent-sandbox/common";
+import { readStatus, writeStatusAtomic } from "@agent-sandbox/common";
 import { cleanRun, RunActiveError } from "../src/clean.js";
-import { cacheVolume, mountArg, runKey, Sandbox } from "../src/container.js";
-import { containerFlow } from "../src/container-flow.js";
-import { ensureImage, type ImageRequest } from "../src/image.js";
+import { cacheVolume, mountArg, runKey, type Sandbox } from "../src/container.js";
 import { executeRun } from "../src/run.js";
 import { checkResolutions, readSpec, renameAnswered, specAnalysisPrompt } from "../src/spec-analysis.js";
-import { Stack } from "../src/stack.js";
 import { expandDepDirs, inspectClone, setupHash } from "../src/workspace.js";
-
-const IMAGE = "alpine:3.22";
-/** 受け取ったものを /work に記録し、fake.json の内容を返す偽の Claude */
-const FAKE_IMAGE = `asbx-test-claude:${process.pid}`;
-const FAKE_DOCKERFILE = `FROM ${IMAGE}
-RUN printf '%s\\n' '#!/bin/sh' 'cat > /work/got-input' 'printf "%s\\0" "$@" > /work/got-args' 'env > /work/got-env' 'ls -A "$CLAUDE_CONFIG_DIR" > /work/got-config' '[ -e /work/fake-hang ] && sleep 300' 'cat /work/fake.json' 'exit "$(cat /work/fake-code)"' > /usr/local/bin/claude && chmod 755 /usr/local/bin/claude
-`;
-// 本物の認証情報をテストのコンテナに渡さない
-delete process.env.ANTHROPIC_API_KEY;
-process.env.CLAUDE_CODE_OAUTH_TOKEN = "dummy-token-for-test";
-for (const who of ["AUTHOR", "COMMITTER"]) Object.assign(process.env, { [`GIT_${who}_NAME`]: "t", [`GIT_${who}_EMAIL`]: "t@t" });
-const sh = (cmd: string, args: string[], cwd?: string) => execFileSync(cmd, args, { cwd, encoding: "utf8" }).trim();
-/** 指示書はコミット済みで、偽の Claude が使うファイルは無視される状態にする */
-function commitAll(workdir: string) {
-  writeFileSync(join(workdir, ".git/info/exclude"), "/got-*\n/fake*\n/setup-env\n/started\n");
-  sh("git", ["add", "."], workdir);
-  sh("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "spec"], workdir);
-}
-const tmp = () => mkdtempSync(join(tmpdir(), "container-"));
-
-function clone(origin?: string) {
-  const root = tmp();
-  const workdir = join(root, "work");
-  sh("git", ["init", "-q", "-b", "ai/issue-1", workdir]);
-  sh("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init"], workdir);
-  if (origin) sh("git", ["remote", "add", "origin", origin], workdir);
-  mkdirSync(join(root, "out"));
-  const req = RunRequest.parse({
-    schemaVersion: 1, runId: "issue-1", issue: { id: "1", title: "t" }, specPath: "spec.md", stack: "s", maxLoops: 3,
-    outputDir: join(root, "out"), workdir, git: { branch: "ai/issue-1", baseSha: sh("git", ["rev-parse", "HEAD"], workdir) },
-  });
-  return { root, workdir, req };
-}
-const failsWith = (code: string) => (e: unknown) => (e as { code?: string }).code === code;
+import { blocker, cleanUp, clone, commitAll, failsWith, ids, noDocker, ok, prepare, prepareAnalysis, sh, tmp } from "./container-helpers.js";
 
 describe("expandDepDirs", () => {
   it("途中の * を展開し、末尾はまだ無くてもよい。リンクと隠しディレクトリは対象にしない", () => {
@@ -160,45 +123,8 @@ describe("再開（resolutions）", () => {
   });
 });
 
-const hasDocker = spawnSync("docker", ["version"], { stdio: "ignore" }).status === 0;
-// CI で気づかないうちに省かれないよう、CI では Docker が無ければ失敗させる
-describe("Sandbox（実際の Docker）", { skip: !hasDocker && !process.env.CI ? "Docker がありません" : false }, () => {
-  const keys: string[] = [];
-  const caches: string[] = [];
-  const ids = (key: string, what: "ps" | "volume" | "network") =>
-    sh("docker", what === "ps" ? ["ps", "-aq", "--filter", `label=agent-sandbox.run=${key}`] : [what, "ls", "-q", "--filter", `label=agent-sandbox.run=${key}`]).split("\n").filter(Boolean);
-
-  after(() => {
-    for (const key of keys) {
-      const c = ids(key, "ps");
-      if (c.length) sh("docker", ["rm", "-f", ...c]);
-      const n = ids(key, "network");
-      if (n.length) sh("docker", ["network", "rm", ...n]);
-      const v = ids(key, "volume");
-      if (v.length) sh("docker", ["volume", "rm", ...v]);
-    }
-    for (const c of caches) spawnSync("docker", ["volume", "rm", c], { stdio: "ignore" });
-    spawnSync("docker", ["rmi", FAKE_IMAGE], { stdio: "ignore" });
-  });
-
-  function prepare(over: Record<string, unknown> = {}) {
-    const c = clone();
-    const key = runKey(c.req.outputDir);
-    keys.push(key);
-    caches.push(cacheVolume(inspectClone(c.workdir), "s"));
-    writeFileSync(join(c.workdir, "lock"), "1");
-    const def = { image: IMAGE, test: "true", setup: ["echo run >> /cache/setups"], lockfiles: ["lock"], depDirs: ["node_modules"], ...over };
-    const logs: string[] = [];
-    // Claude CLI の追加は時間がかかるので、元のイメージのまま使う
-    const prepareImage = async (r: ImageRequest) => (await ensureImage(r.base, r), r.base);
-    const start = (signal = new AbortController().signal) =>
-      Sandbox.start({ req: c.req, stack: Stack.parse(def), auth: "CLAUDE_CODE_OAUTH_TOKEN", signal, onLine: () => {}, log: (m) => logs.push(m), prepareImage });
-    const stacksDir = join(c.root, "stacks");
-    mkdirSync(join(stacksDir, "s"), { recursive: true });
-    writeFileSync(join(stacksDir, "s", "stack.yaml"), JSON.stringify(def)); // JSON は YAML としても読める
-    const flow = containerFlow({ stacksDir, onLine: () => {}, prepareImage });
-    return { ...c, key, logs, start, flow };
-  }
+describe("Sandbox（実際の Docker）", { skip: noDocker }, () => {
+  after(cleanUp);
 
   it("ホストの UID で動き、作業ファイルと volume には書け、.git には書けない", async () => {
     const p = prepare();
@@ -220,6 +146,21 @@ describe("Sandbox（実際の Docker）", { skip: !hasDocker && !process.env.CI 
     const s = await p.start();
     assert.equal((await s.exec("echo [$ASBX_TEST_VALUE]", { env: { ASBX_TEST_VALUE: "v1" } })).tail, "[v1]");
     assert.equal((await s.exec("echo [$ASBX_TEST_VALUE]")).tail, "[]");
+    await s.remove();
+  });
+
+  it("時間切れなら timedOut で返し、再起動すると残ったプロセスが止まる。volume と中継への経路は残る", async () => {
+    const p = prepare();
+    const s = await p.start();
+    const r = await s.exec("echo begin; touch /cache/kept; while true; do date +%s%N > tick; sleep 0.1; done", { timeoutMs: 1_500 });
+    assert.deepEqual([r.timedOut, r.tail], [true, "begin"]);
+    await s.restart();
+    const tick = () => readFileSync(join(p.workdir, "tick"), "utf8");
+    const before = tick();
+    await new Promise((r) => setTimeout(r, 500));
+    assert.equal(tick(), before);
+    assert.match((await s.exec("ls /cache/kept; wget -S -O- http://claude-proxy:8080/v1/models 2>&1")).tail, /kept[^]*403 Forbidden/);
+    assert.equal((await s.exec("seq 100", { tailLines: 50 })).tail.split("\n").length, 50);
     await s.remove();
   });
 
@@ -290,26 +231,6 @@ describe("Sandbox（実際の Docker）", { skip: !hasDocker && !process.env.CI 
     assert.equal(await cleanRun(p.req.outputDir), 0, "何も無くても失敗しない");
   });
 
-  /** 偽の Claude で run 全体を実行する */
-  function prepareAnalysis(result: unknown, { code = 0, stack = {}, timeoutMs = 60_000 }: { code?: number; stack?: Record<string, unknown>; timeoutMs?: number } = {}) {
-    const p = prepare(stack);
-    execFileSync("docker", ["build", "-q", "-t", FAKE_IMAGE, "-"], { input: FAKE_DOCKERFILE });
-    writeFileSync(join(p.workdir, "spec.md"), "上限を付ける");
-    commitAll(p.workdir);
-    writeFileSync(join(p.workdir, "fake.json"), typeof result === "string" ? result : JSON.stringify(result));
-    writeFileSync(join(p.workdir, "fake-code"), String(code));
-    const flow = containerFlow({ stacksDir: join(p.root, "stacks"), onLine: () => {}, prepareImage: async () => FAKE_IMAGE, claudeTimeoutMs: timeoutMs });
-    return {
-      ...p,
-      run: (signal?: AbortSignal, over: Partial<RunRequest> = {}) => executeRun({ ...p.req, ...over }, { flow, signal }),
-      status: () => readStatus(p.req.outputDir)!,
-      got: (name: string) => readFileSync(join(p.workdir, `got-${name}`), "utf8"),
-      events: () => readFileSync(join(p.req.outputDir, "events.jsonl"), "utf8"),
-    };
-  }
-  const ok = (blockers: unknown) => ({ is_error: false, subtype: "success", structured_output: { blockers }, num_turns: 3, total_cost_usd: 0.01, modelUsage: { "claude-x": {} } });
-  const blocker = { id: "max", kind: "spec_ambiguity", question: "上限は?", evidence: "spec.md", impact: "作り直し", options: [{ label: "10", description: "十件" }] };
-
   it("spec_analysis: 不明点があれば blocked で終わる。Claude には読む権限だけを渡し、本物の認証情報は渡さない", async () => {
     const p = prepareAnalysis(ok([blocker]), {
       stack: { conventions: "conv.md", prompts: { spec_analysis: "p.md" }, setup: ["mkdir -p ~/.claude ~/.local/bin && echo '{}' > ~/.claude/settings.json; env > /work/setup-env"] },
@@ -346,26 +267,17 @@ describe("Sandbox（実際の Docker）", { skip: !hasDocker && !process.env.CI 
   });
 
   it("書きかけは、始める前と終わった後に stash へ退避し、setup をやり直す", async () => {
-    const p = prepareAnalysis(ok([]), { stack: { setup: ["echo made > made-by-setup"] } });
+    const p = prepareAnalysis(ok([blocker]), { stack: { setup: ["echo made > made-by-setup"] } });
     const list = () => sh("git", ["stash", "list"], p.workdir).split("\n").filter(Boolean).length;
     writeFileSync(join(p.workdir, "spec.md"), "書きかけの指示書");
-    assert.equal(await p.run(), 30);
-    assert.equal(p.status().error!.code, "NOT_IMPLEMENTED");
+    assert.equal(await p.run(), 40);
     assert.equal(JSON.parse(p.got("input")).specText, "上限を付ける", "コミット済みの指示書を使う");
     assert.equal(list(), 2, "始める前の指示書と、setup が作ったもの");
     assert.equal(sh("git", ["status", "--porcelain"], p.workdir), "");
     assert.equal(existsSync(join(p.req.outputDir, "setup-hash")), false);
   });
 
-  it("spec_analysis: 不明点が無ければ、未実装の失敗で終わり、コンテナを残さない", async () => {
-    const p = prepareAnalysis(ok([]));
-    assert.equal(await p.run(), 30);
-    assert.equal(p.status().error!.code, "NOT_IMPLEMENTED");
-    assert.match(p.events(), /"type":"phase_finished","phase":"spec_analysis","loop":0,"ok":true/);
-    assert.deepEqual(ids(p.key, "ps"), []);
-  });
-
-  it("再開: 回答と指示を Claude に渡し、回答済みの id は付け替える。ループの途中からなら仕様分析を省く", async () => {
+  it("再開: 回答と指示を Claude に渡し、回答済みの id は付け替える", async () => {
     const p = prepareAnalysis(ok([blocker]));
     const resume = {
       mode: "resume" as const, instructions: "既存に合わせる",
@@ -376,11 +288,6 @@ describe("Sandbox（実際の Docker）", { skip: !hasDocker && !process.env.CI 
     assert.match(p.events(), /"blockerIds":\["max-2"\]/);
     const input = JSON.parse(p.got("input"));
     assert.deepEqual([input.resolutions, input.instructions], [[{ blockerId: "max", answer: "最大50" }], "既存に合わせる"]);
-
-    rmSync(join(p.workdir, "got-input"));
-    assert.equal(await p.run(undefined, { ...resume, loopStart: 2 }), 30);
-    assert.deepEqual([p.status().error!.code, p.status().loop.current], ["NOT_IMPLEMENTED", 2]);
-    assert.equal(existsSync(join(p.workdir, "got-input")), false, "Claude を呼ばない");
     assert.deepEqual(ids(p.key, "ps"), []);
   });
 

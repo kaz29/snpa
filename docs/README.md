@@ -11,7 +11,7 @@ agent-sandbox（GitHub Issues を起点に、Docker サンドボックス内の 
 | [human-loop.md](human-loop.md) | 停止時の質問・回答をファイルでやり取りする仕様（`stops/` / `replies/` / `receipts/`） | 実装済み（試験用リポジトリで確認済み） |
 | [cli-spec.md](cli-spec.md) | sandbox CLI（asbx）の仕様 | **ドラフト**（`run --request` の基盤、コンテナの用意と片付け、`stacks`、`doctor` だけ実装済み） |
 | [container.md](container.md) | コンテナ実行と、依存パッケージの置き場所（図と具体例） | 実装済み（フェーズの実行を除く） |
-| [impl-loop.md](impl-loop.md) | 実装のループ（テスト → 実装 → レビュー）。認証情報の中継、権限、コミット、判定 | 設計は承認済み。中継だけ実装済み（#17） |
+| [impl-loop.md](impl-loop.md) | 実装のループ（テスト → 実装 → レビュー）。認証情報の中継、権限、コミット、判定 | 設計は承認済み。中継とホスト側の git だけ実装済み（#17） |
 | [decisions.md](decisions.md) | 決定済みの方針とその理由 | — |
 | [roadmap.md](roadmap.md) | 未決事項・既知の課題・残作業 | 作業の起点 |
 

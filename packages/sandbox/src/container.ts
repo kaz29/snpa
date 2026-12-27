@@ -26,6 +26,9 @@ export const runKey = (outputDir: string) => short(realpathSync(outputDir));
 /** 共通キャッシュの volume 名。リポジトリとスタックの組ごとに 1 つ（D17） */
 export const cacheVolume = (repo: string, stack: string) => `asbx-cache-${stack.slice(0, 40)}-${short(JSON.stringify([repo, stack]))}`;
 
+/** 次の起動で setup をやり直させる */
+export const forgetSetup = (outputDir: string) => rmSync(join(outputDir, SETUP_HASH_FILE), { force: true });
+
 /** run のコンテナとネットワークをすべて消す。中のプロセスも止まる。 */
 export async function removeRunContainers(key: string): Promise<void> {
   const ids = await dockerOk("コンテナの確認", ["ps", "-aq", "--filter", `label=${RUN_LABEL}=${key}`]);

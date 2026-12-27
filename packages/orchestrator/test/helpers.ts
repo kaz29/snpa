@@ -78,7 +78,7 @@ export function setup(over: Record<string, unknown> = {}, opts: { now?: () => Da
   const tracker = new FakeTracker(opts.now);
   const proposer = new FakeProposer();
   const git = new FlakyGit(config.git);
-  const runner = new ProcessRunner(config.sandbox);
+  const runner = new ProcessRunner({ ...config.sandbox, git: config.git });
   const make = () => new Orchestrator({ config, tracker, proposer, git, runner, now: opts.now });
   const remoteFile = (ref: string, path: string) => execFileSync("git", ["--git-dir", remote, "show", `${ref}:${path}`], { encoding: "utf8" });
   const remoteLog = (ref: string) => execFileSync("git", ["--git-dir", remote, "log", "--format=%B", ref], { encoding: "utf8" });

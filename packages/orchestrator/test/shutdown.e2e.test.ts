@@ -97,7 +97,7 @@ describe("オーケストレーターの終了と再起動", { concurrency: true
   it("残った sandbox が SIGTERM で止まらなければ SIGKILL し、無関係なプロセスには触れない", T, async () => {
     const out = join(mkdtempSync(join(tmpdir(), "orphan-")), "out");
     mkdirSync(out);
-    const runner = new ProcessRunner({ cli: ["x"], stallTimeoutMs: 1, killGraceMs: 300, monitorIntervalMs: 1 });
+    const runner = new ProcessRunner({ cli: ["x"], git: { userName: "o", userEmail: "o@o" }, stallTimeoutMs: 1, killGraceMs: 300, monitorIntervalMs: 1 });
     assert.equal(runner.stopOrphan(out), false, "記録が無い");
 
     const hold = (...args: string[]) => {

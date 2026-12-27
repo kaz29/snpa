@@ -37,6 +37,8 @@ const CLEAN_TIMEOUT_MS = 60_000;
 export interface RunnerOptions {
   /** sandbox CLI の起動コマンド */
   cli: string[];
+  /** コミットする人。sandbox にも同じものを渡す */
+  git: { userName: string; userEmail: string };
   stallTimeoutMs: number;
   killGraceMs: number;
   monitorIntervalMs: number;
@@ -109,12 +111,15 @@ export class ProcessRunner implements SandboxRunner {
 
     retireStatus(req.outputDir);
 
-    const [cmd, ...rest] = this.opts.cli;
+    const { cli: [cmd, ...rest], git } = this.opts;
     const logFd = openSync(join(req.outputDir, "cli.log"), "a");
     const child = spawn(cmd!, [...rest, "run", "--request", requestPath], {
       cwd: req.workdir,
       stdio: ["ignore", logFd, logFd],
-      env: { ...process.env, AGENT_SANDBOX_RUN_ID: req.runId },
+      env: {
+        ...process.env, AGENT_SANDBOX_RUN_ID: req.runId,
+        GIT_AUTHOR_NAME: git.userName, GIT_AUTHOR_EMAIL: git.userEmail, GIT_COMMITTER_NAME: git.userName, GIT_COMMITTER_EMAIL: git.userEmail,
+      },
     });
     closeSync(logFd);
     if (child.pid) writeFileSync(pidPathOf(req.outputDir), String(child.pid)); // 強制終了された後の再起動で使う

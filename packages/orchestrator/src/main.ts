@@ -39,7 +39,7 @@ const orchestrator = new Orchestrator({
   tracker: new GitHubTracker({ owner: config.repo.owner, repo: config.repo.name, token, apiBase: config.repo.apiBase }),
   proposer: new CommandProposer({ command: config.proposer.command, timeoutMs: config.proposer.timeoutMs }),
   git: new GitOps(config.git),
-  runner: new ProcessRunner(config.sandbox),
+  runner: new ProcessRunner({ ...config.sandbox, git: config.git }),
   log,
 });
 

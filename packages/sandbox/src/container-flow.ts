@@ -2,11 +2,12 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { AUTH_ENV, selectAuth } from "./auth.js";
 import { askClaude } from "./claude.js";
-import { Sandbox } from "./container.js";
-import { RunFailure, type Flow } from "./flow.js";
+import { forgetSetup, Sandbox } from "./container.js";
+import { RunFailure, type Flow, type Outcome } from "./flow.js";
 import type { PrepareImage } from "./image.js";
 import { checkResolutions, readSpec, renameAnswered, SpecAnalysis, specAnalysisInput, specAnalysisPrompt } from "./spec-analysis.js";
 import { loadStack } from "./stack.js";
+import { resolveIdent, WorkTree } from "./work-tree.js";
 
 export interface ContainerFlowOptions {
   stacksDir: string;
@@ -25,39 +26,57 @@ export function containerFlow(opts: ContainerFlowOptions): Flow {
     if (!loaded.ok) throw new RunFailure("STACK_INVALID", `スタック定義を使えません: ${req.stack}\n${loaded.errors.join("\n")}`, false);
     const { stack } = loaded;
     const stackFile = (path?: string) => (path === undefined ? undefined : readFileSync(join(opts.stacksDir, req.stack, path), "utf8"));
-    const auth = selectAuth(process.env);
-    if (!auth) throw new RunFailure("AUTH_MISSING", `Claude の認証情報がありません。${AUTH_ENV.join(" か ")} を設定してください`, false);
+    const selected = selectAuth(process.env);
+    if (!selected) throw new RunFailure("AUTH_MISSING", `Claude の認証情報がありません。${AUTH_ENV.join(" か ")} を設定してください`, false);
+    const auth = selected;
     const log = (message: string) => ctx.emit({ type: "log", level: "info", message });
     const warn = (message: string) => ctx.emit({ type: "log", level: "warn", message });
     // 時間のかかるコンテナの用意より先に確かめる
+    const tree = await WorkTree.open(req.workdir, await resolveIdent(req.workdir));
+    await tree.checkSpecCommitted(req.specPath);
+    /** コミットされなかった変更を残すと、オーケストレーターが人の変更を取り込むときに失敗しうる */
+    const stash = async () => {
+      if (!(await tree.stashLeftovers(`asbx: ${req.runId} の書きかけ`))) return;
+      forgetSetup(req.outputDir); // setup が作ったファイルも退避したかもしれない
+      warn("コミットされていない変更を git stash に退避しました");
+    };
+    await stash();
     const specText = readSpec(req);
     checkResolutions(req, specText, warn);
-
-    const sandbox = await Sandbox.start({ req, stack, auth, signal, onLine: opts.onLine, log, prepareImage: opts.prepareImage });
     try {
-      log("コンテナの準備ができました");
-      if (req.loopStart === 0) {
-        const { blockers } = await ctx.phase("spec_analysis", () =>
-          askClaude(sandbox, {
-            systemPrompt: specAnalysisPrompt(stackFile(stack.prompts.spec_analysis)),
-            input: specAnalysisInput(req, specText, stackFile(stack.conventions)),
-            output: SpecAnalysis,
-            auth,
-            signal,
-            timeoutMs: opts.claudeTimeoutMs ?? 20 * 60_000,
-            log,
-          }),
-        );
-        if (blockers.length > 0) return { state: "blocked", blockers: renameAnswered(blockers, req.resolutions) };
-      } else {
-        // 仕様分析は済んでいる。書きかけの実装を見て、再開のたびに新しい質問で止まらないようにする
-        log(`ループ ${req.loopStart} から再開するため、仕様分析を省きます`);
-      }
-      // 続きのフェーズ（#17、#18）ができるまで、成功と誤解されないよう、再試行しない失敗で終える
-      throw new RunFailure("NOT_IMPLEMENTED", "実装のフェーズは未実装です（docs/cli-spec.md）", false);
+      return await runInContainer();
     } finally {
-      // 消せなくても結果は変えない。残ったものは次の起動で消す
-      await sandbox.remove().catch((e: Error) => warn(e.message));
+      // 退避できなくても結果は変えない。次の起動でやり直す
+      await stash().catch((e: Error) => warn(`書きかけを退避できません: ${e.message}`));
+    }
+
+    async function runInContainer(): Promise<Outcome> {
+      const sandbox = await Sandbox.start({ req, stack, auth, signal, onLine: opts.onLine, log, prepareImage: opts.prepareImage });
+      try {
+        log("コンテナの準備ができました");
+        if (req.loopStart === 0) {
+          const { blockers } = await ctx.phase("spec_analysis", () =>
+            askClaude(sandbox, {
+              systemPrompt: specAnalysisPrompt(stackFile(stack.prompts.spec_analysis)),
+              input: specAnalysisInput(req, specText, stackFile(stack.conventions)),
+              output: SpecAnalysis,
+              auth,
+              signal,
+              timeoutMs: opts.claudeTimeoutMs ?? 20 * 60_000,
+              log,
+            }),
+          );
+          if (blockers.length > 0) return { state: "blocked", blockers: renameAnswered(blockers, req.resolutions) };
+        } else {
+          // 仕様分析は済んでいる。書きかけの実装を見て、再開のたびに新しい質問で止まらないようにする
+          log(`ループ ${req.loopStart} から再開するため、仕様分析を省きます`);
+        }
+        // 続きのフェーズ（#17、#18）ができるまで、成功と誤解されないよう、再試行しない失敗で終える
+        throw new RunFailure("NOT_IMPLEMENTED", "実装のフェーズは未実装です（docs/cli-spec.md）", false);
+      } finally {
+        // 消せなくても結果は変えない。残ったものは次の起動で消す
+        await sandbox.remove().catch((e: Error) => warn(e.message));
+      }
     }
   };
 }

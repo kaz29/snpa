@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 export interface FakePull { number: number; html_url: string; head: { ref: string }; state: string; title: string; body: string; draft: boolean; base: string }
 interface FakeReply { status: number; message: string; headers?: Record<string, string> }
 
-/** PR の一覧と作成だけを持つ、偽の GitHub API。リポジトリごとに分かれている */
+/** PR の一覧と作成、本文の変更だけを持つ、偽の GitHub API。リポジトリごとに分かれている */
 export async function startFakeGitHub() {
   const repos = new Map<string, FakePull[]>();
   const requests: { repo: string; method: string; auth?: string; query: string }[] = [];
@@ -14,7 +14,7 @@ export async function startFakeGitHub() {
     let text = "";
     for await (const chunk of req) text += chunk;
     const url = new URL(req.url!, "http://x");
-    const repo = url.pathname.match(/^\/repos\/o\/([^/]+)\/pulls$/)?.[1];
+    const [, repo, id] = url.pathname.match(/^\/repos\/o\/([^/]+)\/pulls(?:\/(\d+))?$/) ?? [];
     const send = (status: number, body: unknown, headers = {}) => res.writeHead(status, { "content-type": "application/json", ...headers }).end(JSON.stringify(body));
     if (!repo) return send(404, { message: "Not Found" });
     const method = req.method!;
@@ -24,6 +24,10 @@ export async function startFakeGitHub() {
     if (method === "GET") {
       const head = url.searchParams.get("head");
       return send(200, pulls(repo).filter((p) => p.state === "open" && `o:${p.head.ref}` === head));
+    }
+    if (method === "PATCH") {
+      const pull = pulls(repo).find((p) => p.number === Number(id));
+      return pull ? send(200, Object.assign(pull, JSON.parse(text))) : send(404, { message: "Not Found" });
     }
     const { head, ...input } = JSON.parse(text);
     const number = pulls(repo).length + 7;

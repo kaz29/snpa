@@ -56,7 +56,7 @@
 - [x] `proposer` の実体（`claude -p` を呼ぶ Node ラッパー `src/proposer/claude.ts`。入出力は `src/adapters/command-proposer.ts`）。結果は `stops/<stopId>.draft.json` に保存する。`blocked` 以外の停止への回答案の形式は未決 (#21)
 - [x] `proposer` の Copilot CLI 版（`src/proposer/copilot.ts`）。CLI によらない部分は `src/proposer/common.ts` に分けた。Codex CLI は対象外（D33） (#76)
 - [x] GitHub アダプタを実 API（github.com）で検証。必要なトークン権限は [orchestrator.md](orchestrator.md)「GitHub のトークン」 (#22)
-- [ ] 早期 Draft PR（ブランチ作成時に開く） (#23)
+- [x] 早期 Draft PR。ブランチの作成時は差分が無いので、実装がテストを通ったときに開く。詳細は [finalize.md](finalize.md) (#23)
 - [ ] 事前点検の AI 化（現状は `spec:` 行・`stack:` ラベル・`blocked by #N` の規則ベース）。K7 (#24)
 - [x] K5: 対応不要。`stops/` / `replies/` に移行し、提案コメントを使わなくなった (#25)
 - [x] `approvers` の廃止。承認できるのは `runs/` に書ける人（[human-loop.md](human-loop.md)）。設定に残っていれば起動時にエラーにする (#26)

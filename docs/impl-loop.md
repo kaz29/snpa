@@ -34,7 +34,7 @@ flowchart TD
 ```
 
 - `loopStart` が 0 ならループ 1 から、1 以上ならそのループの test_impl からやり直す
-- 承認されたら、push して Draft PR を作る（[finalize.md](finalize.md)）
+- レビューの前に、push して Draft PR を開く。承認されたら、本文にレビューの結果を書く（[finalize.md](finalize.md)）
 
 ## 認証情報の中継
 

@@ -233,7 +233,7 @@ sequenceDiagram
 6. 必要なら `setup` を実行する
 7. 各フェーズを `docker exec` で実行する（[impl-loop.md](impl-loop.md)）
 8. 成功・失敗・中断のどれでも、コンテナとネットワークを消す
-9. 中断でなければ、コミットを push する。承認されていれば Draft PR を作る（[finalize.md](finalize.md)）
+9. 中断でなければ、コミットを push し、Draft PR を用意する。レビューの前にも、コンテナを動かしたまま同じことをする（[finalize.md](finalize.md)）
 
 | エラー | 再試行 | 意味 |
 |---|---|---|

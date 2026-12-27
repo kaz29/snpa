@@ -99,7 +99,10 @@ describe("実装のループ（偽の Claude と実際の Docker）", { skip: no
     assert.deepEqual([s.pulls().length, pull!.title, pull!.draft, pull!.base], [1, "t (#1)", true, "main"]);
     assert.match(pull!.body, /^Closes #1\n[^]*レビュー\n[^]*名前が分かりにくい[^]*[0-9a-f]{7,} test: t \(#1\)\n[0-9a-f]{7,} feat: t \(#1\)\n/);
     assert.deepEqual(s.status().pr, { number: pull!.number, url: pull!.html_url });
-    assert.equal(s.list().filter((e) => e.type === "pr_created").length, 1);
+    assert.doesNotMatch(pull!.body, /実装中です/);
+    assert.deepEqual(github.requests(s.repo).map((r) => r.method), ["GET", "POST", "GET", "PATCH"]);
+    const order = s.list().flatMap((e) => (e.type === "pr_created" || e.type === "pushed" || e.type === "review_result" ? [e.type] : []));
+    assert.deepEqual(order, ["pushed", "pr_created", "review_result"], "レビューの前に開く");
     assert.deepEqual(s.log(), ["test: t (#1)|1", "feat: t (#1)|1"]);
     const files = (rev: string) => sh("git", ["show", "--name-only", "--format=", rev], s.workdir).split("\n");
     assert.deepEqual(files("HEAD~1"), ["t/new.sh"], "指示書への変更は戻す");
@@ -187,7 +190,7 @@ describe("実装のループ（偽の Claude と実際の Docker）", { skip: no
     const s = scenario([analysis, work("touch t1", "s", [blocker])]);
     await s.go(40);
     assert.deepEqual([s.status().phase, s.status().loop.current, s.log().length], ["test_impl", 1, 1]);
-    assert.deepEqual(github.requests(s.repo), [], "承認されなければ PR を作らない");
+    assert.deepEqual(github.requests(s.repo), [], "実装のコミットが無ければ PR を作らない");
     assert.deepEqual([s.remoteHead(), s.status().pushedSha], [s.head(), s.head()], "止まっても push する");
 
     s.script([work("true"), work("touch half", "s", [blocker])]);
@@ -201,6 +204,8 @@ describe("実装のループ（偽の Claude と実際の Docker）", { skip: no
     await s.go(40, answered);
     assert.equal(s.status().phase, "review");
     assert.deepEqual(loadFindings(s.req.outputDir)!.findings, [must], "指摘も残す");
+    assert.deepEqual([s.pulls().length, s.pulls()[0]!.draft, s.status().pr!.number], [1, true, s.pulls()[0]!.number], "承認の前でも Draft PR がある");
+    assert.match(s.pulls()[0]!.body, /^Closes #1\n\n実装中です/);
     s.clean();
   });
 
@@ -220,6 +225,7 @@ describe("実装のループ（偽の Claude と実際の Docker）", { skip: no
     const last = s.status().lastReview!;
     assert.deepEqual([last.verdict, last.openFindings], ["changes_requested", 1]);
     assert.match(last.summary, /だめ/);
+    assert.equal(s.pulls().length, 1, "テストが通らないまま止まっても、実装があれば Draft PR を開く");
     assert.equal(s.list().some((e) => e.type === "review_result"), false);
     assert.match(sh("git", ["log", "-1", "--format=%b"], s.workdir), /通らないまま/);
     assert.equal(loadFindings(s.req.outputDir)!.findings.length, 1, "コミットの無いブランチには、古い指摘を渡さない");
@@ -306,6 +312,16 @@ describe("実装のループ（偽の Claude と実際の Docker）", { skip: no
     const s = scenario([analysis, work("true"), work("true"), review()]);
     await s.go(30);
     assert.deepEqual([s.status().error!.code, github.requests(s.repo)], ["NO_CHANGES", []]);
+    s.clean();
+  });
+
+  it("途中の Draft PR を開けなくても実装を続け、承認の後に作る", async () => {
+    const s = scenario([analysis, work("touch t1"), work("touch app"), review()]);
+    github.fail("POST", s.repo, { status: 422, message: "Validation Failed" });
+    await s.go(0);
+    assert.match(s.events(), /途中の Draft PR を開けません/);
+    assert.deepEqual([s.pulls().length, s.status().pr!.number], [1, s.pulls()[0]!.number]);
+    assert.match(s.pulls()[0]!.body, /レビューの要約/);
     s.clean();
   });
 

@@ -3,7 +3,7 @@
 実装のループが終わった後、コミットを push し、承認されていれば Draft PR を作る部分の設計（#18）。
 ループは [impl-loop.md](impl-loop.md)、契約は [contract.md](contract.md)。
 
-> **状態: 設計は承認済み（2026-12-27）、未実装**。決定は [decisions.md](decisions.md) の D28、D29。
+> **状態: 設計は承認済み（2026-12-27）。CI の定義の保護と push は実装済み、PR の作成と承認後の再開は未実装**。決定は [decisions.md](decisions.md) の D28、D29。
 
 ## 要点
 1. **止まり方によらず push する**。PR を作るのは、レビューで承認されたときだけ

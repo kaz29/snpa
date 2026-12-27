@@ -49,7 +49,7 @@ const hasDocker = spawnSync("docker", ["version"], { stdio: "ignore" }).status =
 export const noDocker = !hasDocker && !process.env.CI ? "Docker がありません" : false;
 
 const keys: string[] = [];
-const caches: string[] = [];
+export const caches: string[] = [];
 export const ids = (key: string, what: "ps" | "volume" | "network") =>
   sh("docker", what === "ps" ? ["ps", "-aq", "--filter", `label=agent-sandbox.run=${key}`] : [what, "ls", "-q", "--filter", `label=agent-sandbox.run=${key}`]).split("\n").filter(Boolean);
 
@@ -94,7 +94,7 @@ export function prepareAnalysis(result: unknown, { code = 0, stack = {}, timeout
   commitAll(p.workdir);
   writeFileSync(join(p.workdir, "fake.json"), typeof result === "string" ? result : JSON.stringify(result));
   writeFileSync(join(p.workdir, "fake-code"), String(code));
-  const flow = containerFlow({ stacksDir: join(p.root, "stacks"), onLine: () => {}, prepareImage: async () => FAKE_IMAGE, claudeTimeoutMs: timeoutMs, commandTimeoutMs });
+  const flow = containerFlow({ stacksDir: join(p.root, "stacks"), onLine: () => {}, prepareImage: async () => FAKE_IMAGE, claudeTimeoutMs: timeoutMs, commandTimeoutMs, pushRetryMs: [0] });
   return {
     ...p,
     run: (signal?: AbortSignal, over: Partial<RunRequest> = {}) => executeRun({ ...p.req, ...over }, { flow, signal }),

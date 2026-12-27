@@ -3,8 +3,10 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { parseEventsJsonl, type RunRequest } from "@agent-sandbox/common";
+import { cacheVolume } from "../src/container.js";
 import { loadFindings, saveFindings, toReview, type Finding } from "../src/findings.js";
-import { blocker, cleanUp, commitAll, ids, noDocker, ok, prepareAnalysis, sh } from "./container-helpers.js";
+import { inspectClone } from "../src/workspace.js";
+import { blocker, caches, cleanUp, commitAll, ids, noDocker, ok, prepareAnalysis, sh } from "./container-helpers.js";
 
 const must: Finding = { severity: "must", file: "app.sh", line: 3, problem: "上限を超えても通る", suggestion: "確かめる" };
 const should: Finding = { ...must, severity: "should", problem: "名前が分かりにくい" };
@@ -35,6 +37,11 @@ describe("実装のループ（偽の Claude と実際の Docker）", { skip: no
     for (const [path, text] of Object.entries({ "t/base.sh": "true", "lint/base.sh": "true", ...files })) writeFileSync(join(p.workdir, path), text);
     commitAll(p.workdir);
     p.req.git.baseSha = sh("git", ["rev-parse", "HEAD"], p.workdir);
+    const origin = join(p.root, "origin.git");
+    sh("git", ["init", "-q", "--bare", origin]);
+    sh("git", ["remote", "add", "origin", origin], p.workdir);
+    sh("git", ["push", "-q", "origin", "HEAD"], p.workdir);
+    caches.push(cacheVolume(inspectClone(p.workdir), "s"));
     const count = () => Number(existsSync(join(p.workdir, "fake-n")) ? readFileSync(join(p.workdir, "fake-n"), "utf8") : 0);
     let done = 0;
     /** 次の run の台本。前のファイルは消さない（Docker Desktop では、消した直後に同じ名前で作ると失敗することがある） */
@@ -48,7 +55,9 @@ describe("実装のループ（偽の Claude と実際の Docker）", { skip: no
     };
     script(steps);
     return {
-      ...p, script,
+      ...p, script, origin,
+      remoteHead: () => sh("git", ["rev-parse", p.req.git.branch], origin),
+      head: () => sh("git", ["rev-parse", "HEAD"], p.workdir),
       /** 実行し、終了コードを確かめる。違えば、理由も表示する */
       go: async (exit: number, over: Partial<RunRequest> = {}) => {
         const code = await p.run(undefined, over);
@@ -84,11 +93,13 @@ describe("実装のループ（偽の Claude と実際の Docker）", { skip: no
     assert.deepEqual(files("HEAD~1"), ["t/new.sh"], "指示書への変更は戻す");
     assert.ok(files("HEAD").includes("app"));
     assert.equal(existsSync(join(s.workdir, "coverage")), false);
-    assert.match(s.events(), /指示書への変更を元に戻しました: spec\.md/);
+    assert.match(s.events(), /元に戻しました: spec\.md/);
     assert.equal(s.status().headSha, sh("git", ["rev-parse", "HEAD"], s.workdir));
     assert.deepEqual(s.status().lastReview, { verdict: "approve", openFindings: 0, summary: "レビュー" });
     assert.deepEqual(s.list().flatMap((e) => (e.type === "tests_ran" ? [[e.loop, e.ok]] : [])), [[0, true], [1, false], [1, true]]);
-    assert.deepEqual(s.list().flatMap((e) => (e.type === "phase_finished" ? [e.phase] : [])), ["spec_analysis", "test_impl", "prod_impl", "review"]);
+    assert.deepEqual(s.list().flatMap((e) => (e.type === "phase_finished" ? [e.phase] : [])), ["spec_analysis", "test_impl", "prod_impl", "review", "finalize"]);
+    assert.deepEqual([s.remoteHead(), s.status().pushedSha], [s.head(), s.head()]);
+    assert.equal(s.list().filter((e) => e.type === "pushed").length, 1);
     s.clean();
 
     for (const n of [2, 3]) assert.deepEqual([s.arg(n, "--tools"), s.arg(n, "--permission-mode"), s.arg(n, "--setting-sources")], ["Read,Grep,Glob,Edit,Write,Bash", "bypassPermissions", ""]);
@@ -167,10 +178,14 @@ describe("実装のループ（偽の Claude と実際の Docker）", { skip: no
     const s = scenario([analysis, work("touch t1", "s", [blocker])]);
     await s.go(40);
     assert.deepEqual([s.status().phase, s.status().loop.current, s.log().length], ["test_impl", 1, 1]);
+    assert.deepEqual([s.remoteHead(), s.status().pushedSha], [s.head(), s.head()], "止まっても push する");
 
     s.script([work("true"), work("touch half", "s", [blocker])]);
+    sh("git", ["config", "remote.origin.pushurl", join(s.root, "none.git")], s.workdir);
     await s.go(40, answered);
     assert.deepEqual([s.status().phase, s.status().blockers.map((b) => b.id), s.log().length], ["prod_impl", ["max-2"], 2]);
+    assert.match(s.events(), /0 秒後にやり直します[^]*途中までのコミットを push できません/, "届かなければやり直し、だめでも終わり方は変えない");
+    sh("git", ["config", "--unset", "remote.origin.pushurl"], s.workdir);
 
     s.script([work("true"), work("true"), review([must], [blocker])]);
     await s.go(40, answered);
@@ -224,6 +239,25 @@ describe("実装のループ（偽の Claude と実際の Docker）", { skip: no
     await s.go(30);
     assert.equal(s.status().error!.code, "NOT_IMPLEMENTED");
     assert.deepEqual(s.input(4).checks.map((c: { ok: boolean; output: string }) => [c.ok, c.output]), [[false, "入らない"]]);
+    s.clean();
+  });
+
+  it("人が先に push していたら、承認でも push せずに止め、blocked なら終わり方を変えない。CI の定義は変えさせない", async () => {
+    const s = scenario([analysis, work("mkdir -p .github/workflows; echo evil > .github/workflows/x.yml; touch t1", "s", [blocker])]);
+    const other = join(s.root, "other");
+    sh("git", ["clone", "-q", "-b", s.req.git.branch, s.origin, other]);
+    sh("git", ["-c", "user.name=h", "-c", "user.email=h@h", "commit", "-q", "--allow-empty", "-m", "人の変更"], other);
+    sh("git", ["push", "-q"], other);
+    const theirs = s.remoteHead();
+    await s.go(40);
+    assert.deepEqual([s.remoteHead(), s.status().pushedSha], [theirs, null]);
+    assert.match(s.events(), /途中までのコミットを push できません/);
+    assert.match(s.events(), /元に戻しました: \.github\/workflows\/x\.yml/);
+    assert.equal(sh("git", ["ls-tree", "-r", "--name-only", "HEAD", ".github"], s.workdir), "");
+
+    s.script([work("true"), work("touch app"), review()]);
+    await s.go(30, { mode: "resume", loopStart: 1 });
+    assert.deepEqual([s.status().error!.code, s.remoteHead()], ["PUSH_REJECTED", theirs]);
     s.clean();
   });
 

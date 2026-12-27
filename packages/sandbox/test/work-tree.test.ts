@@ -72,6 +72,44 @@ describe("WorkTree", () => {
     assert.equal(r.git("show", "--name-status", "--format=", "HEAD"), "A\tother/spec.md");
   });
 
+  it("CI の定義への追加・変更・削除は戻し、ほかの .github は変えられる", async () => {
+    const r = await repo({ ".github/workflows/ci.yml": "ci", ".github/actions/a/action.yml": "a" });
+    const tree = await r.open();
+    r.write(".github/workflows/ci.yml", "evil");
+    r.write(".github/workflows/new.yml", "evil");
+    rmSync(join(r.dir, ".github/actions"), { recursive: true });
+    r.write(".github/CODEOWNERS", "x");
+    assert.deepEqual((await tree.stage([])).sort(), [".github/actions/a/action.yml", ".github/workflows/ci.yml", ".github/workflows/new.yml"]);
+    await tree.commitStaged(info);
+    assert.equal(r.git("show", "--name-status", "--format=", "HEAD"), "A\t.github/CODEOWNERS");
+    assert.deepEqual([r.read(".github/workflows/ci.yml"), r.git("status", "--porcelain")], ["ci", ""]);
+    rmSync(join(r.dir, ".github"), { recursive: true });
+    r.write(".github", "ファイルに置き換え");
+    assert.equal((await tree.stage([])).length, 2);
+    assert.equal(r.read(".github/workflows/ci.yml"), "ci");
+  });
+
+  it("push: 新しいコミットだけを送り、hooks は動かさない。拒否と、届かない場合を分ける", async () => {
+    const r = await repo();
+    const tree = await r.open();
+    const { signal } = new AbortController();
+    await assert.rejects(tree.push("b", signal), failsWith("PUSH_REJECTED", /origin/));
+    const origin = join(r.root, "origin.git");
+    execFileSync("git", ["init", "-q", "--bare", origin]);
+    r.git("remote", "add", "origin", origin);
+    const mark = join(r.root, "ran");
+    writeFileSync(join(r.dir, ".git/hooks/pre-push"), `#!/bin/sh\ntouch '${mark}'\n`, { mode: 0o755 });
+    const sha = r.git("rev-parse", "HEAD");
+    assert.deepEqual(await tree.push("b", signal), { sha, pushed: true });
+    assert.deepEqual(await tree.push("b", signal), { sha, pushed: false });
+    assert.equal(existsSync(mark), false);
+    r.git("commit", "-q", "--amend", "-m", "分岐");
+    await assert.rejects(tree.push("b", signal), failsWith("PUSH_REJECTED", /rejected/));
+    assert.equal(execFileSync("git", ["rev-parse", "b"], { cwd: origin, encoding: "utf8" }).trim(), sha);
+    r.git("remote", "set-url", "origin", join(r.root, "none.git"));
+    await assert.rejects(tree.push("b", signal), failsWith("PUSH_FAILED"));
+  });
+
   it("指示書が未コミットか無視されていれば止める", async () => {
     const r = await repo();
     r.write("draft.md", "x");

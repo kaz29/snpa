@@ -212,7 +212,7 @@ export class ImplLoop {
   private async stage(): Promise<void> {
     await this.o.sandbox.restart();
     const reverted = await this.o.tree.stage(this.o.protect);
-    if (reverted.length > 0) this.o.warn(`指示書への変更を元に戻しました: ${reverted.join(", ")}`);
+    if (reverted.length > 0) this.o.warn(`変えられないファイル（指示書か CI の定義）を元に戻しました: ${reverted.join(", ")}`);
   }
 
   /** stage した内容でコマンドを実行する。コマンドが作ったものや書き換えは捨てる。 */

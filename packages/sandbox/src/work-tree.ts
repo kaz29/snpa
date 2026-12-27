@@ -13,10 +13,17 @@ export interface Ident {
   email: string;
 }
 
-const run = (cwd: string, args: string[], opts: { env?: NodeJS.ProcessEnv; input?: string } = {}) =>
+class GitError extends Error {
+  constructor(message: string, readonly stdout: string) {
+    super(message);
+  }
+}
+
+const run = (cwd: string, args: string[], opts: { env?: NodeJS.ProcessEnv; input?: string; signal?: AbortSignal; timeout?: number } = {}) =>
   new Promise<string>((done, reject) => {
-    const child = execFile("git", args, { cwd, env: opts.env, maxBuffer: 256 * 1024 * 1024 }, (e, stdout, stderr) => {
-      if (e) reject(new Error(`git ${args.find((a) => /^[a-z][a-z-]*$/.test(a))} に失敗しました: ${stderr.trim() || e.message}`));
+    const { env, signal, timeout } = opts;
+    const child = execFile("git", args, { cwd, env, signal, timeout, maxBuffer: 256 * 1024 * 1024 }, (e, stdout, stderr) => {
+      if (e) reject(new GitError(`git ${args.find((a) => /^[a-z][a-z-]*$/.test(a))} に失敗しました: ${stderr.trim() || e.message}`, stdout));
       else done(stdout);
     });
     child.stdin!.on("error", () => {}); // 読まずに終わった場合。理由は終了コードで分かる
@@ -48,6 +55,13 @@ export function findNestedGit(workdir: string): string | null {
   }
   return null;
 }
+
+/** 変えたまま push すると、変更後の CI がリポジトリの secrets を使って動く（D29） */
+const CI_DIRS = [".github/workflows", ".github/actions"];
+
+const PUSH_TIMEOUT_MS = 2 * 60_000;
+/** 残っていると、別のリポジトリを操作してしまう環境変数 */
+const REPO_ENV = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_NAMESPACE"];
 
 export type CommitPhase = "test_impl" | "prod_impl";
 const COMMIT_TYPE: Record<CommitPhase, string> = { test_impl: "test", prod_impl: "feat" };
@@ -129,16 +143,17 @@ export class WorkTree {
   }
 
   /**
-   * 今の内容をコミットの対象にする。protect（指示書）への変更は戻し、戻したファイルを返す。
+   * 今の内容をコミットの対象にする。protect（指示書）と CI の定義への変更は戻し、戻したファイルを返す。
    * テストの前に呼び、テストのコードによる書き換えがコミットに混ざらないようにする。
    */
   async stage(protect: string[]): Promise<string[]> {
     this.checkNested();
     await this.git(["add", "--all"]);
-    if (protect.length === 0) return [];
-    const changed = (await this.git(["diff", "--cached", "--name-only", "--no-renames", "-z", "HEAD", "--", ...protect])).split("\0").filter(Boolean);
-    if (changed.length > 0) await this.git(["checkout", "HEAD", "--", ...changed]);
-    return changed;
+    const changed = await this.nameStatus(["diff", "--cached", "HEAD", "--", ...protect, ...CI_DIRS]);
+    const paths = (added: boolean) => changed.filter((f) => (f.status === "A") === added).map((f) => f.path);
+    if (paths(true).length > 0) await this.git(["rm", "-fq", "--", ...paths(true)]);
+    if (paths(false).length > 0) await this.git(["checkout", "HEAD", "--", ...paths(false)]);
+    return changed.map((f) => f.path);
   }
 
   /** stage した後の変更（テストが作ったものなど）を捨てる。無視されるファイルと、keep（マウント先）は残す。 */
@@ -182,6 +197,31 @@ export class WorkTree {
   async commitDiff(sha: string, paths: string[], maxBytes: number): Promise<string> {
     this.checkNested();
     return clip(await this.git(["-c", "core.quotePath=false", "show", "--format=", ...DIFF_ARGS, sha, "--", ...paths]), maxBytes).text;
+  }
+
+  /**
+   * HEAD を origin の作業ブランチに push し、push した SHA を返す。push 済みなら sha だけを返す。force は使わない。
+   * 作業ツリーを読まないので、認証のためにホストの git の設定を使う。
+   */
+  async push(branch: string, signal: AbortSignal): Promise<{ sha: string; pushed: boolean }> {
+    const sha = (await this.git(["rev-parse", "HEAD"])).trim();
+    const remote = (await this.git(["for-each-ref", "--format=%(objectname)", `refs/remotes/origin/${branch}`])).trim();
+    if (remote === sha) return { sha, pushed: false };
+    if (!(await this.git(["remote"])).split("\n").includes("origin")) throw new RunFailure("PUSH_REJECTED", "push できません: origin がありません", false);
+    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !REPO_ENV.includes(k)));
+    const args = ["-c", "core.hooksPath=/dev/null", "-c", "push.gpgSign=false", "push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no", "origin", `HEAD:refs/heads/${branch}`];
+    try {
+      await run(this.workdir, args, { env: { ...env, GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" }, signal, timeout: PUSH_TIMEOUT_MS });
+    } catch (e) {
+      const { message, stdout } = e as GitError;
+      const refused = stdout.split("\n").find((l) => l.startsWith("!"));
+      // 権限が無いときは、参照ごとの結果が出る前に終わる
+      if (refused || /\b40[13]\b|Authentication failed|could not read Username|Permission .*denied/i.test(message)) {
+        throw new RunFailure("PUSH_REJECTED", `push を拒否されました。人が先に push していれば、取り込んでから再開してください: ${refused?.trim() ?? message}`, false);
+      }
+      throw new RunFailure("PUSH_FAILED", message, true);
+    }
+    return { sha, pushed: true };
   }
 
   private async nameStatus([command, ...args]: string[]): Promise<PhaseCommit["files"]> {

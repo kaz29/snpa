@@ -9,7 +9,7 @@ const INTERVAL = 60_000;
 /** 偽 CLI の clean は、run のディレクトリの clean.log に記録する。clean-fail があれば失敗する */
 function prepare() {
   const c = clock();
-  const s = setup({ sandbox: { ...setup().config.sandbox, cleanIntervalMs: INTERVAL } }, { now: c.now });
+  const s = setup({ sandbox: { cleanIntervalMs: INTERVAL } }, { now: c.now });
   const count = (n: number) => {
     const p = join(dirOf(s, n), "clean.log");
     return existsSync(p) ? readFileSync(p, "utf8").trim().split("\n").length : 0;

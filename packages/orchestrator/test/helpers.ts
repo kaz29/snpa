@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { OrchestratorEvent, RunRequest, readReceipts, readStops, writeReply, type Stop } from "@agent-sandbox/common";
+import { OrchestratorEvent, RunRequest, parseEventsJsonl, readReceipts, readStops, writeReply, type Stop } from "@agent-sandbox/common";
 import { Config } from "../src/orchestrator/config.js";
 import { GitOps } from "../src/orchestrator/git.js";
 import { Orchestrator } from "../src/orchestrator/orchestrator.js";
@@ -55,7 +55,8 @@ export class FlakyGit extends GitOps {
   }
 }
 
-export function setup(over: Record<string, unknown> = {}, opts: { now?: () => Date; repo?: Record<string, unknown> } = {}) {
+/** over は設定の上書き。sandbox は、書いた項目だけを変える */
+export function setup({ sandbox, ...over }: Record<string, unknown> & { sandbox?: Record<string, unknown> } = {}, opts: { now?: () => Date; repo?: Record<string, unknown> } = {}) {
   const root = mkdtempSync(join(tmpdir(), "orch-"));
   const remote = join(root, "remote.git");
   sh(root, "init", "--bare", "-b", "main", remote);
@@ -70,7 +71,7 @@ export function setup(over: Record<string, unknown> = {}, opts: { now?: () => Da
   const config = Config.parse({
     repo: { owner: "o", name: "r", cloneUrl: remote, ...opts.repo },
     runsRoot: join(root, "runs"),
-    sandbox: { cli: FAKE_CLI, stallTimeoutMs: 120_000, killGraceMs: 500, monitorIntervalMs: 50 },
+    sandbox: { cli: FAKE_CLI, stallTimeoutMs: 120_000, killGraceMs: 500, monitorIntervalMs: 50, ...sandbox },
     defaultStack: "node",
     retryBackoffMs: 10,
     maxRetries: 1,
@@ -110,7 +111,9 @@ export const clock = () => {
 export const dirOf = (s: Setup, n: number) => join(s.config.runsRoot, `issue-${n}`);
 export const stateOf = (s: Setup, n: number) => loadState(s.config.runsRoot, `issue-${n}`)!;
 export const requestOf = (s: Setup, n: number) => RunRequest.parse(JSON.parse(readFileSync(join(dirOf(s, n), "out", "request.json"), "utf8")));
-export const attemptsOf = (s: Setup, n: number) => Number(readFileSync(join(dirOf(s, n), "out", "attempt.txt"), "utf8"));
+/** sandbox を起動した回数 */
+export const attemptsOf = (s: Setup, n: number) =>
+  parseEventsJsonl(readFileSync(join(dirOf(s, n), "out", "events.jsonl"), "utf8")).events.filter((e) => e.type === "run_started").length;
 export const eventsOf = (s: Setup, n: number) =>
   readFileSync(join(dirOf(s, n), "orchestrator-events.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => OrchestratorEvent.parse(JSON.parse(l)));
 

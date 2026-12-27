@@ -61,7 +61,7 @@ async function serve(s: Setup) {
 
 describe("オーケストレーターの終了と再起動", { concurrency: true }, () => {
   it("shutdown は後始末の終わりを待ち、以後は起動しない", T, async () => {
-    const s = setup({ sandbox: { ...setup().config.sandbox, killGraceMs: 8_000 } });
+    const s = setup({ sandbox: { killGraceMs: 8_000 } });
     s.tracker.add({ number: 1, title: "[slow_stop]", body, labels: ["ai:ready"] });
     await s.orch.tick();
     await until(() => lifecycle(s, 1).length === 1, "start");

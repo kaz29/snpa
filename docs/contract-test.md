@@ -3,7 +3,7 @@
 オーケストレーターの e2e（`packages/orchestrator/test/e2e.test.ts`）を、偽 sandbox（`scripts/fake-sandbox.ts`）だけでなく実 CLI（`asbx`）でも通すための設計（#20）。M2 の受け入れ基準。
 契約は [contract.md](contract.md)、CLI は [cli-spec.md](cli-spec.md)。
 
-> **状態: 設計案（未実装）**。成り立つかは試作で確認済み（下記「試作で確かめたこと」）。
+> **状態: 実装中**（「実装の分け方」の PR 2 まで）。成り立つかは試作で確認済み（下記「試作で確かめたこと」）。
 
 ## 要点
 1. **本物の `bin/asbx.mjs` を、テスト用の口を足さずに動かす**。偽物にするのは Claude と GitHub API だけ
@@ -61,7 +61,7 @@ flowchart LR
 | `blocked` | 回答が無ければ `blocked` | 仕様分析が、`resolutions` が空なら不明点を返す |
 | `loop_blocked` | `loop.current` = 3 で `blocked` | ループ 1、2 は `must`、ループ 3 の `test_impl` で不明点を返す。回答があれば承認する |
 | `flaky` | 1 回目は再試行可の失敗 | 1 回目の起動だけ 529（混雑）を返す。回数は `HOME` に残す（run ごとの volume なので、再試行でも残る） |
-| `fatal10` | 終了コード 10、`retryable: false` | 401 を返す。実 CLI では**終了コードが 30** になる（下記） |
+| `fatal` | 終了コード 30、`retryable: false` | 401 を返す |
 | `crash` | 最終状態を書かずに落ちる | Claude が待ち続け、テストが CLI に **SIGKILL** を送る |
 | `loop_crash` | 3 周目、次は起動直後に落ちる | 1 回目はループ 3 に入ったとき、2 回目は `run_started` の直後に **SIGKILL** |
 | `stall`（無応答） | 何も書かずに居座る | Claude が待ち続け、テストが CLI に **SIGSTOP** を送る |
@@ -77,7 +77,7 @@ flowchart LR
 | テスト | 偽 sandbox | 実 CLI | 扱い |
 |---|---|---|---|
 | 指示書がリンクで外を指す（K9） | 指示書を読まないので `ai:blocked`。回答の反映でオーケストレーターが拒む | CLI が先に気づき、`SPEC_INVALID` で `ai:failed` | 期待するラベルと停止の種類を分ける。「外の内容が漏れず、変わらない」は両方で確かめる |
-| 終了コード 10 でも `retryable: false` なら再試行しない（K4） | 食い違いを作れる | 終了コードと `retryable` を必ずそろえるので、作れない | 「再試行しない失敗は 1 回で `ai:failed`」を両方で確かめる。食い違いの確認は偽 sandbox だけ |
+| 終了コード 10 でも `retryable: false` なら再試行しない（K4） | 食い違いを作れる | 終了コードと `retryable` を必ずそろえるので、作れない | 「再試行しない失敗は 1 回で `ai:failed`」（`fatal`）を両方で確かめる。食い違い（`fatal10`）は偽 sandbox だけの 1 件に分ける |
 
 `blocked_empty` のような契約違反も、実 CLI では作れない。**偽 sandbox は残す**。Docker 無しで速く動き、契約を守らない CLI への備えも確かめられる。
 
@@ -107,9 +107,9 @@ packages/orchestrator/test/
 ### 両方に足す確認
 各テストの終わりに、出力が契約どおりかを確かめる。偽 sandbox が契約からずれたときにも気づける。
 
-- `status.json` がスキーマに合い、終了していれば `state` と `exitCode` が対応している（`fatal10` を除く）
+- `status.json` がスキーマに合い、終了していれば `state` と `exitCode` が対応している
 - `events.jsonl` に不正な行が無く、`seq` が起動をまたいで連番になっている
-- `out/` に、渡したトークンの値が無い
+- `out/` に、渡したトークンの値が無い（トークンを使う実 CLI だけ）
 
 ### 実 CLI だけの確認
 `sandbox.cli` のもう 1 つの呼び出し `clean` を 1 件足す。issue を閉じると、オーケストレーター経由で run のコンテナと専用 volume が消え、共通キャッシュは残る。

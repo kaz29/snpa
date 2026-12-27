@@ -378,7 +378,7 @@ describe("e2e: 停止と回答（stops / replies / receipts）", { concurrency: 
     s.tracker.issues.get("19")!.title = "[flaky]";
     reply(s, 19, { instructions: "指示A" });
     await settle(s.orch);
-    assert.equal(attemptsOf(s, 19), 2);
+    assert.equal(attemptsOf(s, 19), 3, "最初の停止、[flaky] の失敗、再試行");
     assert.equal(requestOf(s, 19).instructions, "指示A");
 
     await stopped(s, 20, "cancelled");

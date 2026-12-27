@@ -1,6 +1,6 @@
 /**
  * テスト用の偽 agent.sandbox CLI。契約（request.json → status.json / events.jsonl / 終了コード）だけを実装する。
- * issue タイトルの [scenario] で挙動を切り替える: ok | loop | blocked | blocked_empty | cancelled | flaky | crash | fatal10 | stall | slow_stop | loop_blocked | loop_crash
+ * issue タイトルの [scenario] で挙動を切り替える: ok | loop | blocked | blocked_empty | cancelled | flaky | crash | fatal | fatal10 | stall | slow_stop | loop_blocked | loop_crash
  */
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -99,7 +99,12 @@ switch (scenario) {
     finishOk();
     break;
 
-  case "fatal10": // 終了コードは 10 だが、status は再試行不可
+  case "fatal": // 再試行しない失敗
+    writeStatus({ state: "failed", exitCode: EXIT_CODES.failed_fatal, error: { code: "BAD_CONFIG", message: "設定が不正", retryable: false } });
+    process.exit(EXIT_CODES.failed_fatal);
+    break;
+
+  case "fatal10": // 契約違反: 終了コードは 10 だが、status は再試行不可
     writeStatus({ state: "failed", exitCode: EXIT_CODES.failed_retryable, error: { code: "BAD_CONFIG", message: "設定が不正", retryable: false } });
     process.exit(EXIT_CODES.failed_retryable);
     break;

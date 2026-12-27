@@ -19,6 +19,7 @@ RUN printf '%s\\n' '#!/bin/sh' 'n=$(($(cat /work/fake-n 2>/dev/null || echo 0) +
 // 本物の認証情報をテストのコンテナに渡さない
 delete process.env.ANTHROPIC_API_KEY;
 process.env.CLAUDE_CODE_OAUTH_TOKEN = "dummy-token-for-test";
+process.env.GITHUB_TOKEN = "dummy-github-token-for-test";
 for (const who of ["AUTHOR", "COMMITTER"]) Object.assign(process.env, { [`GIT_${who}_NAME`]: "t", [`GIT_${who}_EMAIL`]: "t@t" });
 export const sh = (cmd: string, args: string[], cwd?: string) => execFileSync(cmd, args, { cwd, encoding: "utf8" }).trim();
 /** 指示書はコミット済みで、偽の Claude が使うファイルは無視される状態にする */
@@ -39,6 +40,7 @@ export function clone(origin?: string) {
   const req = RunRequest.parse({
     schemaVersion: 1, runId: "issue-1", issue: { id: "1", title: "t" }, specPath: "spec.md", stack: "s", maxLoops: 3,
     outputDir: join(root, "out"), workdir, git: { branch: "ai/issue-1", baseSha: sh("git", ["rev-parse", "HEAD"], workdir) },
+    github: { owner: "o", repo: "r", apiBase: "http://127.0.0.1:1" }, // つながらない
   });
   return { root, workdir, req };
 }

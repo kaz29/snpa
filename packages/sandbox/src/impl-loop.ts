@@ -83,7 +83,7 @@ export class ImplLoop {
   }
 
   /** レビューで承認されるか、ループの上限か、不明点で止まるまで繰り返す。 */
-  async run(): Promise<{ state: "approved" } | Exclude<Outcome, { state: "succeeded" }>> {
+  async run(): Promise<{ state: "approved"; review: Findings } | Exclude<Outcome, { state: "succeeded" }>> {
     const { ctx } = this.o;
     const { loopStart, maxLoops, resolutions } = ctx.req;
     const blocked = (blockers: Blocker[]) => ({ state: "blocked" as const, blockers: renameAnswered(blockers, resolutions) });
@@ -100,7 +100,7 @@ export class ImplLoop {
       }
       const review = await ctx.phase("review", () => this.review(loop, loop === 1 && tests.checks.every((c) => c.ok)));
       if (review.blockers.length > 0) return blocked(review.blockers);
-      if (review.approved) return { state: "approved" };
+      if (review.approved) return { state: "approved", review: this.previous! };
     }
     return { state: "loop_exceeded" };
   }

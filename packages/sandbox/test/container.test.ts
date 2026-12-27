@@ -341,6 +341,8 @@ describe("Sandbox（実際の Docker）", { skip: noDocker }, () => {
       process.env.CLAUDE_CODE_OAUTH_TOKEN = token;
     }
     assert.equal(readStatus(p.req.outputDir)!.error!.code, "AUTH_MISSING");
+    assert.equal(await executeRun({ ...p.req, github: undefined }, { flow: p.flow }), 30);
+    assert.equal(readStatus(p.req.outputDir)!.error!.code, "GITHUB_NOT_CONFIGURED");
     assert.deepEqual(ids(p.key, "volume"), []);
   });
 

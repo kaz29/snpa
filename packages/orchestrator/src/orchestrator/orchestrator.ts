@@ -454,6 +454,7 @@ export class Orchestrator {
           outputDir: outDir(this.cfg.runsRoot, runId),
           workdir: workDir(this.cfg.runsRoot, runId),
           git: { baseBranch: this.cfg.repo.baseBranch, branch: state.branch, baseSha: state.baseSha },
+          github: { owner: this.cfg.repo.owner, repo: this.cfg.repo.name, apiBase: this.cfg.repo.apiBase },
           resolutions: state.resolutions,
           instructions: state.instructions,
         }),

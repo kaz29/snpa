@@ -35,6 +35,7 @@
 | `git.branch` | string | 作業ブランチ（例 `ai/issue-123`）。オーケストレーターが作成済み |
 | `git.baseSha` | SHA | 作成時点の base。resume 時のずれ検知用 |
 | `git.draftPr` | bool（既定 `true`） | |
+| `github` | `{ owner, repo, apiBase }`（任意） | PR を作るリポジトリ。`apiBase` の既定は `https://api.github.com`。無ければ CLI は `GITHUB_NOT_CONFIGURED` で始める前に止める。トークンはここに書かず、環境変数 `GITHUB_TOKEN` で渡す |
 | `resolutions[]` | `Resolution` | 承認済みのブロッカー解消（累積）。`{ blockerId, answer, approvedBy, specCommit? }` |
 | `instructions` | string（任意） | 人が再開時に付けた進め方の指示。回答の `instructions` を、次の停止・仕切り直し・終了まで起動のたびに渡す（[human-loop.md](human-loop.md)） |
 

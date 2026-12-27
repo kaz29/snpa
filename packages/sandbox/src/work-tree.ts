@@ -169,7 +169,7 @@ export class WorkTree {
     this.checkNested();
     if (!(await this.git(["diff", "--cached", "--name-only", "HEAD"]))) return null;
     await this.git(["commit", "--quiet", "--no-verify", "--cleanup=whitespace", "-F", "-"], commitMessage(info));
-    return (await this.git(["rev-parse", "HEAD"])).trim();
+    return this.head();
   }
 
   /** base より後に CLI が作ったコミットを、古い順に返す。 */
@@ -199,12 +199,21 @@ export class WorkTree {
     return clip(await this.git(["-c", "core.quotePath=false", "show", "--format=", ...DIFF_ARGS, sha, "--", ...paths]), maxBytes).text;
   }
 
+  async head(): Promise<string> {
+    return (await this.git(["rev-parse", "HEAD"])).trim();
+  }
+
+  /** base より後のコミットの一覧。取り込んだ他のブランチのコミットは、個別には出さない。 */
+  commitList(base: string): Promise<string> {
+    return this.git(["log", "--reverse", "--first-parent", "--format=%h %s", `${base}..HEAD`]);
+  }
+
   /**
    * HEAD を origin の作業ブランチに push し、push した SHA を返す。push 済みなら sha だけを返す。force は使わない。
    * 作業ツリーを読まないので、認証のためにホストの git の設定を使う。
    */
   async push(branch: string, signal: AbortSignal): Promise<{ sha: string; pushed: boolean }> {
-    const sha = (await this.git(["rev-parse", "HEAD"])).trim();
+    const sha = await this.head();
     const remote = (await this.git(["for-each-ref", "--format=%(objectname)", `refs/remotes/origin/${branch}`])).trim();
     if (remote === sha) return { sha, pushed: false };
     if (!(await this.git(["remote"])).split("\n").includes("origin")) throw new RunFailure("PUSH_REJECTED", "push できません: origin がありません", false);

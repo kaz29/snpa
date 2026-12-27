@@ -3,7 +3,7 @@
 仕様分析の後、テスト → 実装 → レビューを繰り返す部分の設計（#17）。
 CLI 全体は [cli-spec.md](cli-spec.md)、コンテナと認証情報の守り方は [container.md](container.md)。
 
-> **状態: 実装済み（#17）。PR の作成（#18）は未実装**。決定は [decisions.md](decisions.md) の D25〜D27。本物の Claude での確認は、下記「本物の Claude での確認」。
+> **状態: 実装済み（#17）**。決定は [decisions.md](decisions.md) の D25〜D27。本物の Claude での確認は、下記「本物の Claude での確認」。
 
 ## 要点
 1. **Claude にコマンドの実行も許し、本物の認証情報は作業用コンテナに入れない**。中継用のコンテナが、API に送るときだけ本物に差し替える
@@ -34,7 +34,7 @@ flowchart TD
 ```
 
 - `loopStart` が 0 ならループ 1 から、1 以上ならそのループの test_impl からやり直す
-- PR の作成（#18）ができるまで、承認されたら push した後に `NOT_IMPLEMENTED`（30）で終わる
+- 承認されたら、push して Draft PR を作る（[finalize.md](finalize.md)）
 
 ## 認証情報の中継
 

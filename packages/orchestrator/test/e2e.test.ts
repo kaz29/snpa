@@ -35,6 +35,7 @@ describe("orchestrator e2e（実git・実プロセス・偽sandbox）", () => {
     const req = JSON.parse(readFileSync(join(s.config.runsRoot, "issue-14", "out", "request.json"), "utf8"));
     assert.equal(req.git.baseBranch, "develop");
     assert.equal(req.git.baseSha, developSha);
+    assert.deepEqual(req.github, { owner: "o", repo: "r", apiBase: "https://api.github.com" });
     assert.equal(s.remoteFile("ai/issue-14", "develop-only.txt"), "develop\n");
     assert.throws(() => s.remoteFile("main", "develop-only.txt"));
   });

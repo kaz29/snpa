@@ -28,5 +28,6 @@ pnpm --filter @agent-sandbox/orchestrator reply ./runs issue-12 abort           
 ## 構成
 - `src/orchestrator/` 本体（状態遷移、再試行、stall 検知、停止の記録と回答による再開）
 - `src/adapters/` GitHub Issues（REST）、外部コマンド型の提案 AI
+- `src/proposer/` 回答案を作るコマンド（`claude.ts` / `copilot.ts`）
 - `scripts/reply.ts` 停止の表示と回答の書き込み
 - `scripts/fake-sandbox.ts` 契約だけを実装した偽 CLI（e2e テスト用）

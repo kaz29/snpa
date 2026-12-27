@@ -6,6 +6,7 @@
   "scripts": {
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
+    "test:real": "pnpm --filter @agent-sandbox/orchestrator test:real",
     "gen:jsonschema": "pnpm --filter @agent-sandbox/common gen:jsonschema"
   },
   "devDependencies": {

@@ -13,7 +13,7 @@ agent-sandbox（GitHub Issues を起点に、Docker サンドボックス内の 
 | [container.md](container.md) | コンテナ実行と、依存パッケージの置き場所（図と具体例） | 実装済み（フェーズの実行を除く） |
 | [impl-loop.md](impl-loop.md) | 実装のループ（テスト → 実装 → レビュー）。認証情報の中継、権限、コミット、判定 | 実装済み（#17） |
 | [finalize.md](finalize.md) | push と Draft PR の作成、CI の定義の保護 | 実装済み（#18） |
-| [contract-test.md](contract-test.md) | 契約適合テスト。オーケストレーターの e2e を実 CLI で通す | **実装中**（#20） |
+| [contract-test.md](contract-test.md) | 契約適合テスト。オーケストレーターの e2e を実 CLI で通す | 実装済み（#20） |
 | [decisions.md](decisions.md) | 決定済みの方針とその理由 | — |
 | [roadmap.md](roadmap.md) | 未決事項・既知の課題・残作業 | 作業の起点 |
 
@@ -21,5 +21,5 @@ agent-sandbox（GitHub Issues を起点に、Docker サンドボックス内の 
 
 ## 開発の前提
 - Node.js ≥ 22 + TypeScript、pnpm monorepo。Python は使わない。
-- 変更後は `pnpm typecheck && pnpm test` を通す。
+- 変更後は `pnpm typecheck && pnpm test` を通す。sandbox との境界や sandbox CLI を変えたら、`pnpm test:real` も通す（Docker が必要。CI では毎回動く）。
 - 契約（`packages/common/src/schema.ts`）を変えたら `pnpm gen:jsonschema` で `packages/common/jsonschema/` を再生成し、[contract.md](contract.md) を更新する。

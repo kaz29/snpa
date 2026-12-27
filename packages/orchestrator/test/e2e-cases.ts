@@ -3,21 +3,25 @@ import { existsSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { readStatus } from "@agent-sandbox/common";
 import { describe, it } from "node:test";
-import { T, attemptsOf, body, closings, dirOf, lastStop, receiptOf, reply, requestOf, settle, sh, sleep, stateOf, type Setup } from "./helpers.js";
+import { attemptsOf, body, closings, dirOf, lastStop, receiptOf, reply, requestOf, settle, sh, sleep, stateOf, type Setup } from "./helpers.js";
 import { assertContract, type E2eTarget } from "./targets.js";
 
 /** 相手（偽 sandbox か実 CLI）によらず成り立つ e2e。相手に固有のことは、それぞれのテストに書く */
-export const defineE2e = (target: E2eTarget) => describe(`orchestrator e2e（実git・実プロセス・${target.name}）`, () => {
+export const defineE2e = (target: E2eTarget) => describe(`orchestrator e2e（実git・実プロセス・${target.name}）`, { concurrency: target.concurrency }, () => {
   /** テストが終わったら、sandbox の出力が契約どおりかも確かめる */
   const test = (name: string, body: (setup: E2eTarget["setup"]) => Promise<void>) =>
-    it(name, T, async () => {
+    it(name, { timeout: target.timeoutMs }, async () => {
       const made: Setup[] = [];
-      await body((...args) => {
-        const s = target.setup(...args);
-        made.push(s);
-        return s;
-      });
-      made.forEach(assertContract);
+      try {
+        await body((...args) => {
+          const s = target.setup(...args);
+          made.push(s);
+          return s;
+        });
+        for (const s of made) assertContract(s, target.secrets);
+      } finally {
+        made.forEach((s) => target.teardown(s));
+      }
     });
 
   test("正常系: ready → 実行 → PR完了で ai:review", async (setup) => {
@@ -50,7 +54,7 @@ export const defineE2e = (target: E2eTarget) => describe(`orchestrator e2e（実
     const req = JSON.parse(readFileSync(join(s.config.runsRoot, "issue-14", "out", "request.json"), "utf8"));
     assert.equal(req.git.baseBranch, "develop");
     assert.equal(req.git.baseSha, developSha);
-    assert.deepEqual(req.github, { owner: "o", repo: "r", apiBase: s.config.repo.apiBase });
+    assert.deepEqual(req.github, { owner: "o", repo: s.config.repo.name, apiBase: s.config.repo.apiBase });
     assert.equal(s.remoteFile("ai/issue-14", "develop-only.txt"), "develop\n");
     assert.throws(() => s.remoteFile("main", "develop-only.txt"));
   });
@@ -62,7 +66,7 @@ export const defineE2e = (target: E2eTarget) => describe(`orchestrator e2e（実
     assert.deepEqual(s.tracker.labelsOf("2"), ["ai:loop-exceeded"]);
     assert.equal(lastStop(s, 2).kind, "loop_exceeded");
     assert.match(lastStop(s, 2).message, /上限（5回）/);
-    assert.equal(lastStop(s, 2).lastReview?.summary, "指摘が解消しない");
+    assert.match(lastStop(s, 2).lastReview!.summary, /指摘が解消しない/);
   });
 
   test("ready の付け直しは、ループを最初から数え直して再開する（#3）", async (setup) => {
@@ -157,7 +161,7 @@ export const defineE2e = (target: E2eTarget) => describe(`orchestrator e2e（実
   test("無応答は強制終了され、再試行上限で ai:failed", async (setup) => {
     const s = setup({
       maxRetries: 0,
-      sandbox: { stallTimeoutMs: 1_500, killGraceMs: 300 },
+      sandbox: { stallTimeoutMs: target.stallTimeoutMs, killGraceMs: 300 },
     });
     s.tracker.add({ number: 6, title: "[stall]", body, labels: ["ai:ready"] });
     await settle(s.orch);
@@ -214,11 +218,17 @@ export const defineE2e = (target: E2eTarget) => describe(`orchestrator e2e（実
 
     s.tracker.add({ number: 22, title: "[blocked]", body: "spec: docs/spec/link.md\n", labels: ["ai:ready"] });
     await settle(s.orch);
-    assert.deepEqual(s.tracker.labelsOf("22"), ["ai:blocked"]);
-    const replyId = reply(s, 22);
-    await settle(s.orch);
-    assert.match(receiptOf(s, 22, replyId)!.reason!, /リポジトリの外.*指しているため/);
-    assert.deepEqual(closings(s, 22), [null], "停止は未解決のまま残る");
+    if (target.readsSpec) {
+      // sandbox が先に気づく
+      assert.deepEqual(s.tracker.labelsOf("22"), ["ai:failed"]);
+      assert.match(lastStop(s, 22).message, /workdir の外を指しています/);
+    } else {
+      assert.deepEqual(s.tracker.labelsOf("22"), ["ai:blocked"]);
+      const replyId = reply(s, 22);
+      await settle(s.orch);
+      assert.match(receiptOf(s, 22, replyId)!.reason!, /リポジトリの外.*指しているため/);
+      assert.deepEqual(closings(s, 22), [null], "停止は未解決のまま残る");
+    }
     assert.equal(s.proposer.calls, 0, "外のファイルを提案 AI に渡さない");
     for (const c of s.tracker.comments.get("22") ?? []) assert.doesNotMatch(c.body, /TOP SECRET/);
     assert.equal(readFileSync(secret, "utf8"), "TOP SECRET\n");
@@ -271,8 +281,8 @@ export const defineE2e = (target: E2eTarget) => describe(`orchestrator e2e（実
 
   test("再起動復旧: 実行中に落ちても state.json から再開する", async (setup) => {
     const s = setup();
-    const issue = s.tracker.add({ number: 20, title: "[stall]", body, labels: ["ai:ready"] });
-    await s.orch.tick(); // stall で起動
+    const issue = s.tracker.add({ number: 20, title: "[hang]", body, labels: ["ai:ready"] });
+    await s.orch.tick(); // 終わらないまま動き続ける
     while (!existsSync(join(s.config.runsRoot, "issue-20", "out", "status.json"))) await sleep(50);
     s.orch.shutdown(); // 落ちた想定（子プロセスを止める）
     while (s.orch.runningCount > 0) {

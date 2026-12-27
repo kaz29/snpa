@@ -88,7 +88,7 @@ export function setup({ sandbox, ...over }: Record<string, unknown> & { sandbox?
 }
 
 /** 静かになるまで tick を回す */
-export async function settle(orch: Orchestrator, timeoutMs = 40_000) {
+export async function settle(orch: Orchestrator, timeoutMs = 80_000) {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     const n = await orch.tick();

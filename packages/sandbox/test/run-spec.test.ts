@@ -359,6 +359,8 @@ describe("run --spec（偽の Claude と実際の Docker）", { skip: noDocker }
     assert.deepEqual([pull!.title, pull!.draft, pull!.base, pull!.head.ref], ["ページング", true, "main", `ai/${RUN_ID}`]);
     assert.doesNotMatch(pull!.body, /Closes/);
     assert.deepEqual(run.log(), ["docs(spec): ページング", "docs(spec): ページング", "test: ページング", "feat: ページング"]);
+    assert.equal(second.output.match(/^\d\d:\d\d:\d\d  test: (成功|失敗)/gm)?.length, 3, "始める前、テストの後、実装の後。1 回につき 1 行");
+    assert.doesNotMatch(second.output, /  テスト: /);
     assert.match(second.output, /PR を作りました: https[^]*PR         https/);
 
     s.put(SPEC, "# ページング\n上限は 100\n");

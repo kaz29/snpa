@@ -119,13 +119,12 @@ function eventText(e: RunEvent): string | null {
   switch (e.type) {
     case "phase_started": return `${PHASE[e.phase]}を始めます${e.loop > 0 ? `（ループ ${e.loop}）` : ""}`;
     case "phase_finished": return `${PHASE[e.phase]}が${e.ok ? "終わりました" : "失敗しました"}（${duration(e.durationMs)}）`;
-    case "tests_ran": return `テスト: ${e.ok ? "成功" : "失敗"}`;
     case "review_result": return `レビュー: ${e.verdict === "approve" ? "承認" : `必ず直す指摘が ${e.openFindings} 件`}`;
     case "pushed": return `push しました: ${e.branch}（${e.sha.slice(0, 7)}）`;
     case "pr_created": return `PR を作りました: ${e.url}`;
     case "spec_commit": return `指示書をコミットしました: ${e.files.join(", ")}（${e.sha.slice(0, 7)}）`;
     case "log": return e.level === "warn" ? `警告: ${e.message}` : e.level === "info" ? e.message : null;
-    default: return null; // 始まりと終わりは、別に表示する
+    default: return null; // run の始まりと終わりは別に表示する。テストの結果は、コマンドの入った log で出る
   }
 }
 

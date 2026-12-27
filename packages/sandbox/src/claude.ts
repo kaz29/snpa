@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { AuthEnv } from "./auth.js";
-import type { Sandbox } from "./container.js";
+import { SHELL, type Sandbox } from "./container.js";
 import { RunFailure } from "./flow.js";
 import { claudeEnv } from "./proxy.js";
 
@@ -81,7 +81,7 @@ export async function askClaude<T>(sandbox: Sandbox, req: ClaudeRequest<T>): Pro
   const timeout = AbortSignal.timeout(req.timeoutMs);
   let r;
   try {
-    r = await sandbox.execFile(["sh", "-c", LAUNCH, "claude", ...args], {
+    r = await sandbox.execFile([SHELL, "-c", LAUNCH, "claude", ...args], {
       env: { ...claudeEnv(req.auth), ...ACCESS[req.access].env },
       input: req.input,
       signal: AbortSignal.any([req.signal, timeout]),

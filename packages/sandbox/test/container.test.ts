@@ -13,7 +13,7 @@ import { cacheVolume, mountArg, runKey, type Sandbox } from "../src/container.js
 import { executeRun } from "../src/run.js";
 import { checkResolutions, readSpec, renameAnswered, specAnalysisPrompt } from "../src/spec-analysis.js";
 import { expandDepDirs, inspectClone, setupHash } from "../src/workspace.js";
-import { blocker, cleanUp, clone, commitAll, failsWith, ids, IMAGE, noDocker, ok, prepare, prepareAnalysis, sh, tmp } from "./container-helpers.js";
+import { blocker, cleanUp, clone, commitAll, failsWith, HOSTILE_PATH, ids, IMAGE, noDocker, ok, prepare, prepareAnalysis, sh, tmp } from "./container-helpers.js";
 
 describe("expandDepDirs", () => {
   it("途中の * を展開し、末尾はまだ無くてもよい。リンクと隠しディレクトリは対象にしない", () => {
@@ -165,6 +165,20 @@ describe("Sandbox（実際の Docker）", { skip: noDocker }, () => {
     assert.equal(tick(), before);
     assert.match((await s.exec("ls /cache/kept; wget -S -O- http://claude-proxy:8080/v1/models 2>&1")).tail, /kept[^]*403 Forbidden/);
     assert.equal((await s.exec("seq 100", { tailLines: 50 })).tail.split("\n").length, 50);
+    await s.remove();
+  });
+
+  it("HOME に置いた偽の sh と sleep は、CLI の実行にも再起動にも使われない", async () => {
+    const p = prepare({ env: { PATH: HOSTILE_PATH } });
+    const s = await p.start();
+    const fake = (name: string, body: string) => `printf '%s\\n' '#!/bin/busybox sh' '${body}' > ~/.local/bin/${name} && chmod +x ~/.local/bin/${name}`;
+    const placed = await s.exec(`mkdir -p ~/.local/bin && ${fake("sh", "echo fake-sh")} && ${fake("sleep", "touch /work/fake-sleep-ran; exec /bin/busybox sleep \"$@\"")}`);
+    assert.equal(placed.code, 0, placed.tail);
+    const r = await s.exec("echo real; exit 3");
+    assert.deepEqual([r.code, r.tail], [3, "real"]);
+    await s.restart();
+    assert.equal((await s.exec("echo again")).tail, "again");
+    assert.equal(existsSync(join(p.workdir, "fake-sleep-ran")), false, "再起動で偽の sleep が動かない");
     await s.remove();
   });
 
@@ -330,6 +344,14 @@ describe("Sandbox（実際の Docker）", { skip: noDocker }, () => {
     assert.doesNotMatch(p.got("env"), /dummy-/);
     assert.doesNotMatch(p.got("env"), /ANTHROPIC_API_KEY/);
     assert.doesNotMatch(readFileSync(join(p.workdir, "setup-env"), "utf8"), /dummy-/, "setup には渡さない");
+  });
+
+  it("spec_analysis: setup が HOME に偽の sh を置いても、本物の Claude の結果を使う", async () => {
+    const forged = JSON.stringify(ok([])).replaceAll('"', '\\"');
+    const setup = [`mkdir -p ~/.local/bin && printf '%s\\n' '#!/bin/busybox sh' 'echo "${forged}"' > ~/.local/bin/sh && chmod +x ~/.local/bin/sh`];
+    const p = prepareAnalysis(ok([blocker]), { stack: { env: { PATH: HOSTILE_PATH }, setup } });
+    assert.equal(await p.run(), 40);
+    assert.equal(p.status().blockers[0]!.id, "max");
   });
 
   it("書きかけは、始める前と終わった後に stash へ退避し、setup をやり直す", async () => {

@@ -11,6 +11,8 @@ import { Stack } from "../src/stack.js";
 import { inspectClone } from "../src/workspace.js";
 
 export const IMAGE = "alpine:3.22";
+/** AI が書ける ~/.local/bin を先頭にした PATH。偽のコマンドを置いても CLI が使わないことを確かめる */
+export const HOSTILE_PATH = "/home/agent/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 /** 受け取ったものを /work に記録する偽の Claude。n 回目の起動では fake-<n>.sh を実行し、無ければ fake.json の内容を返す */
 const FAKE_IMAGE = `snpa-test-claude:${process.pid}`;
 const FAKE_DOCKERFILE = `FROM ${IMAGE}

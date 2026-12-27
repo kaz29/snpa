@@ -21,6 +21,9 @@ const LABEL = "snpa";
 export const RUN_LABEL = `${LABEL}.run`;
 /** setup が成功したときのハッシュ。コンテナから書き換えられないよう、マウントしない outputDir に置く */
 const SETUP_HASH_FILE = "setup-hash";
+/** 絶対パスで起動する。名前だけだと PATH で探され、AI が HOME に置いた偽物が動いて、テストの合否や再起動を偽れる（docs/container.md「CLI が起動するコマンド」） */
+export const SHELL = "/bin/sh";
+const SLEEP = "/bin/sleep";
 /** 作業用コンテナのネットワーク。外に出られず、ホスト側のアドレスも持たない */
 const ISOLATED = ["--internal", ...["ipv4", "ipv6"].flatMap((v) => ["-o", `com.docker.network.bridge.gateway_mode_${v}=isolated`])];
 /** 1 回のコマンドと、1 回の run で知らせる、断った宛先の数の上限。宛先は AI が決められる */
@@ -169,7 +172,7 @@ export class Sandbox {
           "--user", `${uid}:${gid}`, "--workdir", WORK, "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
           ...mounts.flatMap((m) => ["--mount", mountArg(m)]),
           ...envArgs(env),
-          "--entrypoint", "sleep", image, "infinity",
+          "--entrypoint", SLEEP, image, "infinity",
         ]),
       ]);
       signal.throwIfAborted();
@@ -192,7 +195,7 @@ export class Sandbox {
   async exec(command: string, { env, ...limits }: ExecOptions = {}): Promise<ExecResult> {
     this.services.touch();
     this.recentlyDenied.clear();
-    const r = await docker(["exec", ...envArgs(env), this.name, "sh", "-c", command], { signal: this.opts.signal, onLine: this.opts.onLine, ...limits });
+    const r = await docker(["exec", ...envArgs(env), this.name, SHELL, "-c", command], { signal: this.opts.signal, onLine: this.opts.onLine, ...limits });
     if (r.code === 0 && !r.timedOut) return r;
     await sleep(200); // 断った記録は別のコンテナから届くので、少し待つ
     return this.recentlyDenied.size === 0 ? r : { ...r, tail: `${r.tail}\n${deniedMessage([...this.recentlyDenied])}` };

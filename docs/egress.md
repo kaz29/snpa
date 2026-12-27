@@ -78,6 +78,7 @@ flowchart LR
 
 ## 残るリスク
 - **許可した宛先を通した持ち出しは防げない**。たとえば npm のレジストリには、攻撃者のトークンでパッケージを公開する形でコードを送れる。宛先は必要な分だけにする
+- `php-composer` では、パッケージの本体が GitHub にあるので `api.github.com` と `codeload.github.com` を許可している。任意の公開リポジトリの内容を取得できる
 - 出口が見るのは `CONNECT` の名前だけ。同じ CDN にある別のサイトに、許可した名前を使ってつなげる場合がある
 - 中継を通して、Claude の API にはコードが送られる（もともとの使い方）
 - 社内のレジストリなど、LAN にある宛先は許可できない
@@ -93,5 +94,6 @@ flowchart LR
 | 許可していない宛先への curl、git、Node.js の `fetch` | 断られ、宛先が記録される |
 | Claude CLI 2.1.358 から、中継を通した本物の API | 届く（仮のトークンなので 401） |
 | 本物の Claude（`claude-sonnet-5-6`）と GitHub での `snpa run --spec`。npm パッケージを 1 つ追加する指示書 | 約 54 秒で Draft PR まで成功。断られた通信は 0 件。API 料金に換算して約 $0.15 |
+| 本物の Claude（`claude-sonnet-5-6`）と GitHub での `snpa run --spec --stack php-composer`。Composer のパッケージを 1 つ追加する指示書 | 約 1 分で Draft PR まで成功。断られた通信は 0 件。API 料金に換算して約 $0.26 |
 
-本物での run には、`stacks/node-pnpm` をもとに、`package.json` の無いリポジトリから始められるようにした一時的なスタックを使った。許可した宛先は `registry.npmjs.org` だけ。Linux では、CI のテストが通ることを確かめた（偽の Claude を使用）。
+npm の run には、`stacks/node-pnpm` をもとに、`package.json` の無いリポジトリから始められるようにした一時的なスタックを使った。許可した宛先は `registry.npmjs.org` だけ。Linux では、CI のテストが通ることを確かめた（偽の Claude を使用）。

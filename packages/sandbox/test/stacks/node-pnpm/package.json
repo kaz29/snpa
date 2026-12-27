@@ -1,0 +1,1 @@
+{ "name": "sample", "version": "1.0.0", "private": true, "packageManager": "pnpm@10.28.0", "scripts": { "test": "node --test", "lint": "node --check index.test.js" }, "dependencies": { "is-number": "7.0.0" } }

@@ -42,7 +42,7 @@ flowchart LR
 |---|---|---|---|
 | common | `packages/common` | 契約スキーマ（zod）、JSON Schema、I/O ヘルパ、フィクスチャ | 実装済み |
 | orchestrator | `packages/orchestrator` | Issue のポーリング、workspace/ブランチ準備、sandbox 起動・監視、結果に応じたラベル遷移、停止の記録と回答による再開 | 実装済み |
-| sandbox CLI | `packages/sandbox` | 1 issue 分の開発フロー実行（コンテナ内 Claude）、push・PR 作成 | `run --request` の基盤、コンテナの用意と片付け、`stacks`、`doctor` だけ実装済み（[cli-spec.md](cli-spec.md)） |
+| sandbox CLI | `packages/sandbox` | 1 issue 分の開発フロー実行（コンテナ内 Claude）、push・PR 作成 | `run --request` の基盤、コンテナの用意と片付け、`stacks`、`status`、`doctor` だけ実装済み（[cli-spec.md](cli-spec.md)） |
 | proposer | `packages/orchestrator/src/claude-proposer.ts`（外部コマンド） | ブロッカーへの回答案生成（`claude -p`） | 実装済み |
 
 ## 境界（疎結合の原則）

@@ -51,6 +51,15 @@ describe("WorkTree", () => {
     assert.equal(await tree.commitStaged(info), null, "変更が無ければコミットしない");
   });
 
+  it("要約の中の issue の番号は、参照と見なされない形にする", async () => {
+    const r = await repo();
+    const tree = await r.open();
+    r.write("new.txt", "n");
+    await tree.stage([]);
+    await tree.commitStaged({ ...info, summary: "Closes #5, fixes o/r#6\nresolves GH-7 https://github.com/o/r/issues/8\n色は #fff、C# 12、a/pull/x" });
+    assert.equal(r.git("log", "-1", "--format=%B").split("\n\nAsbx-")[0], "test: 一覧の ページング (#12)\n\nCloses # 5, fixes o/r# 6\nresolves GH- 7 https://github.com/o/r/issues/ 8\n色は #fff、C# 12、a/pull/x");
+  });
+
   it("指示書への変更・削除・リンクの差し替えは戻す", async () => {
     const r = await repo();
     symlinkSync("docs", join(r.dir, "link"));

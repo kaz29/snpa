@@ -1,0 +1,22 @@
+# Composer を使う PHP プロジェクト用。項目の説明は docs/cli-spec.md の「スタック定義」。
+# PHP の版はイメージの更新で上がる。版の固定や拡張の追加のしかたは docs/container.md の「PHP の版と拡張」。
+image: composer:2
+setup:
+  - composer install
+test: composer test # composer.json の scripts に test を書いておく
+depDirs:
+  - vendor
+lockfiles:
+  - composer.lock
+allowHosts: # コンテナから通信してよい宛先。足りなければ、断った宛先が run のログに出る（docs/egress.md）
+  - repo.packagist.org
+  - packagist.org # 脆弱性の確認
+  - api.github.com # パッケージの本体。次の codeload に転送される
+  - codeload.github.com
+env:
+  COMPOSER_CACHE_DIR: /cache/composer
+  COMPOSER_NO_INTERACTION: "1" # 確認を求めて止まらないようにする
+conventions: conventions.md
+reviewPoints:
+  - セキュリティ（入力の検証、秘密情報の扱い）
+  - テストの網羅性（異常系と境界値を含む）

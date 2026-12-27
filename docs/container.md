@@ -98,15 +98,31 @@ allowHosts: ["registry.npmjs.org"]
 env: { npm_config_store_dir: /cache/pnpm }
 ```
 ```yaml
-# PHP（Composer）。書き方の例で、動作は確かめていない
-setup: ["composer install --no-interaction"]
+# PHP（Composer）
+setup: ["composer install"]
 depDirs: ["vendor"]
 lockfiles: ["composer.lock"]
-allowHosts: ["repo.packagist.org", "api.github.com", "codeload.github.com"]
+allowHosts: ["repo.packagist.org", "packagist.org", "api.github.com", "codeload.github.com"]
 env: { COMPOSER_CACHE_DIR: /cache/composer }
 ```
 キャッシュの場所はツールごとに違うので、`env` で `/cache` の下を指定する。指定しないと `HOME`（run 専用）に置かれ、issue の間で共有されない。
 `setup` や `test` がリポジトリによって違うときは、`~/.snpa/stacks/my-app` のようにリポジトリ用のスタックを作り（[cli-spec.md](cli-spec.md)「置き場所」）、`defaultStack` か `stack:` ラベルで選ぶ。同梱のスタックと一部だけが違うなら、`extends` で継承し、違う項目だけを書く（[cli-spec.md](cli-spec.md)「継承」）。
+
+### PHP の版と拡張
+同梱の `php-composer` は公式の `composer:2` を使う。PHP の版は選べず、イメージの更新で上がる。版を固定したいときや拡張が要るときは、イメージを自分でビルドし、継承したスタックの `image` に書く。公式の `php:<版>-cli` には git、unzip、Composer が無いので、足す。
+
+```dockerfile
+FROM php:8.4-cli-bookworm
+RUN apt-get update && apt-get install -y --no-install-recommends git unzip && rm -rf /var/lib/apt/lists/*
+COPY --from=composer:2 /usr/bin/composer /usr/local/bin/composer
+RUN docker-php-ext-install pdo_mysql
+```
+```yaml
+# docker build -t my-php:8.4 . の後に、~/.snpa/stacks/my-php/stack.yaml
+extends: php-composer
+image: my-php:8.4
+```
+手元にあるイメージは、レジストリから取得せずにそのまま使う。
 
 ## コンテナの構成
 

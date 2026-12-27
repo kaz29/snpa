@@ -1,0 +1,8 @@
+{
+    "name": "snpa/sample",
+    "description": "sample",
+    "license": "MIT",
+    "require": { "psr/log": "3.0.2" },
+    "autoload": { "psr-4": { "Sample\\": "src/" } },
+    "scripts": { "test": "@php tests/run.php" }
+}

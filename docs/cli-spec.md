@@ -157,7 +157,18 @@ prompts:
 conventions: conventions.md
 reviewPoints: ["セキュリティ", "テストの網羅性", ...]
 ```
-スキーマは `packages/sandbox/src/stack.ts`、サンプルは `stacks/node-pnpm`。
+スキーマは `packages/sandbox/src/stack.ts`。
+
+### 同梱のスタック
+| 名前 | イメージ | 前提 |
+|---|---|---|
+| `node-npm` | `node:22-bookworm` | `package-lock.json` があり、`package.json` の `scripts` に `test` と `lint` がある |
+| `node-pnpm` | `node:22-bookworm` | `pnpm-lock.yaml` があり、`package.json` の `scripts` に `test` と `lint` がある |
+| `php-composer` | `composer:2` | `composer.json` の `scripts` に `test` がある。lint は実行しない。PHP の版と拡張は [container.md](container.md)「PHP の版と拡張」 |
+
+- 前提と違うところは、`extends` で変える（[継承](#継承extends)）。たとえば lint が無ければ `lint: null`。
+- 同梱するのは、CI で動かして確かめられるものだけ。`pnpm test:stacks` が、すべての同梱のスタックについて、小さなサンプルの `setup`、テスト、依存の追加を、本物のイメージとレジストリで確かめる。スタックを足すときは `packages/sandbox/test/stacks/<name>/` にサンプルも足す（無いと失敗する）。
+- MySQL などが必要なテストは、まだ動かせない（#87）。
 
 ### 置き場所
 同梱のスタック（このリポジトリの `stacks/`）は常に使える。利用者は `~/.snpa/stacks/<name>/` に自分のスタックを足せる。チームで共有するときは、別のリポジトリなどに置いて `--stacks-dir <dir>` で指定する（`~/.snpa/stacks` の代わりにそこを見る）。対象リポジトリには置かない（D18）。

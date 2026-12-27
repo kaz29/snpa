@@ -521,6 +521,8 @@ export class Orchestrator {
     const since = state.pendingLabel?.since ?? this.now().toISOString();
     this.pendingLabels.set(runId, { issueId: issue.id, label: this.cfg.labels.running, since });
     if (await this.applyLabel(runId)) state.pendingLabel = undefined;
+    // ラベルの更新を待つ間に shutdown が呼ばれていれば起動しない。ここで起動した子は shutdown が待つ対象に入らず、止められずに残る
+    if (this.stopping) return;
     let handle: RunHandle;
     try {
       handle = this.d.runner.start(

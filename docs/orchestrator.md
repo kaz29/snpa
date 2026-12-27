@@ -6,7 +6,7 @@
 ```bash
 GITHUB_TOKEN=... pnpm --filter @snpa/orchestrator start <config.json>
 ```
-`main.ts` は config を検証し、依存（`GitHubTracker` / `CommandProposer` / `GitOps` / `ProcessRunner`）を組み立てて `recover()` → `tick()` を `pollIntervalMs` ごとに回す。SIGINT/SIGTERM を受けると新しい sandbox の起動をやめ、動いている sandbox に SIGTERM を送り、すべて終わるまで待って終了する（`killGraceMs` を過ぎたものは SIGKILL。止めた run は次回起動時の `recover()` で再開）。処理中の tick は 3 秒だけ待つ。常駐の仕組み（systemd など）の停止の猶予は `killGraceMs` より長くする。`node` が Volta の shim だと、shim に送った SIGTERM は本体に届かず、本体が動き続ける。常駐させるときは `volta which node` で得た実体を使い、本体に直接シグナルを送る。
+`main.ts` は config を検証し、依存（`GitHubTracker` / `CommandProposer` / `GitOps` / `ProcessRunner`）を組み立てて `recover()` → `tick()` を `pollIntervalMs` ごとに回す。SIGINT/SIGTERM を受けると新しい sandbox の起動をやめ、動いている sandbox に SIGTERM を送り、すべて終わるまで待って終了する（`killGraceMs` を過ぎたものは SIGKILL。止めた run は次回起動時の `recover()` で再開）。起動の直前でラベルの更新を待っていた run も起動しない（state は `running` で保存済みなので、同じく `recover()` で再開する）。処理中の tick は 3 秒だけ待つ。常駐の仕組み（systemd など）の停止の猶予は `killGraceMs` より長くする。`node` が Volta の shim だと、shim に送った SIGTERM は本体に届かず、本体が動き続ける。常駐させるときは `volta which node` で得た実体を使い、本体に直接シグナルを送る。
 
 ### GitHub のトークン（`GITHUB_TOKEN`）に必要な権限
 対象のリポジトリだけを選んだ fine-grained PAT なら、次の権限を付ける。オーケストレーターと sandbox（PR の作成）で同じトークンを使う。
@@ -322,7 +322,7 @@ flowchart TD
   - `test/e2e.test.ts`（本体は `test/e2e-cases.ts`。各テストの終わりに、sandbox の出力が契約どおりかも確かめる）: 正常系、main 以外の baseBranch、ループ番号の引き継ぎ、再試行、無応答、依存、spec 不足、spec パスの外部参照、同時実行数
   - `test/recovery.e2e.test.ts`: 止めた run が再起動で再開しないこと、完了時のラベルとコメントの伝え直し、終了結果を保存できない場合、再試行の起動失敗、再試行を待つ間の `ai:needs-human` と issue のクローズ、壊れた `state.json`
   - `test/human-loop.e2e.test.ts`: 停止ごとの `resume` / `abort`、不正な回答、適用の途中で落ちた場合、ラベルの更新漏れ、壊れた停止、仕切り直し、`instructions`、反映の失敗の上限、反映済みの回答の訂正、停止の記録の途中で落ちた場合、閉じた issue、`ai:ready` が付いた時刻
-  - `test/shutdown.e2e.test.ts`: `main.ts` を別プロセスで動かし、SIGTERM / SIGKILL で止めてすぐ再起動しても sandbox が同時に 2 つ動かないこと。残った sandbox の停止
+  - `test/shutdown.e2e.test.ts`: `main.ts` を別プロセスで動かし、SIGTERM / SIGKILL で止めてすぐ再起動しても sandbox が同時に 2 つ動かないこと。ラベルの更新を待つ間に shutdown されたら起動しないこと。残った sandbox の停止
 - `test/clean.e2e.test.ts` / `test/retention.e2e.test.ts`: 閉じた issue の volume の片付けと、`runs/` の保持期間
 - `test/check.test.ts`: 起動前の点検（モック fetch、偽の sandbox CLI、`main.ts --check` の実プロセス）
 - `test/replies.test.ts`（回答の検証）、`test/git.test.ts`（反映コミットの検索と後始末、応答しないリモートの打ち切り）、`test/reply-script.test.ts`（`scripts/reply.ts`）

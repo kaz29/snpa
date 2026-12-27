@@ -72,9 +72,13 @@ export function docker(args: string[], opts: DockerOptions = {}): Promise<Docker
   });
 }
 
+/** 上限を説明に書くときの秒数 */
+export const seconds = (ms: number) => String(Math.round(ms / 100) / 10);
+
 /** docker を実行し、失敗したら RunFailure にする。標準出力を返す。 */
 export async function dockerOk(what: string, args: string[], opts: DockerOptions = {}): Promise<string> {
   const r = await docker(args, opts);
+  if (r.timedOut) throw new RunFailure("DOCKER_FAILED", `${what}が ${seconds(opts.timeoutMs!)} 秒以内に終わりませんでした:\n${r.tail}`, true);
   if (r.code !== 0) throw new RunFailure("DOCKER_FAILED", `${what}に失敗しました（docker の終了コード ${r.code}）:\n${r.tail}`, true);
   return r.stdout;
 }

@@ -110,6 +110,12 @@ export class GitHubTracker implements Tracker {
     return (await this.getAll<{ name: string }>("/labels?per_page=100")).map((l) => l.name);
   }
 
+  /** PR を作るのに要る読み取り（ブランチと PR の一覧）ができるか試す。できなければ例外。 */
+  async readForPullRequest(branch: string): Promise<void> {
+    await this.req("GET", `/git/ref/heads/${branch.split("/").map(encodeURIComponent).join("/")}`);
+    await this.req("GET", "/pulls?per_page=1");
+  }
+
   async getIssue(id: string): Promise<Issue> {
     return this.toIssue((await this.req<GhIssue>("GET", `/issues/${id}`))!);
   }

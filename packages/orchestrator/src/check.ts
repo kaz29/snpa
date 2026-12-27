@@ -37,7 +37,7 @@ export async function diagnose({ config, token, fetch: f = fetch }: CheckOptions
 }
 
 async function checkGitHub({ repo, labels }: Config, token: string | undefined, f: typeof fetch): Promise<Check[]> {
-  const [issues, label] = ["GitHub の issue", "ラベル"];
+  const [issues, label, pulls] = ["GitHub の issue", "ラベル", "GitHub の PR"];
   if (!token) return [ng(issues, "環境変数 GITHUB_TOKEN が未設定です。gh を使っているなら、export GITHUB_TOKEN=$(gh auth token) で設定できます")];
   const tracker = new GitHubTracker({
     owner: repo.owner, repo: repo.name, token, apiBase: repo.apiBase,
@@ -49,11 +49,15 @@ async function checkGitHub({ repo, labels }: Config, token: string | undefined, 
     return [ng(issues, `読めません。GITHUB_TOKEN が有効で、このリポジトリの Issues の権限があるか、repo.owner / repo.name / repo.apiBase が正しいかを確かめてください: ${reason(e)}`)];
   }
   const readable = ok(issues, `${repo.owner}/${repo.name} を読めます（書き込みの権限は確かめていません）`);
-  try {
-    return [readable, ...checkLabels(await tracker.listLabels(), labels, repo)];
-  } catch (e) {
-    return [readable, ng(label, `一覧を取得できません: ${reason(e)}`)];
-  }
+  const [labelChecks, pullCheck] = await Promise.all([
+    tracker.listLabels().then((l) => checkLabels(l, labels, repo), (e) => [ng(label, `一覧を取得できません: ${reason(e)}`)]),
+    // 足りないと、Claude が実装を終えた後の PR の作成で失敗する
+    tracker.readForPullRequest(repo.baseBranch).then(
+      () => ok(pulls, "ブランチと PR を読めます（書き込みの権限は確かめていません）"),
+      (e) => ng(pulls, `ブランチか PR を読めないので、PR を作れません。repo.baseBranch と、GITHUB_TOKEN に Contents の読み取りと Pull requests の書き込みの権限があるかを確かめてください: ${reason(e)}`),
+    ),
+  ]);
+  return [readable, ...labelChecks, pullCheck];
 }
 
 function checkLabels(existing: string[], labels: Config["labels"], repo: Config["repo"]): Check[] {

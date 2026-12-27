@@ -65,6 +65,18 @@ describe("起動前の点検", { concurrency: true }, () => {
     }
   });
 
+  it("GitHub の PR: ブランチか PR を読めなければ NG", async () => {
+    const { config, root } = base({}, { baseBranch: "release/1.0" });
+    sh(root, "--git-dir", config.repo.cloneUrl, "branch", "release/1.0", "main");
+    for (const denied of ["/repos/o/r/git/ref/heads/release/1.0", "/repos/o/r/pulls"]) {
+      const f = (async (url: string, init?: RequestInit) =>
+        new URL(url).pathname === denied ? new Response("Resource not accessible by personal access token", { status: 403 }) : github()(url, init)) as typeof fetch;
+      const checks = await run(config, { fetch: f });
+      assert.deepEqual(checks.filter((c) => c.level !== "ok").map((c) => [c.level, c.name]), [["ng", "GitHub の PR"]]);
+      assert.match(of(checks, "GitHub の PR")[0]!.detail, /Contents の読み取り/);
+    }
+  });
+
   it("ラベル: 着手のラベルが無ければ NG、ほかは注意、大文字と小文字の違いは NG", async () => {
     const { config } = base();
     const check = async (labels: string[], c = config) => of(await run(c, { fetch: github(labels) }), "ラベル");

@@ -103,7 +103,9 @@ function failure(r: Reply): RunFailure {
   if (r.status === 422 && /no commits between/i.test(r.text)) return noChanges(detail);
   // 作った直後は、一覧に出ないことがある。次は見つけて使い回せる
   const exists = r.status === 422 && /pull request already exists/i.test(r.text);
-  const hint = !r.rateLimited && [401, 403, 404].includes(r.status) ? "\nGITHUB_TOKEN に、このリポジトリの Pull requests への書き込み権限があるか確かめてください" : "";
+  // fine-grained PAT に Contents が無いと、PR の権限があってもこうなる
+  const unreadable = r.status === 422 && /not all refs are readable/i.test(r.text);
+  const hint = unreadable ? "\nGITHUB_TOKEN に、このリポジトリの Contents の読み取り権限を足してください" : !r.rateLimited && [401, 403, 404].includes(r.status) ? "\nGITHUB_TOKEN に、このリポジトリの Pull requests への書き込み権限があるか確かめてください" : "";
   return new RunFailure("PR_FAILED", `PR を用意できません: ${detail}${hint}`, r.status >= 500 || r.rateLimited || exists);
 }
 

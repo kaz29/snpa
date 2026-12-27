@@ -57,6 +57,8 @@ describe("ensurePullRequest", () => {
     }
     github.fail("GET", "c", { status: 403, message: "Resource not accessible" });
     await assert.rejects(ensure("c"), failsWith("PR_FAILED", false, /書き込み権限/));
+    github.fail("POST", "c", { status: 422, message: "not all refs are readable" });
+    await assert.rejects(ensure("c"), failsWith("PR_FAILED", false, /Contents の読み取り権限/));
     assert.equal(github.pulls("c").length, 0);
     await assert.rejects(
       ensurePullRequest({ owner: "o", repo: "c", apiBase: "http://127.0.0.1:1", token: "tok" }, input, signal, () => {}),

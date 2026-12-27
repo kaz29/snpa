@@ -55,7 +55,7 @@
 - [x] 人とのやり取りを `stops/` / `replies/` / `receipts/` に移す。スキーマ、停止の記録、回答の取り込み、状態ラベルの再送（`pendingLabel`）、再起動時の復旧、旧 `state.json` が残っていれば起動時にエラーにする確認、コメント承認の廃止、e2e（停止の記録と回答の適用それぞれの途中で落ちた場合を含む）（[human-loop.md](human-loop.md)） (#37)
 - [x] `proposer` の実体（`claude -p` を呼ぶ Node ラッパー `src/proposer/claude.ts`。入出力は `src/adapters/command-proposer.ts`）。結果は `stops/<stopId>.draft.json` に保存する。`blocked` 以外の停止への回答案の形式は未決 (#21)
 - [x] `proposer` の Copilot CLI 版（`src/proposer/copilot.ts`）。CLI によらない部分は `src/proposer/common.ts` に分けた。Codex CLI は対象外（D33） (#76)
-- [ ] （github.com では確認済み。残りは必要なトークン権限の確認と GHES）GitHub アダプタを実 API で検証（GHES は `repo.apiBase`） (#22)
+- [x] GitHub アダプタを実 API（github.com）で検証。必要なトークン権限は [orchestrator.md](orchestrator.md)「GitHub のトークン」 (#22)
 - [ ] 早期 Draft PR（ブランチ作成時に開く） (#23)
 - [ ] 事前点検の AI 化（現状は `spec:` 行・`stack:` ラベル・`blocked by #N` の規則ベース）。K7 (#24)
 - [x] K5: 対応不要。`stops/` / `replies/` に移行し、提案コメントを使わなくなった (#25)
@@ -66,4 +66,5 @@
 ### M4: 共通・運用（必要になったら）
 - [ ] 各パッケージの README を整備（設計の詳細は docs/ へリンク）
 - [ ] 配布が必要になったらビルドを追加（現状は TS ソース直参照 + tsx）
+- [ ] GHES での動作確認（`repo.apiBase`）。使う環境が出てきたら (#89)
 - [ ] 複数リポジトリ対応

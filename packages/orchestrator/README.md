@@ -8,7 +8,7 @@ export GITHUB_TOKEN=...
 pnpm --filter @snpa/orchestrator start --check <config.json>   # 起動せずに、設定と前提を点検する
 pnpm --filter @snpa/orchestrator start <config.json>
 ```
-設定の相対パスは `packages/orchestrator` から見る。点検の内容は [docs/orchestrator.md](../../docs/orchestrator.md)「起動前の点検」。
+設定の相対パスは `packages/orchestrator` から見る。トークンに必要な権限と、点検の内容は [docs/orchestrator.md](../../docs/orchestrator.md)「起動」。
 
 ## Issue の書き方
 - 本文に `spec: <指示書のパス>` の行

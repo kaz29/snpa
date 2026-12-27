@@ -138,6 +138,16 @@ describe("GitHubTracker（fetchをモック）", () => {
     assert.match(calls.at(-1)!.url, /labels=ai%3Aready/);
   });
 
+  it("getIssue は閉じた時刻を返す。開いていれば null", async () => {
+    const gh = { number: 1, title: "a", body: "", html_url: "u1", labels: [] };
+    const t = mk({
+      "GET /repos/o/r/issues/1": { ...gh, state: "closed", closed_at: "2026-12-26T12:00:00Z" },
+      "GET /repos/o/r/issues/2": { ...gh, number: 2, state: "open", closed_at: null },
+    });
+    assert.equal((await t.getIssue("1")).closedAt, "2026-12-26T12:00:00Z");
+    assert.equal((await t.getIssue("2")).closedAt, null);
+  });
+
   it("setLabels は無いラベルの404を無視して追加する", async () => {
     const t = mk({ "DELETE /repos/o/r/issues/1/labels/ai%3Aready": 404 });
     await t.setLabels("1", { remove: ["ai:ready"], add: ["ai:running"] });

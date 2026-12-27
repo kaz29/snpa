@@ -188,7 +188,40 @@ issue の取得、`syncBranch`、起動（`launch`）のどれかに失敗した
 - **閉じた issue**: `resume` の適用前に確認し、閉じていれば停止を `issue_closed` で閉じる（`closeForIssue`）
 
 ## 閉じた issue の片付け（cleanClosed）
-`cleanIntervalMs` ごとに、`needsClean` の run の issue を `getIssue` で確かめ、閉じていれば `sandbox.cli` に `clean --output-dir <out>` を付けて実行する（上限 60 秒）。実行中・再試行待ち・前回の sandbox が残っている run は対象にしない。issue の確認や片付けに失敗したら、次の機会にやり直す。消すものは [container.md](container.md)「片付け」。`runs/` のファイルは消さない（#27）。
+`cleanIntervalMs` ごとに、`needsClean` の run の issue を `getIssue` で確かめ、閉じていれば `sandbox.cli` に `clean --output-dir <out>` を付けて実行する（上限 60 秒）。実行中・再試行待ち・前回の sandbox が残っている run は対象にしない。issue の確認や片付けに失敗したら、次の機会にやり直す。消すものは [container.md](container.md)「片付け」。`runs/` のファイルは、保持期間が過ぎてから消す（次の節）。
+
+## `runs/` の保持期間（removeExpired）
+issue が閉じて `runsRetentionDays`（既定 14 日）たった run は、`runs/issue-<N>/` を丸ごと消す（D36）。`cleanClosed` に続けて、同じ間隔で調べる。
+
+```mermaid
+flowchart TD
+  S["runs/issue-N"] --> A{"実行中・再試行待ち・<br/>前回の sandbox が残っている？"}
+  A -- はい --> K([残す])
+  A -- いいえ --> B{"state.json が壊れている、<br/>または volume を片付けていない？"}
+  B -- はい --> K
+  B -- いいえ --> C{"issue が閉じて<br/>14 日たった？"}
+  C -- いいえ --> K
+  C -- はい --> D["未解決の停止があれば閉じ、<br/>状態ラベルを外す"]
+  D --> E{"issue に反映していない<br/>ラベルやコメントがある？"}
+  E -- はい --> K
+  E -- いいえ --> F["runs/.trash/ に移してから消す"]
+```
+
+| 例 | 結果 |
+|---|---|
+| PR を取り込み、issue が閉じて 14 日たった | 消す |
+| 承認待ちのまま 30 日たったが、issue は open | 残す |
+| 承認待ちのまま issue を閉じて 14 日たった | 停止を `issue_closed` で閉じ、`ai:blocked` を外してから消す |
+| `abort` した、または PR のレビュー待ち（issue は open） | 残す |
+| 閉じて 10 日で開き直し、また閉じた | 閉じ直した時刻から 14 日残す |
+| `spec:` 行が無くて着手前に止まった（`state.json` が無い） | 閉じて 14 日たったら消す |
+
+- 閉じた時刻は GitHub の `closed_at` を使う。取得できなければ消さない
+- 開いている issue は、今閉じても保持期間の分は残る。それまでは確かめ直さず、API の呼び出しを増やさない（再起動すると 1 回ずつ確かめ直す）
+- 途中で落ちたときの残りは `runs/.trash/` にあり、次の機会に消す
+- 壊れた `state.json` は人が直せるように残す。不要なら手で消す
+- 消えるもの: 停止と回答の記録、イベントとログ、push できなかったコミット。`blocked` への回答は仕様のコミットに残る
+- 消した後に issue を開き直して `ai:ready` を付けると、新しい run になる。リモートに作業ブランチがあれば、その続きから始まる
 
 ## 再起動復旧（recover）
 `listStates` で全 `state.json` を読み（読めないものは分けて扱い、他の run の復旧を止めない。上記）、`running`（プロセスは失われている）は即時、`retry_wait` は `retryAt` で再試行キューに積む。`waiting_human` と `done` は再開しない。`status` によらず、`lastClosed` と `receipts/` から `closed.json` などの不足を補い、`pendingLabel` と `pendingComment` のやり直しを予約する。
@@ -208,9 +241,10 @@ issue の取得、`syncBranch`、起動（`launch`）のどれかに失敗した
 | `repo.baseBranch` | `main` | 作業ブランチの起点（request.git.baseBranch）。空文字は不可 |
 | `repo.apiBase` | `https://api.github.com` | GHES 用 |
 | `runsRoot` | 必須 | 相対パスは起動した場所から見て、絶対パスに直す |
+| `runsRetentionDays` | 14 | issue が閉じてから `runs/issue-<N>/` を消すまでの日数。`null` なら消さない |
 | `sandbox.cli` | 必須 | sandbox CLI の起動コマンド。オーケストレーターが `run --request <path>` と `clean --output-dir <dir>` を付ける。どちらかだけ設定を忘れることがないよう、場所だけを書く |
 | `sandbox.command` / `sandbox.cleanCommand` | — | 廃止。残っていれば起動時にエラー |
-| `sandbox.cleanIntervalMs` | 600000 | 片付けの対象を調べる間隔 |
+| `sandbox.cleanIntervalMs` | 600000 | 片付けと、保持期間が過ぎた run を調べる間隔 |
 | `sandbox.stallTimeoutMs` / `killGraceMs` / `monitorIntervalMs` | 300000 / 10000 / 1000 | |
 | `proposer.command` / `timeoutMs` | （main では必須）/ 300000 | stdin JSON → stdout JSON 配列。同梱のコマンドは `src/proposer/claude.ts` と `src/proposer/copilot.ts`（下記「差し替え可能なポート」） |
 | `labels.*` | `ai:ready` 等 | |
@@ -259,6 +293,7 @@ issue の取得、`syncBranch`、起動（`launch`）のどれかに失敗した
   - `test/recovery.e2e.test.ts`: 止めた run が再起動で再開しないこと、完了時のラベルとコメントの伝え直し、終了結果を保存できない場合、再試行の起動失敗、再試行を待つ間の `ai:needs-human` と issue のクローズ、壊れた `state.json`
   - `test/human-loop.e2e.test.ts`: 停止ごとの `resume` / `abort`、不正な回答、適用の途中で落ちた場合、ラベルの更新漏れ、壊れた停止、仕切り直し、`instructions`、反映の失敗の上限、反映済みの回答の訂正、停止の記録の途中で落ちた場合、閉じた issue、`ai:ready` が付いた時刻
   - `test/shutdown.e2e.test.ts`: `main.ts` を別プロセスで動かし、SIGTERM / SIGKILL で止めてすぐ再起動しても sandbox が同時に 2 つ動かないこと。残った sandbox の停止
+- `test/clean.e2e.test.ts` / `test/retention.e2e.test.ts`: 閉じた issue の volume の片付けと、`runs/` の保持期間
 - `test/check.test.ts`: 起動前の点検（モック fetch、偽の sandbox CLI、`main.ts --check` の実プロセス）
 - `test/replies.test.ts`（回答の検証）、`test/git.test.ts`（反映コミットの検索と後始末）、`test/reply-script.test.ts`（`scripts/reply.ts`）
 - `test/real/e2e.test.ts`: `e2e.test.ts` と同じ本体を、本物の sandbox CLI で動かす（`pnpm test:real`。Docker が必要。[contract-test.md](contract-test.md)）

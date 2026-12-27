@@ -30,10 +30,12 @@ import {
   RunStateFile,
   StateUnreadableError,
   assertNoLegacyStates,
+  emptyTrash,
   listRunIds,
   listStates,
   loadState,
   outDir,
+  removeRun,
   runDir,
   saveState,
   workDir,
@@ -170,6 +172,8 @@ export class Orchestrator {
   private readonly orphans = new Set<string>();
   /** 片付けの対象を次に調べる時刻(epoch ms) */
   private nextCleanAt = 0;
+  /** runId → これより前には保持期間が過ぎない時刻(epoch ms)。それまでは issue を確かめない */
+  private readonly keepUntil = new Map<string, number>();
   /** shutdown が呼ばれた。以後は sandbox を起動しない */
   private stopping = false;
   private readonly events: OrchestratorEvents;
@@ -329,6 +333,75 @@ export class Orchestrator {
         this.log("error", "failed to clean up run; will try again", { runId, error: (e as Error).message });
       }
     }
+    await this.removeExpired();
+  }
+
+  /** 閉じてから保持期間を過ぎた issue の、run のファイルを消す。失敗したら次の機会にやり直す（docs/orchestrator.md「runs/ の保持期間」）。 */
+  private async removeExpired(): Promise<void> {
+    if (this.cfg.runsRetentionDays === null) return;
+    const retentionMs = this.cfg.runsRetentionDays * 24 * 60 * 60_000;
+    try {
+      await emptyTrash(this.cfg.runsRoot);
+    } catch (e) {
+      this.log("error", "failed to delete leftover run files; will try again", { error: (e as Error).message });
+    }
+    for (const runId of listRunIds(this.cfg.runsRoot)) {
+      if (this.stopping) return;
+      if (this.now().getTime() < (this.keepUntil.get(runId) ?? 0)) continue;
+      try {
+        await this.removeIfExpired(runId, retentionMs);
+      } catch (e) {
+        this.log("error", "failed to delete run files; will try again", { runId, error: (e as Error).message });
+      }
+    }
+  }
+
+  private async removeIfExpired(runId: string, retentionMs: number): Promise<void> {
+    if (this.running.has(runId) || this.retryQueue.has(runId) || this.orphans.has(runId)) return;
+    let state: RunStateFile | null;
+    try {
+      state = loadState(this.cfg.runsRoot, runId);
+    } catch (e) {
+      if (e instanceof StateUnreadableError) return; // 人が直せるように残す。ログには recover などが出している
+      throw e;
+    }
+    if (state?.status === "running" || state?.status === "retry_wait") return;
+    if (state?.needsClean) return; // volume の片付けが先
+
+    const issueId = state?.issueId ?? issueIdFrom(runId)!;
+    const issue = await this.d.tracker.getIssue(issueId);
+    const now = this.now().getTime();
+    // 開いている issue は、今閉じても保持期間の分は残る。それまで API を使わない
+    const closedAt = issue.state === "open" ? now : Date.parse(issue.closedAt ?? "");
+    if (Number.isNaN(closedAt)) throw new Error("issue が閉じた時刻を取得できません");
+    if (issue.state === "open" || now < closedAt + retentionMs) {
+      this.keepUntil.set(runId, closedAt + retentionMs);
+      return;
+    }
+
+    const last = readStops(this.dir(runId)).at(-1);
+    if (last && !last.closed) await this.closeForIssue(issueId, runId, last.stopId, state);
+    if (this.pendingLabels.has(runId) || this.pendingComments.has(runId)) return; // 消すと、やり直せなくなる
+    const out = outDir(this.cfg.runsRoot, runId);
+    // state.json が無いと、片付けたかどうか分からない
+    if (!state && existsSync(out)) await this.d.runner.clean(out);
+
+    try {
+      await removeRun(this.cfg.runsRoot, runId);
+    } finally {
+      if (!existsSync(this.dir(runId))) this.forgetRun(runId);
+    }
+    this.actions++;
+    this.log("info", "deleted run files of closed issue", { runId, closedAt: issue.closedAt });
+  }
+
+  /** ファイルを消した run について、覚えていることを捨てる。issue を開き直したら、新しい run として始める。 */
+  private forgetRun(runId: string): void {
+    this.keepUntil.delete(runId);
+    this.replyRetries.delete(runId);
+    this.recoveredStops.delete(runId);
+    this.unreadableRuns.delete(runId);
+    this.events.forget(runId);
   }
 
   /** 子プロセスを止め、すべて終わるまで待つ（再起動時は recover で再開される）。以後の tick は sandbox を起動しない。 */

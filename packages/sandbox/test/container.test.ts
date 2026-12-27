@@ -5,9 +5,10 @@ import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 
 import { createServer, type AddressInfo } from "node:net";
 import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, describe, it } from "node:test";
+import { after, describe, it, mock } from "node:test";
 import { readStatus, writeStatusAtomic } from "@snpa/common";
 import { cleanRun, RunActiveError } from "../src/clean.js";
+import { main } from "../src/cli.js";
 import { cacheVolume, mountArg, runKey, type Sandbox } from "../src/container.js";
 import { executeRun } from "../src/run.js";
 import { checkResolutions, readSpec, renameAnswered, specAnalysisPrompt } from "../src/spec-analysis.js";
@@ -279,6 +280,20 @@ describe("Sandbox（実際の Docker）", { skip: noDocker }, () => {
     assert.equal(ids(other.key, "volume").length, 2);
     sh("docker", ["volume", "inspect", cacheVolume(inspectClone(p.workdir), "s")]);
     assert.equal(await cleanRun(p.req.outputDir), 0, "何も無くても失敗しない");
+
+    const cli = async () => {
+      let output = "";
+      const log = mock.method(console, "log", (s: string) => void (output += `${s}\n`));
+      try {
+        assert.equal(await main(["clean", "--output-dir", p.req.outputDir]), 0);
+      } finally {
+        log.mock.restore();
+      }
+      return output;
+    };
+    assert.ok((await cli()).includes(`rm -rf ${p.root}\n`), "人用の run では、残したファイルの消し方を示す");
+    writeFileSync(join(p.root, "state.json"), "{}");
+    assert.doesNotMatch(await cli(), /rm -rf/, "オーケストレーターの run では示さない");
   });
 
   it("spec_analysis: 不明点があれば blocked で終わる。Claude には読む権限だけを渡し、本物の認証情報は渡さない", async () => {

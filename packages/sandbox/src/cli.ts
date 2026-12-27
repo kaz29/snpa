@@ -1,6 +1,6 @@
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { EXIT_CODES, RunRequest } from "@snpa/common";
 import { cleanRun, RunActiveError } from "./clean.js";
@@ -11,7 +11,7 @@ import { prepareRun, type Prepared, type SpecRunOptions } from "./prepare.js";
 import { createRedactor, type Redact } from "./redact.js";
 import { executeRun, type RunOptions } from "./run.js";
 import { DEFAULT_STACKS_DIR, listStacks, loadStack } from "./stack.js";
-import { formatEvent, formatReport, loadReport, nextSteps } from "./status.js";
+import { formatEvent, formatReport, loadReport, nextSteps, shellQuote } from "./status.js";
 
 const USAGE = `usage:
   snpa run --spec <path> --stack <name>
@@ -207,6 +207,11 @@ async function cleanCommand(outputDir: string, print: (m: string) => void, fail:
   if (!existsSync(outputDir)) return fail(`outputDir がありません: ${outputDir}`);
   try {
     print(`volume を ${await cleanRun(outputDir)} 個消しました: ${outputDir}`);
+    const runDir = dirname(resolve(outputDir));
+    // 人用の run だけ。オーケストレーターの run（state.json がある）は、オーケストレーターが保持期間の後に消す
+    if (basename(resolve(outputDir)) === "out" && existsSync(join(runDir, "work")) && !existsSync(join(runDir, "state.json"))) {
+      print(`run のファイルは残しています。push していないコミットなど、要るものが無ければ消してください: rm -rf ${shellQuote(runDir)}`);
+    }
     return 0;
   } catch (e) {
     fail(e instanceof RunActiveError ? e.message : `片付けに失敗しました: ${(e as Error).message}`);

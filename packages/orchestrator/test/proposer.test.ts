@@ -17,7 +17,7 @@ const TSX = resolve(here, "../node_modules/.bin/tsx");
 const entry = (name: CliName) => resolve(here, `../src/proposer/${name}.ts`);
 
 const blocker = (id: string): Blocker => ({ id, kind: "spec_ambiguity", question: `${id} は？`, evidence: "", impact: "", options: [] });
-const issue: Issue = { id: "1", number: 1, title: "検索", body: "spec: docs/a.md", url: "https://example.test/1", labels: [], state: "open" };
+const issue: Issue = { id: "1", number: 1, title: "検索", body: "spec: docs/a.md", url: "https://example.test/1", labels: [], state: "open", closedAt: null };
 const input = { issue, blockers: [blocker("b1"), blocker("b2")], specText: "# 仕様" };
 const p = (blockerId: string, answer = "最大100") => ({ blockerId, answer, rationale: "既存に合わせる" });
 const ok = (proposals: unknown) => JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "", structured_output: { proposals } });

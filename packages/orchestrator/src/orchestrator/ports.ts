@@ -8,6 +8,8 @@ export interface Issue {
   url: string;
   labels: string[];
   state: "open" | "closed";
+  /** 閉じた時刻（ISO 8601）。開いているか、分からなければ null。 */
+  closedAt: string | null;
 }
 
 export interface Comment {

@@ -3,7 +3,7 @@ import type { AuthEnv } from "./auth.js";
 import { HELPER_PORT, startHelper, type HelperOptions } from "./helper-container.js";
 
 /** run 専用のネットワークの中での名前 */
-const ALIAS = "claude-proxy";
+export const PROXY_ALIAS = "claude-proxy";
 /** 作業用コンテナに渡す仮の値。中継が本物に差し替える */
 export const PLACEHOLDER = "snpa-placeholder";
 
@@ -18,11 +18,11 @@ export function proxyConfig(auth: AuthEnv, env: NodeJS.ProcessEnv = process.env)
 
 /** 作業用コンテナで Claude を動かすときの環境変数。本物の認証情報は含まない */
 export const claudeEnv = (auth: AuthEnv): Record<string, string> => ({
-  ANTHROPIC_BASE_URL: `http://${ALIAS}:${HELPER_PORT}`,
+  ANTHROPIC_BASE_URL: `http://${PROXY_ALIAS}:${HELPER_PORT}`,
   [auth]: PLACEHOLDER,
   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
 });
 
 /** Claude の API への中継を起動する。本物の認証情報は、標準入力で渡すのでホストからも見えない。 */
 export const startProxy = ({ auth, ...opts }: HelperOptions & { auth: AuthEnv }) =>
-  startHelper({ ...opts, what: "Claude の API への中継用", alias: ALIAS, source: PROXY_SOURCE, config: proxyConfig(auth) });
+  startHelper({ ...opts, what: "Claude の API への中継用", alias: PROXY_ALIAS, source: PROXY_SOURCE, config: proxyConfig(auth) });

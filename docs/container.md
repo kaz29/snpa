@@ -254,7 +254,7 @@ sequenceDiagram
 
 | エラー | 再試行 | 意味 |
 |---|---|---|
-| `STACK_INVALID` | しない | スタック定義が無いか不正 |
+| `STACK_INVALID` | しない | スタック定義が無いか不正。`services` がある場合も、起動が未実装の間は含む（#98） |
 | `WORKDIR_INVALID` / `CREDENTIAL_IN_CLONE` / `DEP_DIR_INVALID` | しない | clone をコンテナで使えない |
 | `ROOT_USER` | しない | CLI を root で動かしている |
 | `DOCKER_UNAVAILABLE` / `DOCKER_FAILED` | する | Docker の操作に失敗した（イメージの取得・作成を含む） |

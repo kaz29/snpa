@@ -149,6 +149,8 @@ depDirs: ["node_modules", "packages/*/node_modules"]  # 専用 volume を重ね�
 lockfiles: ["pnpm-lock.yaml"]        # 変わったら setup をやり直す
 allowHosts: ["registry.npmjs.org"]   # コンテナから通信してよい宛先
 env: { npm_config_store_dir: /cache/pnpm }  # コンテナ全体に渡す環境変数
+services:                            # テストに必要な DB など。書けるが、run はまだできない（#98）
+  redis: { image: "redis:7-alpine", ready: "redis-cli ping" }
 prompts:
   spec_analysis: prompts/spec_analysis.md
   test_impl: prompts/test_impl.md
@@ -168,7 +170,7 @@ reviewPoints: ["セキュリティ", "テストの網羅性", ...]
 
 - 前提と違うところは、`extends` で変える（[継承](#継承extends)）。たとえば lint が無ければ `lint: null`。
 - 同梱するのは、CI で動かして確かめられるものだけ。`pnpm test:stacks` が、すべての同梱のスタックについて、小さなサンプルの `setup`、テスト、依存の追加を、本物のイメージとレジストリで確かめる。スタックを足すときは `packages/sandbox/test/stacks/<name>/` にサンプルも足す（無いと失敗する）。
-- MySQL などが必要なテストは、まだ動かせない。設計は [services.md](services.md)（実装は #97、#98）。
+- MySQL などが必要なテストは、まだ動かせない。`services` は書けるが、起動は未実装（#98）。設計は [services.md](services.md)。
 
 ### 置き場所
 同梱のスタック（このリポジトリの `stacks/`）は常に使える。利用者は `~/.snpa/stacks/<name>/` に自分のスタックを足せる。チームで共有するときは、別のリポジトリなどに置いて `--stacks-dir <dir>` で指定する（`~/.snpa/stacks` の代わりにそこを見る）。対象リポジトリには置かない（D18）。
@@ -220,6 +222,7 @@ flowchart LR
 | `lint`、`conventions` | 置き換える | `null` |
 | `setup`、`depDirs`、`lockfiles`、`allowHosts`、`reviewPoints` | **丸ごと置き換える。継承元とは結合しない** | `[]` |
 | `env`、`prompts` | キー単位で上書きする | キーの値を `null` |
+| `services` | サービス名ごとに**丸ごと**置き換える。中の項目は結合しない | サービス名の値を `null` |
 
 - 継承元にできるのは同梱のスタックだけで、1 段だけ。利用者が同名のスタックを持っていても、`extends` は同梱のものを指す。そのため、利用者の `node-pnpm` に `extends: node-pnpm` と書ける。
 - `allowHosts` に宛先を 1 つ足すときは、継承元の宛先も書き写す。書かないと、継承元の宛先には通信できなくなる。
@@ -249,6 +252,9 @@ env:
 - `lockfiles` を省略すると、毎回 `setup` を実行する。
 - `allowHosts` はホスト名だけ。通せるのは HTTPS の 443 番だけで、省略すると Claude の API 以外には通信できない（[egress.md](egress.md)）。
 - `env` に秘密情報を書かない。`HOME`・`DISABLE_AUTOUPDATER` と、Claude の認証情報（`CLAUDE_CODE_OAUTH_TOKEN`・`ANTHROPIC_API_KEY`・`ANTHROPIC_AUTH_TOKEN`）、プロキシの指定（`HTTPS_PROXY` など）は指定できない。
+- `services` はサービス名ごとに、`image`（必須）、`ready`（必須）、`env` を書く。`env` で使えない名前は上と同じ。詳しくは [services.md](services.md)「設定」。
+  - サービス名はホスト名になる。英小文字で始まり、英小文字、数字、`-` だけで、63 文字まで（末尾の `-` は不可）。`localhost`、`claude-proxy`、`egress-proxy` は使えない。
+  - 起動の実装（#98）が入るまで、`services` のあるスタックでの `run` は `STACK_INVALID`（30）で止まり、`doctor` は NG にする。`stacks` の各コマンドは使える。
 - `prompts` は省略でき、省略したフェーズは標準のプロンプトを使う。差し替わるのは「進め方」（`spec_analysis` では「挙げるもの・挙げないもの」も）の部分だけで、役割、材料に含まれる指示に従わないこと、出力の決まりは常に付く。
 - `stacks validate` は、`prompts` と `conventions` のファイルがあることも確かめる。不正な定義が 1 つでもあれば 30、問題なければ 0 で終わる。イメージの有無やコマンドが動くかは確かめない。
 - `stacks list` は不正な定義もその旨を付けて表示し、0 で終わる。`--stacks-dir` で指定した場所が無ければ 30。

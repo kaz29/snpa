@@ -6,7 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
-import { BUNDLED_STACKS_DIR, formatStack, listStacks, loadStack, originLabel } from "../src/stack.js";
+import { BUNDLED_STACKS_DIR, formatStack, listStacks, loadStack, originLabel, resolveStack } from "../src/stack.js";
 
 const BIN = resolve(dirname(fileURLToPath(import.meta.url)), "../bin/snpa.mjs");
 const MINIMAL = "image: node:22\ntest: pnpm test\n";
@@ -47,7 +47,7 @@ describe("loadStack", () => {
     assert.deepEqual(loadStack(dir, "a"), {
       ok: true,
       source: { name: "a", dir: join(dir, "a"), origin: "user", overrides: false },
-      stack: { image: "node:22", test: "pnpm test", setup: [], depDirs: [], lockfiles: [], allowHosts: [], env: {}, prompts: {}, reviewPoints: [] },
+      stack: { image: "node:22", test: "pnpm test", setup: [], depDirs: [], lockfiles: [], allowHosts: [], env: {}, services: {}, prompts: {}, reviewPoints: [] },
       files: {},
       origins: { image: "own", test: "own" },
     });
@@ -65,16 +65,29 @@ describe("loadStack", () => {
     ["depDirs の末尾に *", `${MINIMAL}depDirs: ["packages/*"]\n`, /^depDirs\.0: /],
     ["depDirs に **", `${MINIMAL}depDirs: ["**/node_modules"]\n`, /^depDirs\.0: /],
     ["depDirs が .git", `${MINIMAL}depDirs: [".git/hooks"]\n`, /^depDirs\.0: /],
-    ["env でトークンを渡す", `${MINIMAL}env: { CLAUDE_CODE_OAUTH_TOKEN: x }\n`, /^env\.CLAUDE_CODE_OAUTH_TOKEN: /],
+    ["env でトークンを渡す", `${MINIMAL}env: { CLAUDE_CODE_OAUTH_TOKEN: x }\n`, /^env\.CLAUDE_CODE_OAUTH_TOKEN: この環境変数は指定できません$/],
     ["env で API キーを渡す", `${MINIMAL}env: { ANTHROPIC_API_KEY: x }\n`, /^env\.ANTHROPIC_API_KEY: /],
     ["env で出口を変える", `${MINIMAL}env: { https_proxy: x }\n`, /^env\.https_proxy: /],
     ...["https://a.example", "a.example:443", "*.a.example", "localhost", "10.0.0.1", "0x7f.1", "[::1]", "a..example", "a.example."].map(
       (h) => [`allowHosts が ${h}`, `${MINIMAL}allowHosts: ["${h}"]\n`, /^allowHosts\.0: /] as const,
     ),
+    ["サービスに image が無い", `${MINIMAL}services: { db: { ready: x } }\n`, /^services\.db\.image: /],
+    ["サービスに ready が無い", `${MINIMAL}services: { db: { image: x } }\n`, /^services\.db\.ready: /],
+    ["サービスの知らない項目", `${MINIMAL}services: { db: { image: x, ready: x, ports: ["3306:3306"] } }\n`, /^services\.db: .*ports/],
+    ["サービスの env でトークンを渡す", `${MINIMAL}services: { db: { image: x, ready: x, env: { ANTHROPIC_API_KEY: x } } }\n`, /^services\.db\.env\.ANTHROPIC_API_KEY: この環境変数/],
+    ["extends なしでサービスが null", `${MINIMAL}services: { db: null }\n`, /^services\.db: /],
+    ...["DB", "1db", "my_db", "a.b", "db-", "x".repeat(64)].map((n) => [`サービス名が ${n}`, `${MINIMAL}services: { ${n}: { image: x, ready: x } }\n`, /^services\..+: サービス名は/] as const),
+    ...["localhost", "claude-proxy", "egress-proxy"].map((n) => [`サービス名が ${n}`, `${MINIMAL}services: { ${n}: { image: x, ready: x } }\n`, /^services\..+: この名前は CLI が使う/] as const),
     ["参照先のファイルが無い", `${MINIMAL}prompts: { review: r.md }\nconventions: c.md\n`, /prompts\.review: ファイルがありません.*\nconventions: ファイルがありません/],
   ] as const) {
     it(`不正: ${name}`, () => assert.match(errorsOf(stacks({ a: yaml })), expected));
   }
+
+  it("services: env は省略でき、名前は 63 文字まで使える", () => {
+    const long = "x".repeat(63);
+    const r = loadStack(stacks({ a: `${MINIMAL}services:\n  my-db2: { image: "mysql:8.4", ready: ping, env: { MYSQL_USER: test } }\n  ${long}: { image: x, ready: x }\n` }), "a");
+    assert.deepEqual(r.ok && r.stack.services, { "my-db2": { image: "mysql:8.4", ready: "ping", env: { MYSQL_USER: "test" } }, [long]: { image: "x", ready: "x", env: {} } });
+  });
 
   it("ディレクトリの外のファイルを、シンボリックリンクでも参照させない", () => {
     const dir = stacks({ a: `${MINIMAL}conventions: c.md\n` });
@@ -165,6 +178,29 @@ describe("継承（extends）", () => {
     assert.deepEqual(stack.prompts, {});
   });
 
+  it("services を足せる", () => {
+    const r = load(stacks({ a: "extends: node-pnpm\nservices: { db: { image: x, ready: y } }\n" }));
+    assert.deepEqual(r.stack, { ...base, services: { db: { image: "x", ready: "y", env: {} } } });
+    assert.equal(r.origins["services.db"], "own");
+  });
+
+  it("services はサービス名ごとに丸ごと置き換え、null で外し、書かなかったものは残す", () => {
+    // 同梱のスタックに services が無いので、重ねる処理を直接呼ぶ
+    const dir = stacks({ a: "" });
+    const source = { name: "a", dir: join(dir, "a"), origin: "user", overrides: false, base: { name: "b", dir } } as const;
+    const inherited = {
+      image: "i", test: "t",
+      services: { db: { image: "mysql:8.4", ready: "m", env: { MYSQL_USER: "u" } }, redis: { image: "redis:7", ready: "r" }, mail: { image: "mail", ready: "m" } },
+    };
+    const r = resolveStack(source, { services: { db: { image: "postgres:16", ready: "p" }, redis: null } }, inherited);
+    assert.ok(r.ok);
+    assert.deepEqual(r.stack.services, { db: { image: "postgres:16", ready: "p", env: {} }, mail: { image: "mail", ready: "m", env: {} } });
+    assert.deepEqual([r.origins["services.db"], r.origins["services.redis"], r.origins["services.mail"]], ["own", "removed", "base"]);
+    const shown = formatStack(r);
+    assert.deepEqual(parse(shown), r.stack);
+    for (const line of ["services:", "  db: # 利用者", "    image: postgres:16", "  mail: # 継承元", "  # redis: 利用者が外した"]) assert.ok(shown.split("\n").includes(line), `${line}\n---\n${shown}`);
+  });
+
   it("参照するファイルは、書いた側のディレクトリから読む", () => {
     const dir = stacks({ a: "extends: node-pnpm\nprompts: { review: r.md }\n", b: "extends: node-pnpm\nconventions: conventions.md\n" });
     assert.match(errorsOf(dir), /^prompts\.review: ファイルがありません: r\.md$/);
@@ -191,13 +227,15 @@ describe("継承（extends）", () => {
     ["配列は null にできない", "extends: node-pnpm\nsetup: null\n", /^setup: /],
     ["知らない項目", "extends: node-pnpm\ndepDir: [x]\n", /depDir/],
     ["指定できない環境変数", "extends: node-pnpm\nenv: { ANTHROPIC_API_KEY: null }\n", /^env\.ANTHROPIC_API_KEY: /],
+    ["サービスの項目は null にできない", "extends: node-pnpm\nservices: { db: { image: x, ready: null } }\n", /^services\.db\.ready: /],
+    ["サービスの一部だけを書く", "extends: node-pnpm\nservices: { db: { image: x } }\n", /^services\.db\.ready: /],
     ["extends なしで null", `${MINIMAL}lint: null\n`, /^lint: /],
   ] as const) {
     it(`不正: ${name}`, () => assert.match(errorsOf(stacks({ a: yaml, b: MINIMAL })), expected));
   }
 
   it("formatStack: YAML として読むと継承後の定義になる", () => {
-    const tricky = { "multi line": `extends: node-pnpm\nsetup: ["a # b", "x\\ny\\n\\nz", "${"long ".repeat(40)}"]\nenv: { CI: "a\\nb", MINE: "# x" }\nlint: null\n`, minimal: MINIMAL, "no env": `${MINIMAL}env: {}\n` };
+    const tricky = { "multi line": `extends: node-pnpm\nsetup: ["a # b", "x\\ny\\n\\nz", "${"long ".repeat(40)}"]\nenv: { CI: "a\\nb", MINE: "# x" }\nlint: null\n`, services: `${MINIMAL}services: { db: { image: x, ready: "a # b\\nc", env: { A: "x\\n\\ny" } } }\n`, minimal: MINIMAL, "no env": `${MINIMAL}env: {}\n` };
     for (const [name, yaml] of Object.entries(tricky)) {
       const r = load(stacks({ a: yaml }));
       assert.deepEqual(parse(formatStack(r)), r.stack, name);
@@ -253,6 +291,14 @@ describe("snpa stacks（実プロセス）", () => {
     const bad = cli("stacks", "show", "bad", "--stacks-dir", dir);
     assert.deepEqual([bad.code, bad.out], [30, ""]);
     assert.match(bad.err, /NG bad\n利用者 .*\n- extends: 継承元がありません/);
+  });
+
+  it("services があっても、validate と show は成功する", () => {
+    const dir = stacks({ a: `${MINIMAL}services: { db: { image: x, ready: y } }\n` });
+    assert.equal(cli("stacks", "validate", "a", "--stacks-dir", dir).code, 0);
+    const r = cli("stacks", "show", "a", "--stacks-dir", dir);
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.out, /^services:\n  db: # 利用者\n    image: x$/m);
   });
 
   it("指定した置き場が無ければ 30", () => {

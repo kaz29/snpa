@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { AUTH_ENV, selectAuth } from "./auth.js";
 import { askClaude } from "./claude.js";
 import { forgetSetup, Sandbox } from "./container.js";
@@ -19,6 +20,8 @@ export interface ContainerFlowOptions {
   claudeTimeoutMs?: number;
   /** テストなどの 1 回の実行を打ち切る時間 */
   commandTimeoutMs?: number;
+  /** push をやり直すまでの時間 */
+  pushRetryMs?: number[];
 }
 
 /** コンテナを用意し、その中で開発フローを実行する。終わり方によらず、コンテナを消してから戻る。 */
@@ -47,14 +50,44 @@ export function containerFlow(opts: ContainerFlowOptions): Flow {
     const specText = readSpec(req);
     checkResolutions(req, specText, warn);
     const protect = await tree.specFiles(req.specPath);
-    try {
-      return await runInContainer();
-    } finally {
+    /** 通信の失敗は、間を空けてやり直す */
+    const push = async () => {
+      for (const wait of [...(opts.pushRetryMs ?? [5_000, 20_000]), null]) {
+        try {
+          const { sha, pushed } = await tree.push(req.git.branch, signal);
+          ctx.update({ pushedSha: sha });
+          if (pushed) ctx.emit({ type: "pushed", branch: req.git.branch, sha });
+          return;
+        } catch (e) {
+          signal.throwIfAborted();
+          if (wait === null || !(e instanceof RunFailure && e.retryable)) throw e;
+          warn(`${e.message}\n${wait / 1000} 秒後にやり直します`);
+          await sleep(wait, undefined, { signal });
+        }
+      }
+    };
+    const result = await runInContainer().finally(async () => {
       // 退避できなくても結果は変えない。次の起動でやり直す
       await stash().catch((e: Error) => warn(`書きかけを退避できません: ${e.message}`));
+    }).catch(async (e) => {
+      await pushQuietly();
+      throw e;
+    });
+    if (result.state !== "approved") {
+      await pushQuietly();
+      return result;
+    }
+    await ctx.phase("finalize", push);
+    // PR の作成ができるまで、成功と誤解されないよう、再試行しない失敗で終える
+    throw new RunFailure("NOT_IMPLEMENTED", "レビューで承認され、push しましたが、PR の作成は未実装です（#18）", false);
+
+    /** 途中までの作業も人が見られるようにする（D28）。失敗しても、終わり方は変えない。中断では猶予が短いので push しない。 */
+    async function pushQuietly(): Promise<void> {
+      if (signal.aborted) return;
+      await push().catch((e: Error) => warn(`途中までのコミットを push できません: ${e.message}`));
     }
 
-    async function runInContainer(): Promise<Outcome> {
+    async function runInContainer(): Promise<Outcome | { state: "approved" }> {
       const sandbox = await Sandbox.start({ req, stack, auth, signal, onLine: opts.onLine, log, prepareImage: opts.prepareImage });
       try {
         log("コンテナの準備ができました");
@@ -83,10 +116,7 @@ export function containerFlow(opts: ContainerFlowOptions): Flow {
           // 仕様分析は済んでいる。書きかけの実装を見て、再開のたびに新しい質問で止まらないようにする
           log(`ループ ${req.loopStart} から再開するため、仕様分析を省きます`);
         }
-        const result = await loop.run();
-        if (result.state !== "approved") return result;
-        // finalize（#18）ができるまで、成功と誤解されないよう、再試行しない失敗で終える
-        throw new RunFailure("NOT_IMPLEMENTED", "レビューで承認されましたが、push と PR の作成は未実装です（#18）", false);
+        return await loop.run();
       } finally {
         // 消せなくても結果は変えない。残ったものは次の起動で消す
         await sandbox.remove().catch((e: Error) => warn(e.message));

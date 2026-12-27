@@ -7,7 +7,7 @@
 実装場所は `packages/sandbox`。新規に作る（[decisions.md](decisions.md) の D15）。
 
 ## 実装状況
-`run --request` の入出力・heartbeat・中断・終了処理と、コンテナの用意（依存のインストールまで）、`spec_analysis`、実装のループは実装済み。再開（`resume`）では回答を渡して分析し直すか、ループの途中なら分析を省く。不明点があれば `blocked`（40）で終わる。無ければテスト・実装・レビューを繰り返し、上限なら `loop_exceeded`（20）。レビューで承認されても、finalize（#18）が未実装なので `NOT_IMPLEMENTED`（30）で終わる。
+`run --request` の入出力・heartbeat・中断・終了処理と、コンテナの用意（依存のインストールまで）、`spec_analysis`、実装のループは実装済み。再開（`resume`）では回答を渡して分析し直すか、ループの途中なら分析を省く。不明点があれば `blocked`（40）で終わる。無ければテスト・実装・レビューを繰り返し、上限なら `loop_exceeded`（20）。どの終わり方でもコミットを push する。承認されても、PR の作成（#18）が未実装なので `NOT_IMPLEMENTED`（30）で終わる。
 
 - `bin/asbx.mjs`: 入口。どのディレクトリからでも起動できる
 - `src/cli.ts`: 引数と request の検証、シグナルの受け取り
@@ -180,7 +180,7 @@ reviewPoints: ["セキュリティ", "テストの網羅性", ...]
 - 引数や request が不正なら、`status.json` を書かずに 30 で終わる（出力先を信用できないため）。理由は stderr に出す。
 - workdir のブランチが `git.branch` と違えば、何もせずに `BRANCH_MISMATCH`（30）で終わる。
 - 原因の分からない例外は `INTERNAL_ERROR`（10、再試行可）にする。
-- `blocked` / `loop_exceeded` で止まるとき積んだコミットを push する（D28、[finalize.md](finalize.md)。未実装）。
+- `blocked` / `loop_exceeded` で止まるとき積んだコミットを push する（D28、[finalize.md](finalize.md)）。
 
 ## 受け入れ基準
 オーケストレーターの e2e（`packages/orchestrator/test/e2e.test.ts`）の `sandbox.cli` を実 CLI に差し替えても通ること（契約適合テスト）。

@@ -134,7 +134,7 @@ flowchart LR
   C --> CC
   CLI -- "docker exec" --> Con
   CLI -- "status / events" --> O
-  CLI -- "commit / push（未実装）" --> G
+  CLI -- "commit / push" --> G
 ```
 
 | 項目 | 内容 |
@@ -219,7 +219,7 @@ sequenceDiagram
 - 念のため、オーケストレーターの git には `core.hooksPath=/dev/null` と `core.fsmonitor=false` を付ける
 - `.git/config` はコンテナから読める。URL に埋め込まれた認証情報などがあれば `CREDENTIAL_IN_CLONE` で止める（D11）
 
-このため、**コンテナ内の AI はコミットできない**。フェーズごとに、CLI がホスト側でコミットする（[impl-loop.md](impl-loop.md)「ホスト側のコミット」。操作は実装済みで、フェーズから使うのはこれから）。そのとき、作業ツリーの中に別の `.git` が作られていないか調べ、あれば失敗にする。hooks を無効にする設定も付ける。
+このため、**コンテナ内の AI はコミットできない**。フェーズごとに、CLI がホスト側でコミットする（[impl-loop.md](impl-loop.md)「ホスト側のコミット」）。そのとき、作業ツリーの中に別の `.git` が作られていないか調べ、あれば失敗にする。hooks を無効にする設定も付ける。
 
 ## 実行の流れ
 1. スタック定義を読み、clone を調べる
@@ -228,8 +228,9 @@ sequenceDiagram
 4. volume を用意し、root の使い捨てコンテナで所有者を合わせる（作った直後の volume は root のもの）
 5. run 専用のネットワークを作り、作業用コンテナを起動して待機させる
 6. 必要なら `setup` を実行し、中継用コンテナを起動する
-7. 各フェーズを `docker exec` で実行する（`spec_analysis` だけ実装済み。その後は `NOT_IMPLEMENTED` で終わる）
+7. 各フェーズを `docker exec` で実行する（[impl-loop.md](impl-loop.md)）
 8. 成功・失敗・中断のどれでも、コンテナとネットワークを消す
+9. 中断でなければ、コミットを push する（[finalize.md](finalize.md)）
 
 | エラー | 再試行 | 意味 |
 |---|---|---|

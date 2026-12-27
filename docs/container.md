@@ -106,7 +106,7 @@ allowHosts: ["repo.packagist.org", "api.github.com", "codeload.github.com"]
 env: { COMPOSER_CACHE_DIR: /cache/composer }
 ```
 キャッシュの場所はツールごとに違うので、`env` で `/cache` の下を指定する。指定しないと `HOME`（run 専用）に置かれ、issue の間で共有されない。
-`setup` や `test` がリポジトリによって違うときは、`~/.snpa/stacks/my-app` のようにリポジトリ用のスタックを作り（[cli-spec.md](cli-spec.md)「置き場所」）、`defaultStack` か `stack:` ラベルで選ぶ。
+`setup` や `test` がリポジトリによって違うときは、`~/.snpa/stacks/my-app` のようにリポジトリ用のスタックを作り（[cli-spec.md](cli-spec.md)「置き場所」）、`defaultStack` か `stack:` ラベルで選ぶ。同梱のスタックと一部だけが違うなら、`extends` で継承し、違う項目だけを書く（[cli-spec.md](cli-spec.md)「継承」）。
 
 ## コンテナの構成
 

@@ -2,7 +2,7 @@ import { lstatSync, readFileSync, readdirSync, realpathSync, statSync } from "no
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parse } from "yaml";
+import { parse, stringify } from "yaml";
 import { z } from "zod";
 import { AUTH_ENV } from "./auth.js";
 import { EGRESS_ENV } from "./egress.js";
@@ -22,10 +22,7 @@ const DepDir = InnerPath.refine((p) => !p.includes("**") && !p.split("/").at(-1)
   .refine((p) => !p.split("/").includes(".git"), ".git は指定できません");
 /** CLI が決めるものと、秘密情報 */
 const RESERVED_ENV: string[] = ["HOME", "DISABLE_AUTOUPDATER", "ANTHROPIC_AUTH_TOKEN", ...AUTH_ENV, ...Object.keys(EGRESS_ENV)];
-const Env = z.record(
-  z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "環境変数の名前が不正です").refine((k) => !RESERVED_ENV.includes(k), "この環境変数は指定できません"),
-  z.string(),
-);
+const EnvName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "環境変数の名前が不正です").refine((k) => !RESERVED_ENV.includes(k), "この環境変数は指定できません");
 
 /** IP アドレスや `localhost`、`*` は使えない。末尾を英字で始まる名前に限るので、10 進や 16 進で書いた IP アドレスも通らない */
 const Host = Text.toLowerCase().refine(
@@ -33,32 +30,57 @@ const Host = Text.toLowerCase().refine(
   "`registry.npmjs.org` のようなホスト名だけを書いてください（URL、ポート、IP アドレス、`*` は不可）",
 );
 
-/** <置き場>/<name>/stack.yaml。書き間違いに気づけるよう、知らない項目はエラーにする。 */
-export const Stack = z.strictObject({
+/** stack.yaml の項目。既定値はここに付けない。付けると、継承するときに、省略した項目が継承元の値を消す */
+const fields = {
   /** コンテナのイメージ */
   image: Text,
   /** 依存のインストールなど、フローの前に順に実行するコマンド */
-  setup: z.array(Text).default([]),
+  setup: z.array(Text),
   test: Text,
-  lint: Text.optional(),
+  lint: Text,
   /** named volume を重ねるディレクトリ（clone からの相対パス。途中の階層に `*` 可） */
-  depDirs: z.array(DepDir).default([]),
+  depDirs: z.array(DepDir),
   /** 内容が変わったら setup をやり直すファイル（clone からの相対パス）。空なら毎回 setup を実行する */
-  lockfiles: z.array(InnerPath).default([]),
+  lockfiles: z.array(InnerPath),
   /** コンテナから通信してよい宛先（HTTPS のみ）。Claude の API は書かなくてよい */
-  allowHosts: z.array(Host).default([]),
+  allowHosts: z.array(Host),
   /** コンテナ全体に渡す環境変数。秘密情報は書かない */
-  env: Env.default({}),
-  /** フェーズごとのプロンプト（スタックのディレクトリからの相対パス）。省略したフェーズは標準のものを使う */
-  prompts: z
-    .strictObject({ spec_analysis: InnerPath, test_impl: InnerPath, prod_impl: InnerPath, review: InnerPath })
-    .partial()
-    .default({}),
-  /** 規約のファイル（スタックのディレクトリからの相対パス） */
-  conventions: InnerPath.optional(),
-  reviewPoints: z.array(Text).default([]),
+  env: z.record(EnvName, z.string()),
+  /** フェーズごとのプロンプト（書いたスタックのディレクトリからの相対パス）。省略したフェーズは標準のものを使う */
+  prompts: z.strictObject({ spec_analysis: InnerPath, test_impl: InnerPath, prod_impl: InnerPath, review: InnerPath }).partial(),
+  /** 規約のファイル（書いたスタックのディレクトリからの相対パス） */
+  conventions: InnerPath,
+  reviewPoints: z.array(Text),
+};
+
+/** <置き場>/<name>/stack.yaml。書き間違いに気づけるよう、知らない項目はエラーにする。 */
+export const Stack = z.strictObject({
+  ...fields,
+  setup: fields.setup.default([]),
+  lint: fields.lint.optional(),
+  depDirs: fields.depDirs.default([]),
+  lockfiles: fields.lockfiles.default([]),
+  allowHosts: fields.allowHosts.default([]),
+  env: fields.env.default({}),
+  prompts: fields.prompts.default({}),
+  conventions: fields.conventions.optional(),
+  reviewPoints: fields.reviewPoints.default([]),
 });
 export type Stack = z.infer<typeof Stack>;
+
+/** `extends` のある stack.yaml。すべて省略でき、無くてもよい項目は null で外せる */
+const DerivedStack = z
+  .strictObject({
+    ...fields,
+    lint: fields.lint.nullable(),
+    env: z.record(EnvName, z.string().nullable()),
+    prompts: z.strictObject({
+      spec_analysis: InnerPath.nullable(), test_impl: InnerPath.nullable(), prod_impl: InnerPath.nullable(), review: InnerPath.nullable(),
+    }).partial(),
+    conventions: fields.conventions.nullable(),
+  })
+  .partial()
+  .extend({ extends: Text });
 
 /** 使う定義の場所と出所 */
 export interface StackSource {
@@ -68,10 +90,26 @@ export interface StackSource {
   origin: "user" | "bundled";
   /** 利用者のもので、同名の同梱のスタックがある */
   overrides: boolean;
+  /** 継承元（同梱のスタック）。定義を読むまでは分からないので、listStacks の結果には無い */
+  base?: { name: string; dir: string };
+}
+
+/** 参照するファイル。キーは `conventions` か `prompts.<フェーズ>` */
+type FileKey = "conventions" | `prompts.${keyof Stack["prompts"]}`;
+
+export interface LoadedStack {
+  ok: true;
+  /** 継承後の定義 */
+  stack: Stack;
+  source: StackSource;
+  /** 参照するファイルの絶対パス。継承すると、読む場所が項目ごとに違う */
+  files: Partial<Record<FileKey, string>>;
+  /** 書かれていた項目が、どちらの定義のものか。`env` と `prompts` はキーごと（`env.CI`）。removed は null で外したもの。無ければ既定値 */
+  origins: Record<string, "own" | "base" | "removed">;
 }
 
 /** source は、定義が見つからなければ無い */
-export type StackResult = { ok: true; stack: Stack; source: StackSource } | { ok: false; errors: string[]; source?: StackSource };
+export type StackResult = LoadedStack | { ok: false; errors: string[]; source?: StackSource };
 
 /** 利用者の置き場。省略時は ~/.snpa/stacks */
 const userStacksDir = (stacksDir?: string) => stacksDir ?? join(homedir(), ".snpa", "stacks");
@@ -107,7 +145,11 @@ function stackNames(dir: string): string[] {
 }
 
 /** 出所の表示 */
-export const originLabel = ({ origin, overrides }: StackSource) => (origin === "bundled" ? "同梱" : overrides ? "利用者（同梱を上書き）" : "利用者");
+export function originLabel({ origin, overrides, base }: StackSource): string {
+  if (origin === "bundled") return "同梱";
+  const notes = [...(overrides ? ["同梱を上書き"] : []), ...(base ? [`${base.name} を継承`] : [])];
+  return notes.length ? `利用者（${notes.join("、")}）` : "利用者";
+}
 
 /** 定義を使えない理由。どの定義のことかが分かるよう、出所とパスを付ける */
 export const describeStackErrors = ({ errors, source }: StackResult & { ok: false }) =>
@@ -126,25 +168,108 @@ export function loadStack(stacksDir: string | undefined, name: string): StackRes
     return { ok: false, errors: [(e as Error).message] };
   }
   if (!source) return { ok: false, errors: [`スタックがありません（探した場所: ${resolve(userStacksDir(stacksDir))}、${BUNDLED_STACKS_DIR}）`] };
-  const { dir } = source;
-  let raw: unknown;
+  const own = readYaml(source.dir);
+  if (!own.ok) return { ok: false, source, errors: own.errors };
+  if (!isMap(own.raw) || !("extends" in own.raw)) return resolveStack(source, own.raw);
+  if (source.origin === "bundled") return { ok: false, source, errors: ["extends: 同梱のスタックでは使えません"] };
+
+  const derived = DerivedStack.safeParse(own.raw);
+  if (!derived.success) return { ok: false, source, errors: issuesOf(derived.error) };
+  const { extends: baseName, ...overlay } = derived.data;
+  // 同名の利用者のスタックがあっても、継承元は常に同梱から探す
+  const bundled = stackNames(BUNDLED_STACKS_DIR).sort();
+  if (!bundled.includes(baseName)) {
+    const reason = listStacks(stacksDir).some((s) => s.name === baseName) ? "利用者のスタックは継承できません" : "継承元がありません";
+    return { ok: false, source, errors: [`extends: ${reason}: ${baseName}（継承できるのは同梱のスタックだけ: ${bundled.join("、")}）`] };
+  }
+  const base = { name: baseName, dir: join(BUNDLED_STACKS_DIR, baseName) };
+  source = { ...source, base };
+  const inherited = readYaml(base.dir);
+  // 継承元の誤りを、利用者の定義の誤りと取り違えないよう、先に単独で検証する
+  const parsed = inherited.ok ? Stack.safeParse(inherited.raw) : undefined;
+  if (!inherited.ok || !parsed?.success) {
+    const errors = inherited.ok ? issuesOf(parsed!.error!) : inherited.errors;
+    return { ok: false, source, errors: errors.map((e) => `継承元 ${base.name}: ${e}`) };
+  }
+  return resolveStack(source, overlay, inherited.raw as Record<string, unknown>);
+}
+
+type Yaml = { ok: true; raw: unknown } | { ok: false; errors: string[] };
+function readYaml(dir: string): Yaml {
   try {
-    raw = parse(readFileSync(join(dir, "stack.yaml"), "utf8"));
+    return { ok: true, raw: parse(readFileSync(join(dir, "stack.yaml"), "utf8")) };
   } catch (e) {
-    return { ok: false, source, errors: [`stack.yaml を読めません: ${(e as Error).message.trim()}`] };
+    return { ok: false, errors: [`stack.yaml を読めません: ${(e as Error).message.trim()}`] };
   }
-  const parsed = Stack.safeParse(raw);
-  if (!parsed.success) {
-    return { ok: false, source, errors: parsed.error.issues.map((i) => `${i.path.join(".") || "(全体)"}: ${i.message}`) };
-  }
+}
+
+const isMap = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const issuesOf = (error: z.ZodError) => error.issues.map((i) => `${i.path.join(".") || "(全体)"}: ${i.message}`);
+/** キー単位で上書きする項目。ほかは項目ごと置き換える */
+const isKeyed = (key: string) => key === "env" || key === "prompts";
+
+/** 継承元に重ね、既定値を入れて検証し、参照しているファイルを確かめる */
+function resolveStack(source: StackSource, own: unknown, base: Record<string, unknown> = {}): StackResult {
+  const origins: LoadedStack["origins"] = {};
+  const overlay = (to: Record<string, unknown>, from: Record<string, unknown>, origin: "own" | "base", prefix = "") => {
+    for (const [key, value] of Object.entries(from)) {
+      if (!prefix && isKeyed(key) && isMap(value)) {
+        overlay((to[key] ??= {}) as Record<string, unknown>, value, origin, `${key}.`);
+      } else if (value === null && source.base) {
+        delete to[key];
+        origins[prefix + key] = "removed";
+      } else {
+        to[key] = value;
+        origins[prefix + key] = origin;
+      }
+    }
+    return to;
+  };
+  const parsed = Stack.safeParse(isMap(own) ? overlay(overlay({}, base, "base"), own, "own") : own);
+  if (!parsed.success) return { ok: false, source, errors: issuesOf(parsed.error) };
   const stack = parsed.data;
-  const files: [key: string, path: string][] = Object.entries(stack.prompts).map(([phase, path]) => [`prompts.${phase}`, path]);
-  if (stack.conventions) files.push(["conventions", stack.conventions]);
-  const errors = files.flatMap(([key, path]) => {
+
+  const files: LoadedStack["files"] = {};
+  const errors: string[] = [];
+  const paths = [...Object.entries(stack.prompts).map(([phase, path]) => [`prompts.${phase}`, path]), ["conventions", stack.conventions]] as [FileKey, string | undefined][];
+  for (const [key, path] of paths) {
+    if (path === undefined) continue;
+    // 書いた側のディレクトリから読む
+    const dir = origins[key] === "base" ? source.base!.dir : source.dir;
     const problem = checkFile(dir, path);
-    return problem ? [`${key}: ${problem}: ${path}`] : [];
-  });
-  return errors.length ? { ok: false, source, errors } : { ok: true, source, stack };
+    if (problem) errors.push(`${key}: ${problem}: ${path}`);
+    files[key] = join(dir, path);
+  }
+  return errors.length ? { ok: false, source, errors } : { ok: true, source, stack, files, origins };
+}
+
+/** 継承後の定義を、項目ごとの出所をコメントで付けた YAML にする */
+export function formatStack({ stack, source, origins }: LoadedStack): string {
+  const own = source.origin === "user" ? "利用者" : "同梱";
+  const lines = [`# ${source.name}: ${originLabel(source)} ${source.dir}`];
+  if (source.base) lines.push(`# 継承元: 同梱 ${source.base.dir}`);
+  const put = (path: string, key: string, value: unknown, indent = "") => {
+    const origin = origins[path];
+    if (origin === "removed") return void lines.push(`${indent}# ${key}: ${own}が外した`);
+    if (value === undefined) return;
+    // 折り返さない。コメントは最初の行の末尾に付けるので、値の途中に入ると壊れる
+    const [first, ...rest] = stringify({ [key]: value }, { lineWidth: 0 }).trimEnd().split("\n");
+    lines.push(`${indent}${first} # ${origin === "own" ? own : origin === "base" ? "継承元" : "既定値"}`, ...rest.map((l) => (l ? indent + l : l)));
+  };
+  for (const key of Object.keys(fields) as (keyof Stack)[]) {
+    const value = stack[key];
+    if (!isKeyed(key)) {
+      put(key, key, value);
+      continue;
+    }
+    const map = value as Record<string, string>;
+    const removed = Object.keys(origins).filter((p) => p.startsWith(`${key}.`) && origins[p] === "removed").map((p) => p.slice(key.length + 1));
+    if (Object.keys(map).length) lines.push(`${key}:`);
+    else if (removed.length) lines.push(`${key}: {}`);
+    else put(key, key, map);
+    for (const k of [...Object.keys(map), ...removed]) put(`${key}.${k}`, k, map[k], "  ");
+  }
+  return lines.join("\n");
 }
 
 function checkFile(dir: string, path: string): string | null {

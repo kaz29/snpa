@@ -10,7 +10,7 @@ import { RunFailure } from "./flow.js";
 import { prepareRun, type Prepared, type SpecRunOptions } from "./prepare.js";
 import { createRedactor, type Redact } from "./redact.js";
 import { executeRun, type RunOptions } from "./run.js";
-import { describeStackErrors, listStacks, loadStack, originLabel } from "./stack.js";
+import { describeStackErrors, formatStack, listStacks, loadStack, originLabel } from "./stack.js";
 import { formatEvent, formatReport, loadReport, nextSteps, shellQuote } from "./status.js";
 
 const USAGE = `usage:
@@ -20,6 +20,7 @@ const USAGE = `usage:
   snpa status <dir>                   run の状態を表示する（outputDir か、その親を指定する）
   snpa stacks list                    スタック定義の一覧を表示する
   snpa stacks validate [name]         スタック定義を検証する（省略時はすべて）
+  snpa stacks show <name>             継承後のスタック定義を、項目ごとの出所を付けて表示する
   snpa clean --output-dir <dir>       run のコンテナと専用 volume を消す（共通キャッシュは残す）
   snpa doctor [--stack <name>]        Docker や、Claude と GitHub の認証などの前提を点検する
 
@@ -221,6 +222,12 @@ async function cleanCommand(outputDir: string, print: (m: string) => void, fail:
 
 function stacksCommand(args: string[], stacksDir: string | undefined, print: (m: string) => void, fail: (m: string) => number): number {
   const [command, name] = args;
+  if (command === "show" && args.length === 2) {
+    const r = loadStack(stacksDir, name!);
+    if (!r.ok) return fail(`NG ${name}\n${describeStackErrors(r)}`);
+    print(formatStack(r));
+    return 0;
+  }
   const isList = command === "list" && args.length === 1;
   if (!isList && !(command === "validate" && args.length <= 2)) return fail(USAGE);
 

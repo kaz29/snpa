@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { BUNDLED_STACKS_DIR, listStacks, loadStack, originLabel } from "../src/stack.js";
+import { parse } from "yaml";
+import { BUNDLED_STACKS_DIR, formatStack, listStacks, loadStack, originLabel } from "../src/stack.js";
 
 const BIN = resolve(dirname(fileURLToPath(import.meta.url)), "../bin/snpa.mjs");
 const MINIMAL = "image: node:22\ntest: pnpm test\n";
@@ -47,6 +48,8 @@ describe("loadStack", () => {
       ok: true,
       source: { name: "a", dir: join(dir, "a"), origin: "user", overrides: false },
       stack: { image: "node:22", test: "pnpm test", setup: [], depDirs: [], lockfiles: [], allowHosts: [], env: {}, prompts: {}, reviewPoints: [] },
+      files: {},
+      origins: { image: "own", test: "own" },
     });
   });
 
@@ -127,6 +130,81 @@ describe("利用者の置き場と同梱", () => {
   });
 });
 
+describe("継承（extends）", () => {
+  const BASE = join(BUNDLED_STACKS_DIR, "node-pnpm");
+  const load = (dir: string, name = "a") => {
+    const r = loadStack(dir, name);
+    assert.ok(r.ok, r.ok ? "" : r.errors.join("\n"));
+    return r;
+  };
+  const base = load(stacks(), "node-pnpm").stack;
+
+  it("書いた項目だけを変え、省略した項目は、既定値ではなく継承元の値にする", () => {
+    const dir = stacks({ a: "extends: node-pnpm\ntest: pnpm test:unit\n" });
+    const r = load(dir);
+    assert.deepEqual(r.stack, { ...base, test: "pnpm test:unit" });
+    assert.deepEqual(r.source, { name: "a", dir: join(dir, "a"), origin: "user", overrides: false, base: { name: "node-pnpm", dir: BASE } });
+    assert.equal(originLabel(r.source), "利用者（node-pnpm を継承）");
+    assert.deepEqual([r.origins.test, r.origins.image, r.origins["env.CI"]], ["own", "base", "base"]);
+  });
+
+  it("extends だけなら、継承元と同じになる", () => {
+    assert.deepEqual(load(stacks({ a: "extends: node-pnpm\n" })).stack, base);
+  });
+
+  it("配列は結合せずに置き換え、env はキー単位で上書きする", () => {
+    const { stack } = load(stacks({ a: "extends: node-pnpm\nallowHosts: [a.example]\nsetup: []\nenv: { CI: \"1\", MINE: x }\n" }));
+    assert.deepEqual([stack.allowHosts, stack.setup], [["a.example"], []]);
+    assert.deepEqual(stack.env, { ...base.env, CI: "1", MINE: "x" });
+  });
+
+  it("null で外せる", () => {
+    const { stack, files, origins } = load(stacks({ a: "extends: node-pnpm\nlint: null\nconventions:\nenv: { NODE_OPTIONS: null }\nprompts: { review: null }\n" }));
+    assert.deepEqual([stack.lint, stack.conventions, files, origins.lint], [undefined, undefined, {}, "removed"]);
+    assert.deepEqual(stack.env, Object.fromEntries(Object.entries(base.env).filter(([k]) => k !== "NODE_OPTIONS")));
+    assert.deepEqual(stack.prompts, {});
+  });
+
+  it("参照するファイルは、書いた側のディレクトリから読む", () => {
+    const dir = stacks({ a: "extends: node-pnpm\nprompts: { review: r.md }\n", b: "extends: node-pnpm\nconventions: conventions.md\n" });
+    assert.match(errorsOf(dir), /^prompts\.review: ファイルがありません: r\.md$/);
+    writeFileSync(join(dir, "a", "r.md"), "x");
+    assert.deepEqual(load(dir).files, { conventions: join(BASE, "conventions.md"), "prompts.review": join(dir, "a", "r.md") });
+    // 継承元と同じファイル名でも、利用者が書いたなら利用者のものを探す
+    assert.match(errorsOf(dir, "b"), /^conventions: ファイルがありません/);
+  });
+
+  it("同名の同梱のスタックを継承できる。別のスタックからの継承は、上書きされていても同梱を指す", () => {
+    const dir = stacks({ "node-pnpm": "extends: node-pnpm\ntest: mine\n", a: "extends: node-pnpm\n" });
+    const r = load(dir, "node-pnpm");
+    assert.deepEqual([r.stack.test, r.stack.image], ["mine", base.image]);
+    assert.equal(originLabel(r.source), "利用者（同梱を上書き、node-pnpm を継承）");
+    assert.equal(load(dir).stack.test, base.test);
+  });
+
+  for (const [name, yaml, expected] of [
+    ["継承元が無い", "extends: none\n", /^extends: 継承元がありません: none（.*node-pnpm/],
+    ["利用者のスタックを指す", "extends: b\n", /^extends: 利用者のスタックは継承できません: b（.*node-pnpm/],
+    ["置き場の外を指す", "extends: ../node-pnpm\n", /^extends: 継承元がありません/],
+    ["extends が空", "extends:\n", /^extends: /],
+    ["必須の項目は外せない", "extends: node-pnpm\ntest: null\n", /^test: /],
+    ["配列は null にできない", "extends: node-pnpm\nsetup: null\n", /^setup: /],
+    ["知らない項目", "extends: node-pnpm\ndepDir: [x]\n", /depDir/],
+    ["指定できない環境変数", "extends: node-pnpm\nenv: { ANTHROPIC_API_KEY: null }\n", /^env\.ANTHROPIC_API_KEY: /],
+    ["extends なしで null", `${MINIMAL}lint: null\n`, /^lint: /],
+  ] as const) {
+    it(`不正: ${name}`, () => assert.match(errorsOf(stacks({ a: yaml, b: MINIMAL })), expected));
+  }
+
+  it("formatStack: YAML として読むと継承後の定義になる", () => {
+    const tricky = { "multi line": `extends: node-pnpm\nsetup: ["a # b", "x\\ny\\n\\nz", "${"long ".repeat(40)}"]\nenv: { CI: "a\\nb", MINE: "# x" }\nlint: null\n`, minimal: MINIMAL, "no env": `${MINIMAL}env: {}\n` };
+    for (const [name, yaml] of Object.entries(tricky)) {
+      const r = load(stacks({ a: yaml }));
+      assert.deepEqual(parse(formatStack(r)), r.stack, name);
+    }
+  });
+});
+
 describe("snpa stacks（実プロセス）", () => {
   const mixed = stacks({ good: MINIMAL, bad: "image: x\n" });
 
@@ -163,6 +241,20 @@ describe("snpa stacks（実プロセス）", () => {
     assert.equal(cli("stacks", "validate", "none", "--stacks-dir", mixed).code, 30);
   });
 
+  it("show: 継承後の値を、項目ごとの出所を付けて表示する", () => {
+    const dir = stacks({ a: "extends: node-pnpm\ntest: pnpm test:unit\nlint: null\nenv: { MINE: x, NODE_OPTIONS: null }\n", bad: "extends: none\n", good: MINIMAL });
+    const r = cli("stacks", "show", "a", "--stacks-dir", dir);
+    assert.equal(r.code, 0, r.err);
+    for (const line of [`# a: 利用者（node-pnpm を継承） ${join(dir, "a")}`, "test: pnpm test:unit # 利用者", "# lint: 利用者が外した", "allowHosts: # 継承元", '  CI: "true" # 継承元', "  MINE: x # 利用者", "  # NODE_OPTIONS: 利用者が外した", "prompts: {} # 既定値"]) {
+      assert.ok(r.out.split("\n").includes(line), `${line}\n---\n${r.out}`);
+    }
+    assert.match(cli("stacks", "show", "node-pnpm").out, /^test: pnpm test # 同梱$/m);
+    assert.match(cli("stacks", "show", "good", "--stacks-dir", dir).out, /^setup: \[\] # 既定値$/m);
+    const bad = cli("stacks", "show", "bad", "--stacks-dir", dir);
+    assert.deepEqual([bad.code, bad.out], [30, ""]);
+    assert.match(bad.err, /NG bad\n利用者 .*\n- extends: 継承元がありません/);
+  });
+
   it("指定した置き場が無ければ 30", () => {
     for (const c of ["list", "validate"]) {
       const r = cli("stacks", c, "--stacks-dir", join(mixed, "none"));
@@ -179,7 +271,7 @@ describe("snpa stacks（実プロセス）", () => {
   });
 
   it("使い方の誤りは usage を表示して 30", () => {
-    for (const args of [["stacks"], ["stacks", "list", "x"], ["stacks", "validate", "a", "b"], ["run", "--stacks-dir", "x"], ["clean"], ["clean", "x", "--output-dir", "x"], ["stacks", "list", "--output-dir", "x"], ["doctor", "x"], ["stacks", "list", "--stack", "x"]]) {
+    for (const args of [["stacks"], ["stacks", "list", "x"], ["stacks", "validate", "a", "b"], ["stacks", "show"], ["stacks", "show", "a", "b"], ["run", "--stacks-dir", "x"], ["clean"], ["clean", "x", "--output-dir", "x"], ["stacks", "list", "--output-dir", "x"], ["doctor", "x"], ["stacks", "list", "--stack", "x"]]) {
       const r = cli(...args);
       assert.equal(r.code, 30, args.join(" "));
       assert.match(r.err, /usage:/);

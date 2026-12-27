@@ -6,13 +6,14 @@ import { RunFailure } from "./flow.js";
 export const CLAUDE_VERSION = "2.1.358";
 
 /** 公式のインストーラーで入れ、どの UID からも使える場所に実体を置く。UID の名前が無いと動かないツールのため、passwd にも足す。
- * setup で入れたコマンドを使えるよう、HOME の中の .local/bin に PATH を通す。 */
+ * setup で入れたコマンドを使えるよう、HOME の中の .local/bin に PATH を通す。HOME は AI が書けるので、
+ * 末尾に足す。先頭だと、そこに置いた偽物が sh や node、mktemp の代わりに動く。 */
 const DOCKERFILE = `ARG BASE=scratch
 FROM \${BASE}
 ARG CLAUDE_VERSION
 ARG AGENT_UID
 ARG AGENT_GID
-ENV PATH=/home/agent/.local/bin:\${PATH}
+ENV PATH=\${PATH}:/home/agent/.local/bin
 USER root
 RUN set -eu; \\
   export HOME=/tmp/claude-install; mkdir -p "$HOME"; \\

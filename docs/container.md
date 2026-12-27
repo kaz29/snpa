@@ -158,7 +158,7 @@ flowchart LR
 
 | 項目 | 内容 |
 |---|---|
-| イメージ | スタックの `image` に、版を固定した Claude CLI を足した派生イメージを自動で作る（D19）。元のイメージには bash と curl が必要。元のイメージが手元にあれば、更新は確かめない。`~/.local/bin` に PATH を通すので、`setup` で入れたコマンドはそこに置く |
+| イメージ | スタックの `image` に、版を固定した Claude CLI を足した派生イメージを自動で作る（D19）。元のイメージには bash と curl が必要。元のイメージが手元にあれば、更新は確かめない。`~/.local/bin` を PATH の末尾に足すので、`setup` で入れたコマンドはそこに置く。イメージにある同名のコマンドが先に使われる |
 | ユーザー | ホストの UID:GID（D20）。CLI を root で動かすとエラーにする |
 | 権限 | `--cap-drop ALL`、`--security-opt no-new-privileges`。Docker のソケットは渡さない |
 | Claude の認証情報 | 選んだ 1 つだけを、中継用コンテナに標準入力で渡す（D25、[impl-loop.md](impl-loop.md)「認証情報の中継」）。作業用コンテナには仮の値だけを渡す |
@@ -197,6 +197,8 @@ flowchart LR
 | 対策 | 防ぐもの |
 |---|---|
 | `/usr/local/bin/claude` を絶対パスで呼ぶ | `HOME` に置かれた偽の `claude` |
+| CLI が起動する `sh` と、コンテナの主プロセスの `sleep` も絶対パス（`/bin/sh`、`/bin/sleep`）で呼ぶ | `HOME` に置かれた偽の `sh` が、テストの終了コードや Claude の結果を偽ること。偽の `sleep` が、再起動のたびに動き続けること |
+| `~/.local/bin` は PATH の末尾に足す | `sh -c` の中で呼ぶ `mktemp` や `node` など、イメージにあるコマンドの差し替え |
 | 毎回、空の `CLAUDE_CONFIG_DIR` を作って使う | `HOME` の設定 |
 | `--setting-sources ""` | リポジトリの設定。**`--safe-mode` だけでは、`env` と `apiKeyHelper` が効いてしまう** |
 | `--safe-mode`、`--strict-mcp-config` | リポジトリの hooks、`CLAUDE.md`、MCP サーバーなど |

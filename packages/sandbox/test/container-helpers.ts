@@ -50,6 +50,18 @@ const hasDocker = spawnSync("docker", ["version"], { stdio: "ignore" }).status =
 // CI で気づかないうちに省かれないよう、CI では Docker が無ければ失敗させる
 export const noDocker = !hasDocker && !process.env.CI ? "Docker がありません" : false;
 
+/** 後で消す run を登録する */
+export function track(outputDir: string, workdir: string): string {
+  const key = runKey(outputDir);
+  keys.push(key);
+  caches.push(cacheVolume(inspectClone(workdir), "s"));
+  return key;
+}
+export function buildFakeClaude(): string {
+  execFileSync("docker", ["build", "-q", "-t", FAKE_IMAGE, "-"], { input: FAKE_DOCKERFILE });
+  return FAKE_IMAGE;
+}
+
 const keys: string[] = [];
 export const caches: string[] = [];
 export const ids = (key: string, what: "ps" | "volume" | "network") =>
@@ -71,9 +83,7 @@ export function cleanUp() {
 
 export function prepare(over: Record<string, unknown> = {}) {
   const c = clone();
-  const key = runKey(c.req.outputDir);
-  keys.push(key);
-  caches.push(cacheVolume(inspectClone(c.workdir), "s"));
+  const key = track(c.req.outputDir, c.workdir);
   writeFileSync(join(c.workdir, "lock"), "1");
   const def = { image: IMAGE, test: "true", setup: ["echo run >> /cache/setups"], lockfiles: ["lock"], depDirs: ["node_modules"], ...over };
   const logs: string[] = [];
@@ -91,7 +101,7 @@ export function prepare(over: Record<string, unknown> = {}) {
 /** 偽の Claude で run 全体を実行する */
 export function prepareAnalysis(result: unknown, { code = 0, stack = {}, timeoutMs = 60_000, commandTimeoutMs = 60_000 }: { code?: number; stack?: Record<string, unknown>; timeoutMs?: number; commandTimeoutMs?: number } = {}) {
   const p = prepare(stack);
-  execFileSync("docker", ["build", "-q", "-t", FAKE_IMAGE, "-"], { input: FAKE_DOCKERFILE });
+  buildFakeClaude();
   writeFileSync(join(p.workdir, "spec.md"), "上限を付ける");
   commitAll(p.workdir);
   writeFileSync(join(p.workdir, "fake.json"), typeof result === "string" ? result : JSON.stringify(result));

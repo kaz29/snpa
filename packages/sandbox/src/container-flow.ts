@@ -12,13 +12,15 @@ import { ensurePullRequest, noChanges, pullRequestText, selectGitHub } from "./p
 import { createRedactor } from "./redact.js";
 import { checkResolutions, phaseInput, readSpec, renameAnswered, SpecAnalysis, specAnalysisPrompt } from "./spec-analysis.js";
 import { loadStack } from "./stack.js";
-import { resolveIdent, WorkTree } from "./work-tree.js";
+import { resolveIdent, WorkTree, type Ident } from "./work-tree.js";
 
 export interface ContainerFlowOptions {
   stacksDir: string;
   /** コンテナや docker の出力 */
   onLine: (line: string) => void;
   prepareImage?: PrepareImage;
+  /** コミットする人。省略時は、環境変数か workdir の git の設定から決める */
+  ident?: Ident;
   /** Claude の 1 回の実行を打ち切る時間 */
   claudeTimeoutMs?: number;
   /** テストなどの 1 回の実行を打ち切る時間 */
@@ -42,7 +44,7 @@ export function containerFlow(opts: ContainerFlowOptions): Flow {
     const log = (message: string) => ctx.emit({ type: "log", level: "info", message });
     const warn = (message: string) => ctx.emit({ type: "log", level: "warn", message });
     // 時間のかかるコンテナの用意より先に確かめる
-    const tree = await WorkTree.open(req.workdir, await resolveIdent(req.workdir));
+    const tree = await WorkTree.open(req.workdir, opts.ident ?? (await resolveIdent(req.workdir)));
     await tree.checkSpecCommitted(req.specPath);
     /** コミットされなかった変更を残すと、オーケストレーターが人の変更を取り込むときに失敗しうる */
     const stash = async () => {

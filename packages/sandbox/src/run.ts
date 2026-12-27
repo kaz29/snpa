@@ -15,6 +15,8 @@ export interface RunOptions {
   /** 中断後、フローの後始末を待つ時間。オーケストレーターが SIGKILL するまでの猶予（既定 10 秒）より短くする */
   cancelGraceMs?: number;
   redact?: Redact;
+  /** 記録したイベントを受け取る。秘密情報は除いてある */
+  onEvent?: (event: RunEvent) => void;
 }
 
 type Finish =
@@ -31,7 +33,10 @@ export async function executeRun(req: RunRequest, opts: RunOptions): Promise<num
   const signal = opts.signal ?? new AbortController().signal;
   const now = () => new Date().toISOString();
   const events = new JsonlEventWriter({ path: join(req.outputDir, "events.jsonl"), runId: req.runId, schema: RunEvent });
-  const emit = (e: { type: string } & Record<string, unknown>) => events.emit(redact(e));
+  const emit = (e: { type: string } & Record<string, unknown>) => {
+    const event = events.emit(redact(e)) as RunEvent; // schema に RunEvent を渡している
+    opts.onEvent?.(event);
+  };
 
   const startedAt = now();
   let finished = false; // 中断で打ち切ったフローが、後から上書きしないようにする

@@ -48,7 +48,7 @@
 - [x] コンテナ実行: clone マウント、depDirs への volume 重ね掛け（ロックファイルハッシュで再インストール判定）、キャッシュ volume（D17）、UID/権限、issue クローズ時の volume 削除 (#14)。詳細は [container.md](container.md)
 - [ ] コンテナから外向きの通信を制限する (#49)
 - [x] finalize（ホスト側）: push → Draft PR → `pushed` / `pr_created` (#18)。詳細は [finalize.md](finalize.md)
-- [ ] `run --spec ... --stack ...`（人用） (#19)。`status` と `doctor` は実装済み。設計は [human-cli.md](human-cli.md)
+- [x] `run --spec ... --stack ...`、`status`、`doctor`（人用） (#19)。詳細は [human-cli.md](human-cli.md)
 - [x] 契約適合テスト: e2e の `sandbox.cli` を実 CLI に差し替えても通る (#20)。詳細は [contract-test.md](contract-test.md)
 
 ### M3: オーケストレーターの実運用化

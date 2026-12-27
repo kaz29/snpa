@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
-import { readdirSync, realpathSync } from "node:fs";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { lstatSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { RunRequest } from "@agent-sandbox/common";
 import { RunFailure } from "./flow.js";
 
@@ -30,6 +30,15 @@ const run = (cwd: string, args: string[], opts: { env?: NodeJS.ProcessEnv; input
     child.stdin!.on("error", () => {}); // 読まずに終わった場合。理由は終了コードで分かる
     child.stdin!.end(opts.input ?? "");
   });
+
+/** 残っていると、別のリポジトリを操作してしまう環境変数 */
+const REPO_ENV = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_NAMESPACE"];
+
+/** 認証のために、ホストの git の設定を使って実行する。作業ツリーを読み書きする操作には使わない。 */
+export function hostGit(cwd: string, args: string[], opts: { signal?: AbortSignal; timeout?: number } = {}): Promise<string> {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !REPO_ENV.includes(k)));
+  return run(cwd, ["-c", "core.hooksPath=/dev/null", ...args], { env: { ...env, GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" }, ...opts });
+}
 
 /** コミットする人。オーケストレーターは環境変数で渡す。手で動かすときは、ホストの git の設定を使う。 */
 export async function resolveIdent(workdir: string, env: NodeJS.ProcessEnv = process.env): Promise<Ident> {
@@ -61,8 +70,6 @@ export function findNestedGit(workdir: string): string | null {
 const CI_DIRS = [".github/workflows", ".github/actions"];
 
 const PUSH_TIMEOUT_MS = 2 * 60_000;
-/** 残っていると、別のリポジトリを操作してしまう環境変数 */
-const REPO_ENV = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_NAMESPACE"];
 
 export type CommitPhase = "test_impl" | "prod_impl";
 const COMMIT_TYPE: Record<CommitPhase, string> = { test_impl: "test", prod_impl: "feat" };
@@ -218,10 +225,9 @@ export class WorkTree {
     const remote = (await this.git(["for-each-ref", "--format=%(objectname)", `refs/remotes/origin/${branch}`])).trim();
     if (remote === sha) return { sha, pushed: false };
     if (!(await this.git(["remote"])).split("\n").includes("origin")) throw new RunFailure("PUSH_REJECTED", "push できません: origin がありません", false);
-    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !REPO_ENV.includes(k)));
-    const args = ["-c", "core.hooksPath=/dev/null", "-c", "push.gpgSign=false", "push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no", "origin", `HEAD:refs/heads/${branch}`];
+    const args = ["-c", "push.gpgSign=false", "push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no", "origin", `HEAD:refs/heads/${branch}`];
     try {
-      await run(this.workdir, args, { env: { ...env, GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" }, signal, timeout: PUSH_TIMEOUT_MS });
+      await hostGit(this.workdir, args, { signal, timeout: PUSH_TIMEOUT_MS });
     } catch (e) {
       const { message, stdout } = e as GitError;
       const refused = stdout.split("\n").find((l) => l.startsWith("!"));
@@ -232,6 +238,58 @@ export class WorkTree {
       throw new RunFailure("PUSH_FAILED", message, true);
     }
     return { sha, pushed: true };
+  }
+
+  /** checkout していない clone で、起点から作業ブランチを作る。base を省くと、リモートの既定のブランチから。 */
+  static async startBranch(workdir: string, ident: Ident, branch: string, base?: string): Promise<{ baseBranch: string; baseSha: string }> {
+    const tree = new WorkTree(workdir, ident);
+    const prefix = "refs/remotes/origin/";
+    const ref = base === undefined ? (await tree.git(["symbolic-ref", `${prefix}HEAD`]).catch(() => "")).trim() : `${prefix}${base}`;
+    const baseSha = ref && (await tree.git(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]).catch(() => "")).trim();
+    if (!baseSha) throw new RunFailure("BASE_MISSING", base === undefined ? "リモートの既定のブランチが分かりません。--base で指定してください" : `リモートに起点のブランチがありません: ${base}`, false);
+    await tree.git(["checkout", "--quiet", "--no-track", "-b", branch, baseSha]);
+    return { baseBranch: ref.slice(prefix.length), baseSha };
+  }
+
+  async currentBranch(): Promise<string | null> {
+    return (await this.git(["symbolic-ref", "--quiet", "--short", "HEAD"]).catch(() => "")).trim() || null;
+  }
+
+  /** コミットにあるファイルの内容。無ければ null */
+  async readFile(rev: string, path: string): Promise<string | null> {
+    return this.git(["cat-file", "blob", `${rev}:${path}`]).catch(() => null);
+  }
+
+  /** リモートの作業ブランチを取り込む。分岐していれば止める。 */
+  async pull(branch: string, signal: AbortSignal): Promise<void> {
+    this.checkNested();
+    try {
+      // GitHub で消されたブランチを「push 済み」と誤らないよう、prune する
+      await hostGit(this.workdir, ["fetch", "--quiet", "--prune", "--no-recurse-submodules", "origin"], { signal });
+    } catch (e) {
+      signal.throwIfAborted();
+      throw new RunFailure("FETCH_FAILED", `リモートの変更を取得できません: ${(e as Error).message}`, true);
+    }
+    const remote = `refs/remotes/origin/${branch}`;
+    if (!(await this.git(["for-each-ref", "--format=%(objectname)", remote]))) return;
+    await this.git(["merge", "--quiet", "--ff-only", remote]).catch((e: Error) => {
+      throw new RunFailure("BRANCH_DIVERGED", `作業ブランチ ${branch} がリモートと分岐しています。${this.workdir} で統合してから、もう一度実行してください: ${e.message}`, false);
+    });
+  }
+
+  /** 人の指示書を書き込んでコミットし、SHA を返す。git から見て変更が無ければ null */
+  async commitSpec(path: string, text: string, message: string): Promise<string | null> {
+    this.checkNested();
+    // ブランチには AI の作ったリンクもありうる。clone の外に書き込まないようにする
+    const parts = path.split("/");
+    const link = parts.map((_, i) => parts.slice(0, i + 1).join("/")).find((p) => lstatSync(join(this.workdir, p), { throwIfNoEntry: false })?.isSymbolicLink());
+    if (link) throw new RunFailure("SPEC_INVALID", `作業ブランチでは、指示書のパスがシンボリックリンクです: ${link}`, false);
+    mkdirSync(dirname(join(this.workdir, path)), { recursive: true });
+    writeFileSync(join(this.workdir, path), text);
+    await this.git(["add", "--force", "--", path]);
+    if (!(await this.git(["diff", "--cached", "--name-only", "HEAD", "--", path]))) return null;
+    await this.git(["commit", "--quiet", "--no-verify", "--cleanup=whitespace", "-F", "-", "--", path], `${message}\n`);
+    return this.head();
   }
 
   private async nameStatus([command, ...args]: string[]): Promise<PhaseCommit["files"]> {

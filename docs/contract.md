@@ -47,7 +47,7 @@
 | 人の仕切り直し（`ai:ready` の付け直し） | `resume` | 0 |
 | ブロッカー解消後の再開、自動再試行、オーケストレーターの再起動後の復旧 | `resume` | 前回の `status.loop.current` |
 
-- 決めるのはオーケストレーター。CLI は `status.prev.json` から推測せず、この値に従う。
+- 決めるのはオーケストレーター。CLI は `status.prev.json` から推測せず、この値に従う。人用の `run --spec` では、request を組み立てる側として CLI が決める（[human-cli.md](human-cli.md)）。
 - 前回の attempt が `status.json` を書かずに落ちたときは、最後に分かっているループ番号を使う。
 - `maxLoops` を超える値は `maxLoops` に丸める。
 

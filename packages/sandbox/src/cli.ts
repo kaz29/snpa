@@ -1,15 +1,21 @@
-import { existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { EXIT_CODES, RunRequest } from "@agent-sandbox/common";
 import { cleanRun, RunActiveError } from "./clean.js";
 import { containerFlow } from "./container-flow.js";
 import { diagnose, type Check } from "./doctor.js";
-import { createRedactor } from "./redact.js";
+import { RunFailure } from "./flow.js";
+import { prepareRun, type Prepared, type SpecRunOptions } from "./prepare.js";
+import { createRedactor, type Redact } from "./redact.js";
 import { executeRun, type RunOptions } from "./run.js";
 import { DEFAULT_STACKS_DIR, listStacks, loadStack } from "./stack.js";
-import { formatReport, loadReport } from "./status.js";
+import { formatEvent, formatReport, loadReport, nextSteps } from "./status.js";
 
 const USAGE = `usage:
+  asbx run --spec <path> --stack <name>
+                                      指示書を実装し、Draft PR を作る。もう一度実行すると、続きから動く
   asbx run --request <request.json>   オーケストレーターからの依頼を実行する
   asbx status <dir>                   run の状態を表示する（outputDir か、その親を指定する）
   asbx stacks list                    スタック定義の一覧を表示する
@@ -18,7 +24,23 @@ const USAGE = `usage:
   asbx doctor [--stack <name>]        Docker や、Claude と GitHub の認証などの前提を点検する
 
 options:
-  --stacks-dir <dir>   スタック定義の場所（既定: このリポジトリの stacks/）`;
+  --stacks-dir <dir>   スタック定義の場所（既定: このリポジトリの stacks/）
+
+run --spec の options:
+  --max-loops <N>         実装とレビューを繰り返す上限（1〜50。既定: 5）
+  --base <branch>         起点と、PR の宛先（既定: origin の既定のブランチ）
+  --name <name>           run の名前。同じ指示書で、最初からやり直すときに使う
+  --github <owner/repo>   PR を作るリポジトリ（既定: origin の URL から読む。github.com だけ）
+  --github-api <url>      GitHub Enterprise Server の API の URL
+  --runs-root <dir>       clone と結果の置き場所（既定: ~/.asbx/runs）`;
+
+const DEFAULT_MAX_LOOPS = 5;
+const text = { type: "string" } as const;
+const OPTIONS = {
+  request: text, "stacks-dir": text, "output-dir": text, stack: text, spec: text, "max-loops": text, base: text, name: text,
+  github: text, "github-api": text, "runs-root": text, help: { type: "boolean", short: "h" },
+} as const;
+type Values = ReturnType<typeof parseArgs<{ options: typeof OPTIONS }>>["values"];
 
 /** CLI の本体。終了コードを返す。入力の誤りはやり直しても直らないので、再試行しない 30 にする。 */
 export async function main(argv: string[], opts: Partial<RunOptions> = {}): Promise<number> {
@@ -28,44 +50,69 @@ export async function main(argv: string[], opts: Partial<RunOptions> = {}): Prom
     return EXIT_CODES.failed_fatal;
   };
 
-  let requestPath: string;
-  let stacksDir: string;
+  const print = (message: string) => console.log(redact(message));
+
+  let values: Values;
+  let positionals: string[];
   try {
-    const { values, positionals } = parseArgs({
-      args: argv,
-      allowPositionals: true,
-      options: { request: { type: "string" }, "stacks-dir": { type: "string" }, "output-dir": { type: "string" }, stack: { type: "string" }, help: { type: "boolean", short: "h" } },
-    });
-    if (values.help) {
-      console.log(USAGE);
-      return 0;
-    }
-    stacksDir = values["stacks-dir"] ?? DEFAULT_STACKS_DIR;
-    const outputDir = values["output-dir"];
-    if (positionals[0] === "clean") {
-      // --stacks-dir は使わないが、受け取る。オーケストレーターは sandbox.cli に書かれた指定を、run にも clean にも付ける
-      if (positionals.length !== 1 || !outputDir || values.request !== undefined) return fail(USAGE);
-      return await cleanCommand(outputDir, (m) => console.log(redact(m)), fail);
-    }
-    if (outputDir !== undefined) return fail(USAGE);
-    if (positionals[0] === "doctor") {
-      if (positionals.length !== 1 || values.request !== undefined) return fail(USAGE);
-      return doctorCommand(await diagnose({ stacksDir, stack: values.stack }), (m) => console.log(redact(m)));
-    }
-    if (values.stack !== undefined) return fail(USAGE);
-    if (positionals[0] === "status") {
-      if (positionals.length !== 2 || values.request !== undefined || values["stacks-dir"] !== undefined) return fail(USAGE);
-      return statusCommand(positionals[1]!, (m) => console.log(redact(m)), fail);
-    }
-    if (positionals[0] === "stacks" && values.request === undefined) {
-      return stacksCommand(positionals.slice(1), stacksDir, (m) => console.log(redact(m)), fail);
-    }
-    if (positionals.length !== 1 || positionals[0] !== "run" || !values.request) return fail(USAGE);
-    requestPath = values.request;
+    ({ values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: OPTIONS }));
   } catch (e) {
     return fail(`${(e as Error).message}\n\n${USAGE}`);
   }
+  if (values.help) {
+    print(USAGE);
+    return 0;
+  }
+  const [command, ...args] = positionals;
+  /** 引数の数と、使えるオプションを確かめる。書き間違いを無視して動かさない */
+  const accepts = (count: number, ...names: (keyof Values)[]) => args.length === count && Object.keys(values).every((k) => names.includes(k as keyof Values));
+  const stacksDir = values["stacks-dir"] ?? DEFAULT_STACKS_DIR;
+  switch (command) {
+    case "clean":
+      // --stacks-dir は使わないが、受け取る。オーケストレーターは sandbox.cli に書かれた指定を、run にも clean にも付ける
+      if (!accepts(0, "output-dir", "stacks-dir") || !values["output-dir"]) return fail(USAGE);
+      return cleanCommand(values["output-dir"], print, fail);
+    case "doctor":
+      if (!accepts(0, "stack", "stacks-dir")) return fail(USAGE);
+      return doctorCommand(await diagnose({ stacksDir, stack: values.stack }), print);
+    case "status":
+      if (!accepts(1)) return fail(USAGE);
+      return statusCommand(args[0]!, print, fail);
+    case "stacks":
+      if (!accepts(args.length, "stacks-dir")) return fail(USAGE);
+      return stacksCommand(args, stacksDir, print, fail);
+    case "run":
+      if (values.request && accepts(0, "request", "stacks-dir")) return withSignals((signal) => runRequest(values.request!, stacksDir, { signal, ...opts, redact }, fail));
+      if (values.spec && values.stack && accepts(0, "spec", "stack", "stacks-dir", "max-loops", "base", "name", "github", "github-api", "runs-root")) {
+        const maxLoops = Number(values["max-loops"] ?? DEFAULT_MAX_LOOPS);
+        if (!Number.isInteger(maxLoops) || maxLoops < 1 || maxLoops > 50) return fail(`--max-loops は 1〜50 の整数にしてください: ${values["max-loops"]}`);
+        const { spec, stack, base, name, github } = values;
+        const runsRoot = values["runs-root"] ?? join(homedir(), ".asbx", "runs");
+        return withSignals((signal) => runSpec({ spec: spec!, stack: stack!, stacksDir, maxLoops, base, name, github, githubApi: values["github-api"], runsRoot, signal }, { ...opts, redact }, print, fail));
+      }
+      return fail(USAGE);
+    default:
+      return fail(USAGE);
+  }
+}
 
+type RunOverrides = Partial<RunOptions> & { redact: Redact };
+
+/** 終了の合図を受け取れるようにして実行する。2 回目以降は何も起きない。後始末の途中で落とさないため、終わるまで外さない。 */
+async function withSignals(body: (signal: AbortSignal) => Promise<number>): Promise<number> {
+  const ac = new AbortController();
+  const stop = () => ac.abort();
+  process.on("SIGTERM", stop);
+  process.on("SIGINT", stop);
+  try {
+    return await body(ac.signal);
+  } finally {
+    process.off("SIGTERM", stop);
+    process.off("SIGINT", stop);
+  }
+}
+
+async function runRequest(requestPath: string, stacksDir: string, opts: RunOverrides, fail: (m: string) => number): Promise<number> {
   let req: RunRequest;
   try {
     const parsed = RunRequest.safeParse(JSON.parse(readFileSync(requestPath, "utf8")));
@@ -77,22 +124,64 @@ export async function main(argv: string[], opts: Partial<RunOptions> = {}): Prom
   } catch (e) {
     return fail(`request を読めません: ${requestPath}: ${(e as Error).message}`);
   }
+  return execute(req, { flow: containerFlow({ stacksDir, onLine: (line) => console.log(opts.redact(line)) }), ...opts });
+}
 
-  const ac = new AbortController();
-  const stop = () => ac.abort(); // 2 回目以降は何も起きない。後始末の途中で落とさないため、外さずに残す
-  process.on("SIGTERM", stop);
-  process.on("SIGINT", stop);
-  const flow = containerFlow({ stacksDir, onLine: (line) => console.log(redact(line)) });
+async function execute(req: RunRequest, opts: RunOptions & { redact: Redact }): Promise<number> {
   try {
-    return await executeRun(req, { flow, signal: ac.signal, ...opts, redact });
+    return await executeRun(req, opts);
   } catch (e) {
     // status.json を書けないなど、契約どおりに報告できない失敗
-    console.error(redact(`実行に失敗しました: ${(e as Error).message}`));
+    console.error(opts.redact(`実行に失敗しました: ${(e as Error).message}`));
     return EXIT_CODES.failed_retryable;
-  } finally {
-    process.off("SIGTERM", stop);
-    process.off("SIGINT", stop);
   }
+}
+
+/** 人が指示書から直接動かす（docs/human-cli.md）。準備の後は、run --request と同じ処理を通る。 */
+async function runSpec(o: SpecRunOptions, opts: RunOverrides, print: (m: string) => void, fail: (m: string) => number): Promise<number> {
+  let prepared: Prepared;
+  try {
+    print("前提を確かめ、専用の clone を用意しています");
+    prepared = await prepareRun(o);
+  } catch (e) {
+    if (o.signal.aborted) {
+      fail("中断しました");
+      return EXIT_CODES.cancelled;
+    }
+    fail(e instanceof RunFailure ? `${e.code}: ${e.message}` : `準備に失敗しました: ${(e as Error).message}`);
+    return e instanceof RunFailure && !e.retryable ? EXIT_CODES.failed_fatal : EXIT_CODES.failed_retryable;
+  }
+  const { req, ident, specCommit } = prepared;
+  const { git, github, specPath, outputDir, loopStart } = req;
+  print([
+    `${req.runId}  ${req.mode === "new" ? "新しく始めます" : loopStart > 0 ? `ループ ${loopStart} から続けます` : "仕様分析から始めます"}`,
+    `  リポジトリ ${github!.owner}/${github!.repo}`,
+    `  起点       ${git.baseBranch}（${git.baseSha.slice(0, 7)}。push していないコミットは含みません）`,
+    `  ブランチ   ${git.branch}`,
+    `  出力先     ${outputDir}`,
+    "",
+  ].join("\n"));
+  const log = join(outputDir, "cli.log");
+  const flow = opts.flow ?? containerFlow({ stacksDir: o.stacksDir, ident, onLine: (line) => appendFileSync(log, `${opts.redact(line)}\n`) });
+  const code = await execute(req, {
+    signal: o.signal,
+    ...opts,
+    flow: (ctx) => {
+      if (specCommit) ctx.emit({ type: "spec_commit", sha: specCommit, files: [specPath] });
+      return flow(ctx);
+    },
+    onEvent: (e) => {
+      const line = formatEvent(e);
+      if (line) print(line);
+    },
+  });
+  try {
+    const report = loadReport(outputDir);
+    print(`\n${formatReport(report)}\n\n${nextSteps(report.status, { specPath, outputDir })}`);
+  } catch (e) {
+    fail(`結果を表示できません: ${(e as Error).message}`);
+  }
+  return code;
 }
 
 const MARK = { ok: "OK  ", warn: "注意", ng: "NG  " } as const;

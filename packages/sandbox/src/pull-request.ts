@@ -1,4 +1,4 @@
-import type { RunRequest } from "@agent-sandbox/common";
+import type { RunRequest } from "@snpa/common";
 import type { Finding, Findings } from "./findings.js";
 import { RunFailure } from "./flow.js";
 import { issueTitle } from "./work-tree.js";

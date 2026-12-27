@@ -5,14 +5,14 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { Status } from "@agent-sandbox/common";
+import { Status } from "@snpa/common";
 import { formatReport, isAlive, loadReport } from "../src/status.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const BIN = resolve(here, "../bin/asbx.mjs");
+const BIN = resolve(here, "../bin/snpa.mjs");
 const fixture = (name: string): Status => Status.parse(JSON.parse(readFileSync(resolve(here, `../../common/fixtures/status.${name}.json`), "utf8")));
 const show = (over: Partial<Status> = {}, base = "succeeded", warnings: string[] = []) => formatReport({ status: { ...fixture(base), ...over }, warnings });
-const asbx = (...args: string[]) => spawnSync(process.execPath, [BIN, ...args], { encoding: "utf8" });
+const snpa = (...args: string[]) => spawnSync(process.execPath, [BIN, ...args], { encoding: "utf8" });
 
 /** runs/issue-1 の形のディレクトリを作る */
 function runDir(status: string, events: object[] = []) {
@@ -86,7 +86,7 @@ describe("status", () => {
   it("実プロセス: 読めれば状態によらず 0。無い、壊れている、引数の誤りは 30", () => {
     const { dir, out } = runDir(JSON.stringify(fixture("loop_exceeded")));
     for (const d of [dir, out]) {
-      const r = asbx("status", d);
+      const r = snpa("status", d);
       assert.equal(r.status, 0, r.stderr);
       assert.match(r.stdout, /^issue-124  /);
     }
@@ -99,7 +99,7 @@ describe("status", () => {
       [["status", dir, "--stack", "x"], /usage/],
     ];
     for (const [args, message] of cases) {
-      const r = asbx(...args);
+      const r = snpa(...args);
       assert.equal(r.status, 30, args.join(" "));
       assert.match(r.stderr, message);
       assert.equal(r.stdout, "");

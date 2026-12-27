@@ -1,4 +1,4 @@
-import type { Blocker } from "@agent-sandbox/common";
+import type { Blocker } from "@snpa/common";
 
 /** 仕様ドキュメントに追記する「確定事項」節 */
 export function renderSpecAddendum(input: {

@@ -9,7 +9,7 @@ import { selectAuth } from "../src/auth.js";
 import { diagnose, isShim, type Check } from "../src/doctor.js";
 import { DEFAULT_STACKS_DIR } from "../src/stack.js";
 
-const BIN = resolve(dirname(fileURLToPath(import.meta.url)), "../bin/asbx.mjs");
+const BIN = resolve(dirname(fileURLToPath(import.meta.url)), "../bin/snpa.mjs");
 const KEY = "sk-ant-test-0123456789abcdef";
 const find = (checks: Check[], name: string) => checks.find((c) => c.name === name)!;
 const respond = (status: number) => (async () => new Response("{}", { status })) as typeof fetch;
@@ -68,7 +68,7 @@ describe("doctor", () => {
     const dir = mkdtempSync(join(tmpdir(), "doctor-"));
     const run = async (stack?: string) => (await diagnose({ stacksDir: dir, stack, env: {} })).filter((c) => c.name.startsWith("スタック"));
     assert.deepEqual((await run()).map((c) => c.level), ["ng"], "1 つも無い");
-    for (const [n, yaml] of [["good", "image: asbx-no-such-image\ntest: x\n"], ["bad", "image: x\n"]] as const) {
+    for (const [n, yaml] of [["good", "image: snpa-no-such-image\ntest: x\n"], ["bad", "image: x\n"]] as const) {
       mkdirSync(join(dir, n));
       writeFileSync(join(dir, n, "stack.yaml"), yaml);
     }
@@ -78,14 +78,14 @@ describe("doctor", () => {
   });
 
   it("shim を、同じ引数の node が親かどうかで見分ける", () => {
-    const self = "/v/tools/node/bin/node /x/asbx.mjs doctor";
+    const self = "/v/tools/node/bin/node /x/snpa.mjs doctor";
     const argv0 = "/v/tools/node/bin/node";
     for (const [parent, expected] of [
-      ["node /x/asbx.mjs doctor", true],
-      ["/Users/a b/.volta/bin/node /x/asbx.mjs doctor", true],
+      ["node /x/snpa.mjs doctor", true],
+      ["/Users/a b/.volta/bin/node /x/snpa.mjs doctor", true],
       ["-zsh", false],
-      ["/bin/zsh -c node /x/asbx.mjs doctor", false],
-      ["/bin/sh -ec /x/node /x/asbx.mjs doctor", false],
+      ["/bin/zsh -c node /x/snpa.mjs doctor", false],
+      ["/bin/sh -ec /x/node /x/snpa.mjs doctor", false],
       ["/x/node orchestrator.ts config.json", false],
     ] as const) assert.equal(isShim(parent, self, argv0), expected, parent);
   });

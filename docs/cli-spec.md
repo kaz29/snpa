@@ -1,4 +1,4 @@
-# sandbox CLI（asbx）仕様
+# sandbox CLI（snpa）仕様
 
 > **状態: 実装済み**。契約は [contract.md](contract.md)、残作業は [roadmap.md](roadmap.md)。
 
@@ -9,7 +9,7 @@
 ## 実装状況
 `run --request` の入出力・heartbeat・中断・終了処理と、コンテナの用意（依存のインストールまで）、`spec_analysis`、実装のループは実装済み。再開（`resume`）では回答を渡して分析し直すか、ループの途中なら分析を省く。不明点があれば `blocked`（40）で終わる。無ければテスト・実装・レビューを繰り返し、上限なら `loop_exceeded`（20）。中断のほかは、どの終わり方でもコミットを push する。承認されたら Draft PR を作り、`succeeded`（0）で終わる（[finalize.md](finalize.md)）。
 
-- `bin/asbx.mjs`: 入口。どのディレクトリからでも起動できる
+- `bin/snpa.mjs`: 入口。どのディレクトリからでも起動できる
 - `src/cli.ts`: 引数と request の検証、シグナルの受け取り
 - `src/run.ts`（`executeRun`）: 実行の枠。status / events / heartbeat / 終了コードを一手に書く
 - `src/flow.ts`: フローの型。フェーズの実装は `FlowContext`（`phase` / `update` / `emit` / `signal`）だけを通して報告し、結果を返すか `RunFailure` を投げる
@@ -26,7 +26,7 @@
 - `src/work-tree.ts`: ホスト側の git の操作（書きかけの退避、コミット、指示書の保護）
 - `src/container.ts`: コンテナと volume の操作、`setup`。`src/image.ts`: 派生イメージ。`src/clean.ts`: 片付け。`src/workspace.ts`: clone の検査と `depDirs` の展開。`src/docker.ts`: `docker` コマンドの実行
 
-オーケストレーターの `sandbox.cli` には `node` の実体と `bin/asbx.mjs` を絶対パスで指定する（例: `packages/orchestrator/config.example.json`）。Volta の shim の `node` を挟むと SIGTERM が届かず、CLI が残る。書くべきパスは `asbx doctor` で分かる。
+オーケストレーターの `sandbox.cli` には `node` の実体と `bin/snpa.mjs` を絶対パスで指定する（例: `packages/orchestrator/config.example.json`）。Volta の shim の `node` を挟むと SIGTERM が届かず、CLI が残る。書くべきパスは `snpa doctor` で分かる。
 
 ## コマンド
 
@@ -178,7 +178,7 @@ reviewPoints: ["セキュリティ", "テストの網羅性", ...]
 - GitHub 認証情報はコンテナに渡さない。push と PR 作成はホスト側の CLI プロセスで行う。
 
 ## 契約上の義務
-- 入力は `@agent-sandbox/common` の `RunRequest` で検証し、出力は `writeStatusAtomic` / `JsonlEventWriter` で書く。
+- 入力は `@snpa/common` の `RunRequest` で検証し、出力は `writeStatusAtomic` / `JsonlEventWriter` で書く。
 - running 中は `heartbeatAt` を約 30 秒ごとに更新する。
 - SIGTERM（と SIGINT）でコンテナを止め、`cancelled` を書いて 130 で終了する。後始末は 8 秒まで待ち、終わらなければ打ち切る（オーケストレーターは既定 10 秒で SIGKILL する）。
 - 秘密情報をログ・イベントに出さない。名前に `TOKEN` / `SECRET` / `PASSWORD` / `API_KEY` などを含む環境変数の値（8 文字以上）と、GitHub・Anthropic・AWS のキーの形をした文字列、URL に埋め込まれた認証情報を `***` に置き換える。それ以外の形の秘密情報は検出できない。

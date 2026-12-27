@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import type { Blocker } from "@agent-sandbox/common";
+import type { Blocker } from "@snpa/common";
 import type { AuthEnv } from "./auth.js";
 import { askClaude } from "./claude.js";
 import type { ExecResult, Sandbox } from "./container.js";

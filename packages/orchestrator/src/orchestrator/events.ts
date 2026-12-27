@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { JsonlEventWriter, OrchestratorEvent } from "@agent-sandbox/common";
+import { JsonlEventWriter, OrchestratorEvent } from "@snpa/common";
 
 /** orchestrator-events.jsonl の書き手（このプロセスだけが書く＝単一ライター）。run ごとに1つ。 */
 export class OrchestratorEvents {

@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { parseEventsJsonl, readStatus, type Blocker, type Phase, type RunEvent, type RunState, type Status } from "@agent-sandbox/common";
+import { parseEventsJsonl, readStatus, type Blocker, type Phase, type RunEvent, type RunState, type Status } from "@snpa/common";
 
 /* status.json の人向けの表示（docs/human-cli.md） */
 
@@ -134,7 +134,7 @@ export function nextSteps({ state, branch, error }: Status, { specPath, outputDi
   const log = `コンテナの出力: ${join(outputDir, "cli.log")}`;
   const steps: Record<RunState, string[]> = {
     running: [],
-    succeeded: ["PR をレビューしてください。直したいことがあれば、指示書を直して、同じコマンドを実行すると、同じ PR に積まれます", `終わったら片付けてください: asbx clean --output-dir ${shellQuote(outputDir)}`],
+    succeeded: ["PR をレビューしてください。直したいことがあれば、指示書を直して、同じコマンドを実行すると、同じ PR に積まれます", `終わったら片付けてください: snpa clean --output-dir ${shellQuote(outputDir)}`],
     blocked: [`手元の ${specPath} に答えを書き足して、${again}`],
     loop_exceeded: [`残った指摘を見て、手元の ${specPath} を直すか、${branch} に修正を push してから、${again}`],
     failed: [error?.retryable ? `続きから動かすには、${again}` : `エラーの原因を直してから、${again}`, log],

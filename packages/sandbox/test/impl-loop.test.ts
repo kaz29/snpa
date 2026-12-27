@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { parseEventsJsonl, type RunRequest } from "@agent-sandbox/common";
+import { parseEventsJsonl, type RunRequest } from "@snpa/common";
 import { cacheVolume } from "../src/container.js";
 import { loadFindings, saveFindings, toReview, type Finding } from "../src/findings.js";
 import { inspectClone } from "../src/workspace.js";
@@ -75,7 +75,7 @@ describe("実装のループ（偽の Claude と実際の Docker）", { skip: no
       calls: () => count() - done,
       input: (n: number) => JSON.parse(p.got(`input-${done + n}`)),
       arg: (n: number, name: string) => { const a = p.got(`args-${done + n}`).split("\0"); return a[a.indexOf(name) + 1]; },
-      log: () => sh("git", ["log", "--reverse", "--format=%s|%(trailers:key=Asbx-Loop,valueonly,separator=%x2C)", `${p.req.git.baseSha}..HEAD`], p.workdir).split("\n").filter(Boolean),
+      log: () => sh("git", ["log", "--reverse", "--format=%s|%(trailers:key=Snpa-Loop,valueonly,separator=%x2C)", `${p.req.git.baseSha}..HEAD`], p.workdir).split("\n").filter(Boolean),
       list: () => parseEventsJsonl(p.events()).events,
       clean: () => {
         assert.equal(sh("git", ["status", "--porcelain"], p.workdir), "");

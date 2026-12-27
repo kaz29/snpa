@@ -1,4 +1,4 @@
-# @agent-sandbox/orchestrator
+# @snpa/orchestrator
 
 Symphony 方式のポーリング型オーケストレーター。状態はトラッカーのラベルと `runs/<runId>/` のファイルにのみ持つ（DB なし）。
 
@@ -17,10 +17,10 @@ Symphony 方式のポーリング型オーケストレーター。状態はト�
 `factory` コマンドができるまでは、付属のスクリプトで回答する。`runsRoot` は設定と同じ場所を指定する（相対パスは `packages/orchestrator` から）。
 
 ```bash
-pnpm --filter @agent-sandbox/orchestrator reply ./runs                               # 未解決の停止と回答案を表示
-pnpm --filter @agent-sandbox/orchestrator reply ./runs issue-12 resume --use-draft   # 回答案のまま再開
-pnpm --filter @agent-sandbox/orchestrator reply ./runs issue-12 resume --answer b1="最大50" --instructions "変更は小さく"
-pnpm --filter @agent-sandbox/orchestrator reply ./runs issue-12 abort                # 中止
+pnpm --filter @snpa/orchestrator reply ./runs                               # 未解決の停止と回答案を表示
+pnpm --filter @snpa/orchestrator reply ./runs issue-12 resume --use-draft   # 回答案のまま再開
+pnpm --filter @snpa/orchestrator reply ./runs issue-12 resume --answer b1="最大50" --instructions "変更は小さく"
+pnpm --filter @snpa/orchestrator reply ./runs issue-12 abort                # 中止
 ```
 
 `runs/` に書ける人は誰でも承認できる。アクセス制限はマシンとディレクトリの権限で行う。形式と動作は [docs/human-loop.md](../../docs/human-loop.md)。

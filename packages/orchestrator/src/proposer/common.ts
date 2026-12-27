@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { text } from "node:stream/consumers";
 import { parseArgs } from "node:util";
 import { z } from "zod";
-import { Blocker } from "@agent-sandbox/common";
+import { Blocker } from "@snpa/common";
 import type { BlockerProposal } from "../orchestrator/ports.js";
 
 /** CommandProposer が stdin に渡す JSON のうち、使う項目 */

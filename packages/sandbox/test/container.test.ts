@@ -6,7 +6,7 @@ import { createServer, type AddressInfo } from "node:net";
 import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
-import { readStatus, writeStatusAtomic } from "@agent-sandbox/common";
+import { readStatus, writeStatusAtomic } from "@snpa/common";
 import { cleanRun, RunActiveError } from "../src/clean.js";
 import { cacheVolume, mountArg, runKey, type Sandbox } from "../src/container.js";
 import { executeRun } from "../src/run.js";
@@ -147,8 +147,8 @@ describe("Sandbox（実際の Docker）", { skip: noDocker }, () => {
   it("環境変数は指定したコマンドにだけ渡す", async () => {
     const p = prepare();
     const s = await p.start();
-    assert.equal((await s.exec("echo [$ASBX_TEST_VALUE]", { env: { ASBX_TEST_VALUE: "v1" } })).tail, "[v1]");
-    assert.equal((await s.exec("echo [$ASBX_TEST_VALUE]")).tail, "[]");
+    assert.equal((await s.exec("echo [$SNPA_TEST_VALUE]", { env: { SNPA_TEST_VALUE: "v1" } })).tail, "[v1]");
+    assert.equal((await s.exec("echo [$SNPA_TEST_VALUE]")).tail, "[]");
     await s.remove();
   });
 
@@ -175,7 +175,7 @@ describe("Sandbox（実際の Docker）", { skip: noDocker }, () => {
     assert.doesNotMatch(r.tail, /dummy-token/);
     // 外側のネットワークにいる無関係のコンテナからは使えない
     for (const name of ["proxy", "egress"]) {
-      const ip = sh("docker", ["inspect", "--format", "{{.NetworkSettings.Networks.bridge.IPAddress}}", `asbx-${name}-${p.key}`]);
+      const ip = sh("docker", ["inspect", "--format", "{{.NetworkSettings.Networks.bridge.IPAddress}}", `snpa-${name}-${p.key}`]);
       assert.match(ip, /^\d+\./);
       const other = spawnSync("docker", ["run", "--rm", "--network", "bridge", IMAGE, "wget", "-T", "3", "-O-", `http://${ip}:8080/`], { encoding: "utf8" });
       assert.match(other.stderr, /refused/);
@@ -183,7 +183,7 @@ describe("Sandbox（実際の Docker）", { skip: noDocker }, () => {
     const all = ids(p.key, "ps");
     assert.equal(all.length, 3);
     assert.doesNotMatch(sh("docker", ["inspect", ...all]), /dummy-token/);
-    const proxy = `asbx-proxy-${p.key}`;
+    const proxy = `snpa-proxy-${p.key}`;
     const state = () => sh("docker", ["inspect", "--format", "{{.State.Running}}", proxy]);
     assert.equal(state(), "true");
     (s as unknown as { stopProxy: () => void }).stopProxy(); // CLI が落ちたときと同じく、標準入力を閉じる
@@ -205,7 +205,7 @@ describe("Sandbox（実際の Docker）", { skip: noDocker }, () => {
     const s = await p.start();
     try {
       const connect = async (host: string, target: number) => (await s.exec(`nc -w 3 ${host} ${target} </dev/null`)).code;
-      const subnet = sh("docker", ["network", "inspect", "--format", "{{(index .IPAM.Config 0).Subnet}}", `asbx-net-${p.key}`]);
+      const subnet = sh("docker", ["network", "inspect", "--format", "{{(index .IPAM.Config 0).Subnet}}", `snpa-net-${p.key}`]);
       const gateway = subnet.replace(/\.\d+\/\d+$/, ".1");
       for (const host of ["host.docker.internal", "192.168.65.254", "172.17.0.1", gateway, lan]) assert.notEqual(await connect(host, port), 0, host);
       assert.equal(reached, 0);
@@ -247,7 +247,7 @@ describe("Sandbox（実際の Docker）", { skip: noDocker }, () => {
     const third = await p.start();
     assert.equal(await setups(third), "2");
     await third.remove();
-    const deps = ids(p.key, "volume").filter((v) => v.startsWith("asbx-deps-"));
+    const deps = ids(p.key, "volume").filter((v) => v.startsWith("snpa-deps-"));
     assert.equal(deps.length, 1);
     sh("docker", ["volume", "rm", ...deps]);
     const fourth = await p.start();
@@ -309,7 +309,7 @@ describe("Sandbox（実際の Docker）", { skip: noDocker }, () => {
     assert.ok(args.includes("--safe-mode"));
     assert.equal(value("--system-prompt"), specAnalysisPrompt("独自の観点"));
     assert.equal(p.got("config"), "", "HOME の設定を使わない");
-    assert.match(p.got("env"), /^CLAUDE_CODE_OAUTH_TOKEN=asbx-placeholder$/m);
+    assert.match(p.got("env"), /^CLAUDE_CODE_OAUTH_TOKEN=snpa-placeholder$/m);
     assert.match(p.got("env"), /^ANTHROPIC_BASE_URL=http:\/\/claude-proxy:8080$/m);
     assert.doesNotMatch(p.got("env"), /dummy-/);
     assert.doesNotMatch(p.got("env"), /ANTHROPIC_API_KEY/);

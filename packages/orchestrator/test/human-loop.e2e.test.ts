@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { readStops, writeReceipt, writeReply, writeStop } from "@agent-sandbox/common";
+import { readStops, writeReceipt, writeReply, writeStop } from "@snpa/common";
 import type { Orchestrator } from "../src/orchestrator/orchestrator.js";
 import { saveState } from "../src/orchestrator/state.js";
 import { T, attemptsOf, body, clock, closings, dirOf, eventsOf, lastStop, receiptOf, reply, requestOf, settle, setup, sh, sleep, stateOf, type Setup } from "./helpers.js";

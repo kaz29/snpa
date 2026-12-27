@@ -5,7 +5,7 @@ import { createServer, type AddressInfo } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { after, before, describe, it, mock } from "node:test";
 import { fileURLToPath } from "node:url";
-import { RunRequest, parseEventsJsonl, readStatus, writeStatusAtomic, type Status } from "@agent-sandbox/common";
+import { RunRequest, parseEventsJsonl, readStatus, writeStatusAtomic, type Status } from "@snpa/common";
 import { main } from "../src/cli.js";
 import { containerFlow } from "../src/container-flow.js";
 import { RunFailure, type Flow, type FlowContext } from "../src/flow.js";
@@ -50,7 +50,7 @@ function setup(files: Record<string, string> = {}) {
       spec: () => git(work, "show", `HEAD:${SPEC}`),
     };
   };
-  /** asbx run --spec を実行し、終了コードと表示を返す */
+  /** snpa run --spec を実行し、終了コードと表示を返す */
   const go = async (flow: Flow, extra: string[] = [], spec = join(repo, SPEC)) => {
     let output = "";
     const mocks = (["log", "error"] as const).map((m) => mock.method(console, m, (s: string) => void (output += `${s}\n`)));
@@ -104,7 +104,7 @@ describe("run --spec", () => {
     const { events, errors } = parseEventsJsonl(readFileSync(join(run.out, "events.jsonl"), "utf8"));
     assert.deepEqual(errors, []);
     assert.deepEqual(events.flatMap((e) => (e.type === "spec_commit" ? [[e.sha, e.files]] : [])), [[run.head(), [SPEC]]]);
-    assert.match(r.output, /起点       main（[^]*\d\d:\d\d:\d\d  実装を始めます\n\d\d:\d\d:\d\d  警告: 気になる点\n[^]*完了しました[^]*次にすること\n[^]*asbx clean --output-dir /);
+    assert.match(r.output, /起点       main（[^]*\d\d:\d\d:\d\d  実装を始めます\n\d\d:\d\d:\d\d  警告: 気になる点\n[^]*完了しました[^]*次にすること\n[^]*snpa clean --output-dir /);
   });
 
   it("具体例 2・3・4: 終わり方と指示書の変更から、続ける位置を決める。人の push は取り込む", async () => {
@@ -288,7 +288,7 @@ describe("run --spec", () => {
     }));
     await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
     git(s.repo, "remote", "set-url", "origin", `http://127.0.0.1:${(server.address() as AddressInfo).port}/o/r.git`);
-    const bin = resolve(dirname(fileURLToPath(import.meta.url)), "../bin/asbx.mjs");
+    const bin = resolve(dirname(fileURLToPath(import.meta.url)), "../bin/snpa.mjs");
     const child = spawn(process.execPath, [bin, "run", "--spec", SPEC, "--stack", "s", "--stacks-dir", s.stacksDir, "--runs-root", s.runsRoot, "--github", "o/r"], { cwd: s.repo, detached: true });
     let output = "";
     for (const stream of [child.stdout, child.stderr]) stream.on("data", (d) => (output += d));

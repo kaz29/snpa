@@ -57,13 +57,13 @@ export async function ensureImage(ref: string, { signal, onLine }: Pick<ImageReq
 export const prepareClaudeImage: PrepareImage = async (req) => {
   const baseId = await ensureImage(req.base, req);
   const hash = createHash("sha256").update(JSON.stringify([baseId, CLAUDE_VERSION, req.uid, req.gid, DOCKERFILE])).digest("hex");
-  const tag = `agent-sandbox/${req.stack.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/-$/, "")}:${hash.slice(0, 16)}`;
+  const tag = `snpa/${req.stack.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/-$/, "")}:${hash.slice(0, 16)}`;
   if (await imageId(tag, req.signal)) return tag;
 
   const buildArgs = { BASE: req.base, CLAUDE_VERSION, AGENT_UID: req.uid, AGENT_GID: req.gid };
   await dockerOk(
     "派生イメージの作成（元のイメージに bash と curl が必要）",
-    ["build", "--progress", "plain", "--label", "agent-sandbox.kind=image", "-t", tag, ...Object.entries(buildArgs).flatMap(([k, v]) => ["--build-arg", `${k}=${v}`]), "-"],
+    ["build", "--progress", "plain", "--label", "snpa.kind=image", "-t", tag, ...Object.entries(buildArgs).flatMap(([k, v]) => ["--build-arg", `${k}=${v}`]), "-"],
     { signal: req.signal, onLine: req.onLine, input: DOCKERFILE },
   );
   return tag;

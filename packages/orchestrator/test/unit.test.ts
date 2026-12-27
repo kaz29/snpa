@@ -8,7 +8,7 @@ import { Config } from "../src/orchestrator/config.js";
 import { isSafeSpecPath, parseDependencies, parseSpecPath, resolveSpecFile } from "../src/orchestrator/orchestrator.js";
 import { renderSpecAddendum } from "../src/orchestrator/proposal.js";
 import { LegacyStateError, assertNoLegacyStates } from "../src/orchestrator/state.js";
-import type { Blocker } from "@agent-sandbox/common";
+import type { Blocker } from "@snpa/common";
 
 const blockers: Blocker[] = [
   { id: "b1", kind: "spec_ambiguity", question: "上限は？", evidence: "節3", impact: "境界値", options: [{ label: "100", description: "既存と同じ" }] },

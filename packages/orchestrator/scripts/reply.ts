@@ -4,7 +4,7 @@
  */
 import { userInfo } from "node:os";
 import { parseArgs } from "node:util";
-import { Reply, SCHEMA_VERSION, readReceipts, readReplies, readStops, writeReply, type StopEntry } from "@agent-sandbox/common";
+import { Reply, SCHEMA_VERSION, readReceipts, readReplies, readStops, writeReply, type StopEntry } from "@snpa/common";
 import { checkReply } from "../src/orchestrator/replies.js";
 import { listRunIds, runDir } from "../src/orchestrator/state.js";
 

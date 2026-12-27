@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { OrchestratorEvent, RunRequest, parseEventsJsonl, readReceipts, readStops, writeReply, type Stop } from "@agent-sandbox/common";
+import { OrchestratorEvent, RunRequest, parseEventsJsonl, readReceipts, readStops, writeReply, type Stop } from "@snpa/common";
 import { Config } from "../src/orchestrator/config.js";
 import { GitOps } from "../src/orchestrator/git.js";
 import { Orchestrator } from "../src/orchestrator/orchestrator.js";

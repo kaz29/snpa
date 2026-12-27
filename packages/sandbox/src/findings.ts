@@ -1,7 +1,7 @@
 import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import type { Status } from "@agent-sandbox/common";
+import type { Status } from "@snpa/common";
 
 /** コンテナから見えない outputDir に置き、AI に書き換えさせない */
 const FINDINGS_FILE = "findings.json";

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { RunRequest } from "@agent-sandbox/common";
+import { RunRequest } from "@snpa/common";
 import type { RunFailure } from "../src/flow.js";
 import { ensurePullRequest, pullRequestText, selectGitHub } from "../src/pull-request.js";
 import { startFakeGitHub, type FakeGitHub } from "./fake-github.js";

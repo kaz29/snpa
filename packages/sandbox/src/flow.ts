@@ -1,4 +1,4 @@
-import type { Blocker, Phase, RunRequest, Status } from "@agent-sandbox/common";
+import type { Blocker, Phase, RunRequest, Status } from "@snpa/common";
 
 /** フローの正常な終わり方。失敗は RunFailure を投げる。 */
 export type Outcome = { state: "succeeded" } | { state: "blocked"; blockers: Blocker[] } | { state: "loop_exceeded" };

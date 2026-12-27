@@ -1,4 +1,4 @@
-import type { Blocker } from "@agent-sandbox/common";
+import type { Blocker } from "@snpa/common";
 import type { BlockerProposal, Comment, Issue, Proposer, Tracker } from "../src/orchestrator/ports.js";
 
 /** インメモリのトラッカー。ラベル付与者は actorOf で指定する。 */

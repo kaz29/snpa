@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { Reply, Stop, StopClosed, type ReceiptEntry, type ReplyEntry, type StopEntry } from "@agent-sandbox/common";
+import { Reply, Stop, StopClosed, type ReceiptEntry, type ReplyEntry, type StopEntry } from "@snpa/common";
 import { judgeReplies } from "../src/orchestrator/replies.js";
 
 const at = "2026-12-26T10:00:00Z";

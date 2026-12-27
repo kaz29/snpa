@@ -1,4 +1,4 @@
-import { readStatus } from "@agent-sandbox/common";
+import { readStatus } from "@snpa/common";
 import { removeRunContainers, runKey, RUN_LABEL } from "./container.js";
 import { dockerOk } from "./docker.js";
 import { isAlive } from "./status.js";

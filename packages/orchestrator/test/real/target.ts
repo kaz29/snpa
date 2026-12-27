@@ -4,31 +4,31 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFil
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseEventsJsonl, readStatus, type Status } from "@agent-sandbox/common";
+import { parseEventsJsonl, readStatus, type Status } from "@snpa/common";
 import { startFakeGitHub } from "../../../sandbox/test/fake-github.js";
 import { setup, type Setup } from "../helpers.js";
 import type { E2eTarget } from "../targets.js";
 
-/* 本物の asbx と Docker で e2e を動かす。偽物は Claude と GitHub API だけ（docs/contract-test.md） */
+/* 本物の snpa と Docker で e2e を動かす。偽物は Claude と GitHub API だけ（docs/contract-test.md） */
 
 const here = dirname(fileURLToPath(import.meta.url));
-const ASBX = resolve(here, "../../../sandbox/bin/asbx.mjs");
+const SNPA = resolve(here, "../../../sandbox/bin/snpa.mjs");
 /** スタック名はイメージと共通キャッシュの名前に入る。このテストが作ったものだけを消せるよう、プロセスごとに変える */
-const STACK = `asbx-e2e-${process.pid}`;
+const STACK = `snpa-e2e-${process.pid}`;
 const IMAGE = `${STACK}:base`;
 
 export const docker = (...args: string[]) => execFileSync("docker", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 const lines = (text: string) => text.split("\n").filter(Boolean);
 /** その run のコンテナ、ネットワーク、専用 volume */
 export const resourcesOf = (outputDir: string) => {
-  const filter = ["--filter", `label=agent-sandbox.output-dir=${outputDir}`];
+  const filter = ["--filter", `label=snpa.output-dir=${outputDir}`];
   return {
     containers: lines(docker("ps", "-aq", ...filter)),
     networks: lines(docker("network", "ls", "-q", ...filter)),
     volumes: lines(docker("volume", "ls", "-q", ...filter)),
   };
 };
-export const caches = () => lines(docker("volume", "ls", "-q", "--filter", `name=asbx-cache-${STACK}-`));
+export const caches = () => lines(docker("volume", "ls", "-q", "--filter", `name=snpa-cache-${STACK}-`));
 
 const outDirs = (s: Setup) => {
   const root = s.config.runsRoot;
@@ -100,7 +100,7 @@ export async function startRealTarget(): Promise<{ target: E2eTarget; close: () 
     secrets: Object.values(secrets),
     setup: (over = {}, opts = {}) => {
       const s = setup(
-        { defaultStack: STACK, ...over, sandbox: { cli: [process.execPath, ASBX, "--stacks-dir", stacksDir], killGraceMs: 10_000, ...over.sandbox } },
+        { defaultStack: STACK, ...over, sandbox: { cli: [process.execPath, SNPA, "--stacks-dir", stacksDir], killGraceMs: 10_000, ...over.sandbox } },
         { ...opts, repo: { ...opts.repo, name: `r${++repos}`, apiBase: github.apiBase } },
       );
       assert.match(s.config.repo.apiBase, /^http:\/\/127\.0\.0\.1:/); // 本物の GitHub につながない
@@ -113,7 +113,7 @@ export async function startRealTarget(): Promise<{ target: E2eTarget; close: () 
       for (const { out } of outDirs(s)) {
         const pid = pidOf(out); // 失敗したテストで残ったもの。終わっていればファイルは無い
         if (pid) kill(pid, "SIGKILL");
-        // asbx clean は、強制終了の直後は「実行中」とみなして消さないので、使わない
+        // snpa clean は、強制終了の直後は「実行中」とみなして消さないので、使わない
         const { containers, networks, volumes } = resourcesOf(out);
         if (containers.length) docker("rm", "-f", ...containers);
         if (networks.length) docker("network", "rm", ...networks);
@@ -125,7 +125,7 @@ export async function startRealTarget(): Promise<{ target: E2eTarget; close: () 
     await github.close();
     const volumes = caches();
     if (volumes.length) docker("volume", "rm", ...volumes);
-    const images = lines(docker("images", "--format", "{{.Repository}}:{{.Tag}}", "--filter", `reference=agent-sandbox/${STACK}`));
+    const images = lines(docker("images", "--format", "{{.Repository}}:{{.Tag}}", "--filter", `reference=snpa/${STACK}`));
     docker("rmi", ...images, IMAGE);
   };
   return { target, close };

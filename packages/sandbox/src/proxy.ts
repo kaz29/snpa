@@ -5,7 +5,7 @@ import { HELPER_PORT, startHelper, type HelperOptions } from "./helper-container
 /** run 専用のネットワークの中での名前 */
 const ALIAS = "claude-proxy";
 /** 作業用コンテナに渡す仮の値。中継が本物に差し替える */
-export const PLACEHOLDER = "asbx-placeholder";
+export const PLACEHOLDER = "snpa-placeholder";
 
 export const PROXY_SOURCE = readFileSync(new URL("./proxy-server.mjs", import.meta.url), "utf8");
 

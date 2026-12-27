@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { EXIT_CODES, parseEventsJsonl, readStatus } from "@agent-sandbox/common";
+import { EXIT_CODES, parseEventsJsonl, readStatus } from "@snpa/common";
 import { setup, T, type Setup } from "./helpers.js";
 
 /* 同じ e2e（e2e-cases.ts）を動かす相手（docs/contract-test.md） */

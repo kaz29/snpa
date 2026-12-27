@@ -7,7 +7,7 @@ import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_STACKS_DIR, listStacks, loadStack } from "../src/stack.js";
 
-const BIN = resolve(dirname(fileURLToPath(import.meta.url)), "../bin/asbx.mjs");
+const BIN = resolve(dirname(fileURLToPath(import.meta.url)), "../bin/snpa.mjs");
 const MINIMAL = "image: node:22\ntest: pnpm test\n";
 
 function stacks(defs: Record<string, string> = {}) {
@@ -78,7 +78,7 @@ describe("loadStack", () => {
   });
 });
 
-describe("asbx stacks（実プロセス）", () => {
+describe("snpa stacks（実プロセス）", () => {
   const mixed = stacks({ good: MINIMAL, bad: "image: x\n" });
 
   it("list: どこから起動しても同梱のスタックを表示する", () => {

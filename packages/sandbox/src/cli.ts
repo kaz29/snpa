@@ -2,7 +2,7 @@ import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { EXIT_CODES, RunRequest } from "@agent-sandbox/common";
+import { EXIT_CODES, RunRequest } from "@snpa/common";
 import { cleanRun, RunActiveError } from "./clean.js";
 import { containerFlow } from "./container-flow.js";
 import { diagnose, type Check } from "./doctor.js";
@@ -14,14 +14,14 @@ import { DEFAULT_STACKS_DIR, listStacks, loadStack } from "./stack.js";
 import { formatEvent, formatReport, loadReport, nextSteps } from "./status.js";
 
 const USAGE = `usage:
-  asbx run --spec <path> --stack <name>
+  snpa run --spec <path> --stack <name>
                                       指示書を実装し、Draft PR を作る。もう一度実行すると、続きから動く
-  asbx run --request <request.json>   オーケストレーターからの依頼を実行する
-  asbx status <dir>                   run の状態を表示する（outputDir か、その親を指定する）
-  asbx stacks list                    スタック定義の一覧を表示する
-  asbx stacks validate [name]         スタック定義を検証する（省略時はすべて）
-  asbx clean --output-dir <dir>       run のコンテナと専用 volume を消す（共通キャッシュは残す）
-  asbx doctor [--stack <name>]        Docker や、Claude と GitHub の認証などの前提を点検する
+  snpa run --request <request.json>   オーケストレーターからの依頼を実行する
+  snpa status <dir>                   run の状態を表示する（outputDir か、その親を指定する）
+  snpa stacks list                    スタック定義の一覧を表示する
+  snpa stacks validate [name]         スタック定義を検証する（省略時はすべて）
+  snpa clean --output-dir <dir>       run のコンテナと専用 volume を消す（共通キャッシュは残す）
+  snpa doctor [--stack <name>]        Docker や、Claude と GitHub の認証などの前提を点検する
 
 options:
   --stacks-dir <dir>   スタック定義の場所（既定: このリポジトリの stacks/）
@@ -32,7 +32,7 @@ run --spec の options:
   --name <name>           run の名前。同じ指示書で、最初からやり直すときに使う
   --github <owner/repo>   PR を作るリポジトリ（既定: origin の URL から読む。github.com だけ）
   --github-api <url>      GitHub Enterprise Server の API の URL
-  --runs-root <dir>       clone と結果の置き場所（既定: ~/.asbx/runs）`;
+  --runs-root <dir>       clone と結果の置き場所（既定: ~/.snpa/runs）`;
 
 const DEFAULT_MAX_LOOPS = 5;
 const text = { type: "string" } as const;
@@ -87,7 +87,7 @@ export async function main(argv: string[], opts: Partial<RunOptions> = {}): Prom
         const maxLoops = Number(values["max-loops"] ?? DEFAULT_MAX_LOOPS);
         if (!Number.isInteger(maxLoops) || maxLoops < 1 || maxLoops > 50) return fail(`--max-loops は 1〜50 の整数にしてください: ${values["max-loops"]}`);
         const { spec, stack, base, name, github } = values;
-        const runsRoot = values["runs-root"] ?? join(homedir(), ".asbx", "runs");
+        const runsRoot = values["runs-root"] ?? join(homedir(), ".snpa", "runs");
         return withSignals((signal) => runSpec({ spec: spec!, stack: stack!, stacksDir, maxLoops, base, name, github, githubApi: values["github-api"], runsRoot, signal }, { ...opts, redact }, print, fail));
       }
       return fail(USAGE);

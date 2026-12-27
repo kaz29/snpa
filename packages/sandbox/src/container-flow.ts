@@ -48,7 +48,7 @@ export function containerFlow(opts: ContainerFlowOptions): Flow {
     await tree.checkSpecCommitted(req.specPath);
     /** コミットされなかった変更を残すと、オーケストレーターが人の変更を取り込むときに失敗しうる */
     const stash = async () => {
-      if (!(await tree.stashLeftovers(`asbx: ${req.runId} の書きかけ`))) return;
+      if (!(await tree.stashLeftovers(`snpa: ${req.runId} の書きかけ`))) return;
       forgetSetup(req.outputDir); // setup が作ったファイルも退避したかもしれない
       warn("コミットされていない変更を git stash に退避しました");
     };

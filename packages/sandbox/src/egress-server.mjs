@@ -45,11 +45,11 @@ function serve({ host: listenHost, port, allowHosts, targetPort = 443, testLooku
       target = `${url.hostname}:${url.port || 80}`;
     } catch {}
     deny(target);
-    res.writeHead(403, { "content-type": "text/plain" }).end("asbx: only HTTPS to allowed hosts is permitted\n");
+    res.writeHead(403, { "content-type": "text/plain" }).end("snpa: only HTTPS to allowed hosts is permitted\n");
   });
   server.on("connect", (req, client, head) => {
     client.on("error", () => client.destroy());
-    const refuse = (status, reason) => client.end(`HTTP/1.1 ${status}\r\ncontent-type: text/plain\r\nconnection: close\r\n\r\nasbx: ${reason}\n`);
+    const refuse = (status, reason) => client.end(`HTTP/1.1 ${status}\r\ncontent-type: text/plain\r\nconnection: close\r\n\r\nsnpa: ${reason}\n`);
     const target = req.url.toLowerCase();
     if (!allowed.has(target)) {
       deny(target);

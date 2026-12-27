@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, it } from "node:test";
+import { afterEach, describe, it } from "node:test";
 import { GitOps } from "../src/orchestrator/git.js";
 
 const sh = (cwd: string, ...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd, encoding: "utf8" }).trim();
@@ -95,5 +95,86 @@ describe("GitOps: 回答の反映", () => {
     sh(s.wd, "add", "other.txt");
     await s.reflect("u1/001");
     assert.equal(sh(s.wd, "show", "--format=", "--name-only", "HEAD"), "spec.md");
+  });
+});
+
+describe("GitOps: 応答しないリモート", () => {
+  const SSH_URL = "ssh://git@snpa.invalid/x.git";
+  const saved = process.env.GIT_SSH_COMMAND;
+  afterEach(() => {
+    if (saved === undefined) delete process.env.GIT_SSH_COMMAND;
+    else process.env.GIT_SSH_COMMAND = saved;
+  });
+
+  /** ssh の代わりに動くスクリプトを置く。起動されると、PID と GIT_TERMINAL_PROMPT、端末の有無を書き残す */
+  function fakeSsh(root: string, then: string) {
+    const seen = join(root, "ssh-seen");
+    const script = join(root, "fake-ssh");
+    const tty = "$( (: < /dev/tty) 2>/dev/null && echo tty || echo notty)";
+    writeFileSync(script, `#!/bin/sh\necho "$$ prompt=\${GIT_TERMINAL_PROMPT:-unset} ${tty}" >> '${seen}'\n${then}\n`, { mode: 0o755 });
+    process.env.GIT_SSH_COMMAND = script;
+    return () => readFileSync(seen, "utf8").trim().split("\n").map((l) => l.split(" "));
+  }
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const hung = (root: string) => fakeSsh(root, "exec sleep 600");
+  const quick = new GitOps({ userName: "o", userEmail: "o@o" }, { timeoutMs: 1_000 });
+
+  it("fetch が止まったままなら、上限で打ち切り、ssh も残さない", async () => {
+    const s = setup();
+    sh(s.wd, "remote", "set-url", "origin", SSH_URL);
+    const seen = hung(join(s.wd, ".."));
+    const t0 = Date.now();
+    await assert.rejects(quick.syncBranch(s.wd, B), /git fetch が 1 秒以内に終わりませんでした/);
+    assert.ok(Date.now() - t0 < 10_000, "ssh の終了を待たずに戻る");
+    const pids = seen().map(([pid]) => Number(pid));
+    assert.ok(pids.length > 0);
+    assert.deepEqual(pids.filter(alive), []);
+  });
+
+  it("clone が止まったままなら、上限で打ち切り、作りかけの clone を残さない", async () => {
+    const root = mkdtempSync(join(tmpdir(), "git-"));
+    const seen = hung(root);
+    const workdir = join(root, "runs", "r1", "work");
+    await assert.rejects(
+      quick.prepareWorkspace({ cloneUrl: SSH_URL, workdir, baseBranch: "main", branch: B }),
+      /git clone が 1 秒以内に終わりませんでした/,
+    );
+    assert.equal(existsSync(join(workdir, ".git")), false, "残ると、次は clone を省いてしまう");
+    assert.deepEqual(seen().map(([pid]) => Number(pid)).filter(alive), []);
+  });
+
+  it("git の途中でプロセスが終わるなら、git と ssh を残さない", async () => {
+    const s = setup();
+    sh(s.wd, "remote", "set-url", "origin", SSH_URL);
+    const seen = hung(join(s.wd, ".."));
+    const code = `
+      import { GitOps } from ${JSON.stringify(join(import.meta.dirname, "../src/orchestrator/git.ts"))};
+      new GitOps({ userName: "o", userEmail: "o@o" }).syncBranch(${JSON.stringify(s.wd)}, ${JSON.stringify(B)}).catch(() => {});
+      setTimeout(() => process.exit(0), 1500);
+    `;
+    execFileSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", code], { cwd: join(import.meta.dirname, "..") });
+    const pids = seen().map(([pid]) => Number(pid));
+    assert.ok(pids.length > 0);
+    await new Promise((r) => setTimeout(r, 300));
+    assert.deepEqual(pids.filter(alive), []);
+  });
+
+  it("パスワードなどを聞かずに失敗させる（clone でも、その後の操作でも）", async () => {
+    const s = setup();
+    const root = join(s.wd, "..");
+    sh(s.wd, "remote", "set-url", "origin", SSH_URL);
+    const seen = fakeSsh(root, "exit 1");
+    await assert.rejects(s.git.syncBranch(s.wd, B));
+    await assert.rejects(s.git.prepareWorkspace({ cloneUrl: SSH_URL, workdir: join(root, "w2"), baseBranch: "main", branch: B }));
+    const lines = seen();
+    assert.ok(lines.length >= 2);
+    for (const [, prompt, tty] of lines) assert.deepEqual([prompt, tty], ["prompt=0", "notty"]);
   });
 });

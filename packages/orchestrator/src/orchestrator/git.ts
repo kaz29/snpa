@@ -1,11 +1,8 @@
-import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { promisify } from "node:util";
-
-const execFileP = promisify(execFile);
 
 /** 1 行 1 コミットで「SHA Reply-Key の値…」を出す git log の書式 */
 const REPLY_KEY_FORMAT = "--format=%H %(trailers:key=Reply-Key,valueonly,separator=%x20)";
@@ -18,24 +15,98 @@ const parseReplyKeys = (log: string) =>
 /** clone の中に仕込まれたコマンド（hooks、fsmonitor）を、ホストの権限で実行しないための設定 */
 const SAFE_CONFIG = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"];
 
-/** 点検では、パスワードなどを聞かれても答える人がいないことがあるので、待たずに失敗させる */
-const PROBE = {
-  timeout: 30_000,
-  env: { ...process.env, GIT_TERMINAL_PROMPT: "0", SSH_ASKPASS: "false", SSH_ASKPASS_REQUIRE: "force" },
+/**
+ * git 1 回の上限。tick は run を順に処理するので、1 つの git が止まると、すべての run の処理が止まる
+ * （docs/orchestrator.md「git の時間の上限」）
+ */
+export const GIT_TIMEOUT_MS = 10 * 60_000;
+/** 点検（--check）は、人が結果を待っているので短くする */
+const PROBE_TIMEOUT_MS = 30_000;
+/** 打ち切るとき、git が後始末（作りかけの clone の削除など）をするのを待つ時間。過ぎたら SIGKILL */
+const KILL_GRACE_MS = 2_000;
+const MAX_OUTPUT = 16 * 1024 * 1024;
+
+/** パスワードなどを聞かれても答える人がいないので、待たずに失敗させる */
+const noPromptEnv = (): NodeJS.ProcessEnv => ({ ...process.env, GIT_TERMINAL_PROMPT: "0", SSH_ASKPASS: "false", SSH_ASKPASS_REQUIRE: "force" });
+
+const seconds = (ms: number) => String(Math.round(ms / 100) / 10);
+
+const killGroup = (pid: number | undefined, signal: NodeJS.Signals) => {
+  try {
+    if (pid !== undefined) process.kill(-pid, signal);
+  } catch {
+    // グループのプロセスはすべて終了している
+  }
 };
+
+/** 動いている git。別のプロセスグループなので、端末の Ctrl-C は届かない。このプロセスが終わるときに止める */
+const running = new Set<number>();
+process.on("exit", () => {
+  for (const pid of running) killGroup(pid, "SIGTERM");
+});
+
+/**
+ * git を動かし、標準出力を返す。失敗と時間切れは例外。
+ * 別のプロセスグループで動かし、時間切れなら git が起動した ssh や credential helper ごと止める。
+ * 端末から切り離されるので、ssh が端末でパスフレーズを聞くこともない。
+ */
+function runGit(args: string[], opts: { cwd?: string; timeoutMs: number }): Promise<string> {
+  const name = `git ${args.find((a) => /^[a-z][a-z-]*$/.test(a)) ?? ""}`.trim();
+  return new Promise((resolve, reject) => {
+    const child = spawn("git", args, { cwd: opts.cwd, env: noPromptEnv(), stdio: ["ignore", "pipe", "pipe"], detached: true });
+    const { pid } = child;
+    if (pid !== undefined) running.add(pid);
+    let out = "";
+    let err = "";
+    let failure: Error | undefined;
+    let killTimer: NodeJS.Timeout | undefined;
+    const abort = (e: Error) => {
+      if (failure) return;
+      failure = e;
+      killGroup(pid, "SIGTERM");
+      killTimer = setTimeout(() => killGroup(pid, "SIGKILL"), KILL_GRACE_MS);
+    };
+    const timer = setTimeout(() => abort(new Error(`${name} が ${seconds(opts.timeoutMs)} 秒以内に終わりませんでした`)), opts.timeoutMs);
+    const collect = (add: (s: string) => number) => (s: string) => {
+      if (add(s) > MAX_OUTPUT) abort(new Error(`${name} の出力が大きすぎます`));
+    };
+    child.stdout.setEncoding("utf8").on("data", collect((s) => (out += s).length));
+    child.stderr.setEncoding("utf8").on("data", collect((s) => (err += s).length));
+    child.on("error", (e) => {
+      clearTimeout(timer);
+      reject(e);
+    });
+    // 打ち切ったときは、git の終了だけを待つ。出力のパイプは、止めそこねた孫プロセスが持ち続けることがある
+    child.on("exit", () => {
+      clearTimeout(timer);
+      if (pid !== undefined) running.delete(pid);
+      if (!failure) return;
+      clearTimeout(killTimer);
+      killGroup(pid, "SIGKILL");
+      reject(failure);
+    });
+    child.on("close", (code, signal) => {
+      if (failure) return;
+      if (code === 0) return resolve(out.trim());
+      reject(new Error(`${name} に失敗しました（${signal ?? `終了コード ${code}`}）: ${err.trim()}`));
+    });
+  });
+}
 
 /** git CLI の薄いラッパ。作業ブランチの作成・同期・コミット・push だけを担う。 */
 export class GitOps {
-  constructor(private readonly ident: { userName: string; userEmail: string }) {}
+  private readonly timeoutMs: number;
 
-  private async git(cwd: string, args: string[], opts: { timeout?: number; env?: NodeJS.ProcessEnv } = {}): Promise<string> {
-    const { stdout } = await execFileP(
-      "git",
+  constructor(private readonly ident: { userName: string; userEmail: string }, opts: { timeoutMs?: number } = {}) {
+    this.timeoutMs = opts.timeoutMs ?? GIT_TIMEOUT_MS;
+  }
+
+  private git(cwd: string, args: string[], timeoutMs = this.timeoutMs): Promise<string> {
+    return runGit(
       // パスは issue 本文から来る。`*` などを pathspec として展開させない
       ["--literal-pathspecs", ...SAFE_CONFIG, "-c", `user.name=${this.ident.userName}`, "-c", `user.email=${this.ident.userEmail}`, ...args],
-      { cwd, maxBuffer: 16 * 1024 * 1024, ...opts },
+      { cwd, timeoutMs },
     );
-    return stdout.trim();
   }
 
   private async remoteBranchExists(workdir: string, branch: string): Promise<boolean> {
@@ -45,14 +116,14 @@ export class GitOps {
 
   /** clone せずに、リモートにブランチがあるか調べる。リモートを読めなければ例外。 */
   async remoteHasBranch(url: string, branch: string): Promise<boolean> {
-    return (await this.git(process.cwd(), ["ls-remote", "--heads", "--", url, `refs/heads/${branch}`], PROBE)).length > 0;
+    return (await this.git(process.cwd(), ["ls-remote", "--heads", "--", url, `refs/heads/${branch}`], PROBE_TIMEOUT_MS)).length > 0;
   }
 
   /** 新しいブランチを push できるか、--dry-run で試す（リモートは変わらない）。できなければ例外。 */
   async tryPush(url: string): Promise<void> {
     const dir = mkdtempSync(join(tmpdir(), "snpa-push-"));
     // url が相対パスでも clone と同じ場所を指すよう、cwd は変えない
-    const git = (...args: string[]) => this.git(process.cwd(), ["--git-dir", dir, ...args], PROBE);
+    const git = (...args: string[]) => this.git(process.cwd(), ["--git-dir", dir, ...args], PROBE_TIMEOUT_MS);
     try {
       await git("init", "-q", "--bare");
       const tree = await git("hash-object", "-t", "tree", "-w", "/dev/null");
@@ -71,7 +142,14 @@ export class GitOps {
   async prepareWorkspace(opts: { cloneUrl: string; workdir: string; baseBranch: string; branch: string }): Promise<string> {
     if (!existsSync(join(opts.workdir, ".git"))) {
       mkdirSync(dirname(opts.workdir), { recursive: true });
-      await execFileP("git", ["clone", opts.cloneUrl, opts.workdir], { maxBuffer: 16 * 1024 * 1024 });
+      const fresh = !existsSync(opts.workdir);
+      try {
+        await runGit(["clone", "--", opts.cloneUrl, opts.workdir], { timeoutMs: this.timeoutMs });
+      } catch (e) {
+        // 作りかけが残ると、次は clone を省いて、壊れた clone で進んでしまう
+        if (fresh) rmSync(opts.workdir, { recursive: true, force: true });
+        throw e;
+      }
     }
     await this.git(opts.workdir, ["fetch", "origin"]);
     const baseSha = await this.git(opts.workdir, ["rev-parse", `origin/${opts.baseBranch}`]);

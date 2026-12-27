@@ -1,0 +1,168 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { join, resolve } from "node:path";
+import { text } from "node:stream/consumers";
+import { describe, it } from "node:test";
+import { diagnose, formatChecks, type Check, type CheckOptions } from "../src/check.js";
+import { Config, Labels } from "../src/orchestrator/config.js";
+import { setup, sh } from "./helpers.js";
+
+const MAIN = resolve(import.meta.dirname, "../src/main.ts");
+const ALL = Object.values(Labels.parse({}));
+const TOKEN = "dummy-token";
+
+/** issue とラベルの一覧だけに答える GitHub。GET 以外は受け付けない */
+const github = (labels = ALL, status = 200) =>
+  (async (url: string | URL, init?: RequestInit) => {
+    assert.equal(init?.method, "GET", "変更しない");
+    if (status !== 200) return new Response("Bad credentials", { status });
+    return Response.json(new URL(url).pathname.endsWith("/labels") ? labels.map((name) => ({ name })) : []);
+  }) as typeof fetch;
+
+function base(over: Record<string, unknown> = {}, repo: Record<string, unknown> = {}) {
+  const s = setup();
+  // 呼ばれ方を残す偽の sandbox CLI
+  const cli = join(s.root, "cli.mjs");
+  writeFileSync(cli, `console.log("OK   引数: " + process.argv.slice(2).join(" ") + " " + process.env.GIT_AUTHOR_NAME); process.exit(process.argv[2] === "doctor" ? 0 : 1);`);
+  const config = Config.parse({
+    repo: { owner: "o", name: "r", cloneUrl: s.config.repo.cloneUrl, ...repo },
+    runsRoot: join(s.root, "runs"),
+    sandbox: { cli: [process.execPath, cli] },
+    proposer: { command: [process.execPath, "-e", "process.exit(process.argv.includes('--check') ? 0 : 1)", "--"] },
+    ...over,
+  });
+  return { ...s, config };
+}
+const run = (config: Config, o: Partial<CheckOptions> = {}) => diagnose({ config, token: TOKEN, fetch: github(), ...o });
+const of = (checks: Check[], name: string) => checks.filter((c) => c.name === name);
+const levels = (checks: Check[]) => checks.map((c) => c.level);
+
+describe("起動前の点検", { concurrency: true }, () => {
+  it("すべてそろっていれば OK。リモートにも runsRoot にも何も残さない", async () => {
+    const { config, root } = base();
+    const checks = await run(config);
+    assert.ok(checks.every((c) => c.level === "ok"), formatChecks(checks));
+    assert.match(formatChecks(checks), /前提はそろっています$/);
+    assert.equal(sh(root, "--git-dir", config.repo.cloneUrl, "for-each-ref", "--format=%(refname)"), "refs/heads/main");
+    assert.ok(!existsSync(config.runsRoot));
+    assert.ok(!readdirSync(root).some((f) => f.startsWith(".snpa-check-")));
+  });
+
+  it("GitHub: トークンが無い、読めない", async () => {
+    const { config } = base();
+    const none = await run(config, { token: undefined, fetch: (async () => assert.fail("送らない")) as typeof fetch });
+    assert.match(of(none, "GitHub の issue")[0]!.detail, /GITHUB_TOKEN が未設定/);
+    for (const f of [github(ALL, 401), github(ALL, 404), (async () => { throw new TypeError("fetch failed", { cause: new Error("ECONNREFUSED") }); }) as typeof fetch]) {
+      const checks = await run(config, { fetch: f });
+      const [c] = of(checks, "GitHub の issue");
+      assert.equal(c!.level, "ng");
+      assert.match(c!.detail, /401|404|ECONNREFUSED/);
+      assert.doesNotMatch(formatChecks(checks), new RegExp(TOKEN));
+      assert.equal(of(checks, "ラベル").length, 0, "同じ原因を 2 度出さない");
+    }
+  });
+
+  it("ラベル: 着手のラベルが無ければ NG、ほかは注意、大文字と小文字の違いは NG", async () => {
+    const { config } = base();
+    const check = async (labels: string[], c = config) => of(await run(c, { fetch: github(labels) }), "ラベル");
+    const noReady = await check(ALL.filter((l) => l !== "ai:ready"));
+    assert.deepEqual(levels(noReady), ["ng"]);
+    assert.match(noReady[0]!.detail, /gh label create 'ai:ready' --repo 'o\/r'$/);
+    assert.deepEqual(levels(await check(["ai:ready"])), Array(ALL.length - 1).fill("warn"));
+    const cased = await check(ALL.map((l) => (l === "ai:review" ? "AI:Review" : l)));
+    assert.deepEqual(levels(cased), ["ng"]);
+    assert.match(cased[0]!.detail, /AI:Review/);
+
+    const custom = base({ labels: { ready: "it's go" } }, { apiBase: "https://ghe.example.com/api/v3" }).config;
+    assert.match((await check(ALL, custom))[0]!.detail, /gh label create 'it'\\''s go' --repo 'ghe\.example\.com\/o\/r'$/);
+  });
+
+  it("cloneUrl: 埋め込まれた認証情報は NG にし、値を表示しない", async () => {
+    const checks = await run(base({}, { cloneUrl: "https://user:pw12345@example.invalid/r.git" }).config);
+    assert.deepEqual(levels(of(checks, "cloneUrl")), ["ng"]);
+    assert.equal(of(checks, "push").length, 0);
+    assert.doesNotMatch(formatChecks(checks), /12345/);
+  });
+
+  it("cloneUrl: 読めない、baseBranch が無い", async () => {
+    const missing = await run(base({}, { cloneUrl: "/nonexistent/r.git" }).config);
+    assert.match(of(missing, "cloneUrl")[0]!.detail, /読めません.*nonexistent/s);
+    const branch = await run(base({}, { baseBranch: "develop" }).config);
+    assert.match(of(branch, "cloneUrl")[0]!.detail, /ブランチ develop がありません/);
+  });
+
+  it("runsRoot: 作れない場所は NG。それでも sandbox は点検する", async () => {
+    const { config, root } = base();
+    const file = join(root, "file");
+    writeFileSync(file, "");
+    const readonly = join(root, "readonly");
+    mkdirSync(readonly);
+    chmodSync(readonly, 0o555);
+    for (const runsRoot of [join(file, "runs"), ...(process.getuid?.() === 0 ? [] : [join(readonly, "runs")])]) {
+      const checks = await run({ ...config, runsRoot });
+      assert.deepEqual(levels(of(checks, "runsRoot")), ["ng"]);
+      assert.deepEqual(levels(of(checks, "sandbox.cli")), ["ok"]);
+    }
+  });
+
+  it("sandbox.cli: doctor の結果を伝え、相対パスや起動できないコマンドは NG", async () => {
+    const { config, root } = base({ defaultStack: "node-pnpm" });
+    const check = async (cli: string[]) => of(await run({ ...config, sandbox: { ...config.sandbox, cli } }), "sandbox.cli")[0]!;
+    const script = (code: string) => [process.execPath, "-e", code, "--"];
+    const failed = await check(script(`console.log("NG   引数: " + process.argv.slice(1).join(" ") + " " + process.env.GIT_AUTHOR_NAME); process.exit(30)`));
+    assert.equal(failed.level, "ng");
+    assert.match(failed.detail, /NG   引数: doctor --stack node-pnpm agent-orchestrator/);
+    const noted = await check(script(`console.log("OK   git\\n注意 ディスク: 少ない")`));
+    assert.deepEqual([noted.level, /git/.test(noted.detail), /ディスク: 少ない/.test(noted.detail)], ["warn", false, true]);
+    assert.match((await check([join(root, "none")])).detail, /実行できません.*ENOENT/s);
+    // 起動した場所からは見つかるが、run の clone からは見つからない
+    assert.equal((await check([process.execPath, "test/../scripts/fake-sandbox.ts"])).level, "ng");
+  });
+
+  it("proposer.command: 未設定、起動できない", async () => {
+    const { config } = base();
+    for (const [proposer, detail] of [
+      [undefined, /未設定/], [{ command: ["/nonexistent/x"], timeoutMs: 1 }, /ENOENT/], [{ command: ["false"], timeoutMs: 1 }, /--check/],
+    ] as const) {
+      const [c] = of(await run({ ...config, proposer: proposer && { ...proposer, command: [...proposer.command] } }), "proposer.command");
+      assert.equal(c!.level, "ng");
+      assert.match(c!.detail, detail);
+    }
+  });
+
+  it("実プロセス: main.ts --check は点検だけで終わり、NG があれば 1", async () => {
+    const { config, root } = base();
+    const server = createServer((req, res) => {
+      res.setHeader("Content-Type", "application/json").end(JSON.stringify(req.url!.includes("/labels") ? ALL.map((name) => ({ name })) : []));
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const path = join(root, "config.json");
+    writeFileSync(path, JSON.stringify({ ...config, repo: { ...config.repo, apiBase: `http://127.0.0.1:${(server.address() as AddressInfo).port}` } }));
+    const main = async (args: string[], env: Record<string, string> = {}) => {
+      const child = spawn(process.execPath, ["--import", "tsx", MAIN, ...args], { env: { ...process.env, GITHUB_TOKEN: TOKEN, ...env }, stdio: ["ignore", "pipe", "pipe"] });
+      const code = new Promise((r) => child.on("close", r));
+      const [out, err] = await Promise.all([text(child.stdout), text(child.stderr)]);
+      return { code: await code, out, err };
+    };
+    try {
+      const good = await main(["--check", path]);
+      assert.equal(good.code, 0, good.out + good.err);
+      const bad = await main([path, "--check"], { GITHUB_TOKEN: "" });
+      assert.equal(bad.code, 1, bad.err);
+      assert.match(bad.out, /^NG   GitHub の issue: [\s\S]*^OK   push: [\s\S]*NG が 1 件あります/m);
+      // 読めるが、push はできないリモート
+      const gitConfig = join(root, "gitconfig");
+      writeFileSync(gitConfig, `[url "/nonexistent/"]\n\tpushInsteadOf = ${config.repo.cloneUrl}\n`);
+      const readonly = await main(["--check", path], { GIT_CONFIG_GLOBAL: gitConfig });
+      assert.equal(readonly.code, 1, readonly.err);
+      assert.match(readonly.out, /^OK   cloneUrl: [\s\S]*^NG   push: .*書き込みの権限[\s\S]*NG が 1 件/m);
+      for (const args of [[], ["--chekc", path], ["--check", join(root, "none.json")]]) assert.equal((await main(args)).code, 2, args.join(" "));
+      assert.ok(!existsSync(config.runsRoot));
+    } finally {
+      server.close();
+    }
+  });
+});

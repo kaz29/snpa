@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BlockerProposal } from "../orchestrator/ports.js";
-import { checkProposals, envWithoutGitHubTokens, inputJson, INSTRUCTIONS, parseJson, runCli, runProposer } from "./common.js";
+import { checkProposals, envWithoutGitHubTokens, inputJson, INSTRUCTIONS, parseJson, runCli, runProposer, VERSION_TIMEOUT_MS } from "./common.js";
 import type { ProposeOptions, ProposerInput } from "./common.js";
 
 /** Copilot CLI には出力の JSON Schema を指定する引数が無いので、指示で形を伝える。守られる保証は無いので、出力は必ず検証する。 */
@@ -33,19 +33,22 @@ async function proposeWithCopilot(input: ProposerInput, o: ProposeOptions): Prom
   ];
   // -p を付けると stdin が無視されるので、指示と入力をまとめて stdin で渡す
   const stdin = `${INSTRUCTIONS}\n\n${OUTPUT_FORMAT}\n\n入力:\n${inputJson(input)}\n`;
-  // オーケストレーターの作業ディレクトリのファイルも、ユーザーの Copilot の設定も読ませない
+  return checkProposals(parseJson("copilot", await runCopilot(o.bin, args, stdin, o.timeoutMs)), input.blockers);
+}
+
+/** オーケストレーターの作業ディレクトリのファイルも、ユーザーの Copilot の設定も読ませずに動かす。 */
+async function runCopilot(bin: string, args: string[], stdin: string, timeoutMs: number): Promise<string> {
   const dir = mkdtempSync(join(tmpdir(), "copilot-proposer-"));
   try {
     const cwd = join(dir, "work");
     const home = join(dir, "home");
     mkdirSync(cwd);
     mkdirSync(home);
-    const stdout = await runCli({ name: "copilot", bin: o.bin, args, stdin, cwd, env: childEnv(home), timeoutMs: o.timeoutMs, killTree: true });
-    return checkProposals(parseJson("copilot", stdout), input.blockers);
+    return await runCli({ name: "copilot", bin, args, stdin, cwd, env: childEnv(home), timeoutMs, killTree: true });
   } finally {
     // 止めた直後のプロセスが COPILOT_HOME に書いていることがあるので、消せなければやり直す
     rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
 
-await runProposer("copilot", proposeWithCopilot);
+await runProposer("copilot", proposeWithCopilot, (bin) => runCopilot(bin, ["--no-auto-update", "--version"], "", VERSION_TIMEOUT_MS));

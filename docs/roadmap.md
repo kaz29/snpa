@@ -60,7 +60,7 @@
 - [ ] 事前点検の AI 化（現状は `spec:` 行・`stack:` ラベル・`blocked by #N` の規則ベース）。K7 (#24)
 - [x] K5: 対応不要。`stops/` / `replies/` に移行し、提案コメントを使わなくなった (#25)
 - [x] `approvers` の廃止。承認できるのは `runs/` に書ける人（[human-loop.md](human-loop.md)）。設定に残っていれば起動時にエラーにする (#26)
-- [ ] 起動前の点検（トークン、ラベル、`cloneUrl` など）。sandbox 側の前提は `snpa doctor`（#19） (#52)
+- [x] 起動前の点検（トークン、ラベル、`cloneUrl` など）。`main.ts --check`。sandbox 側の前提は `snpa doctor`（#19）を呼ぶ。詳細は [orchestrator.md](orchestrator.md)「起動前の点検」 (#52)
 - [ ] `runs/` の保持期間と掃除 (#27)
 
 ### M4: 共通・運用（必要になったら）

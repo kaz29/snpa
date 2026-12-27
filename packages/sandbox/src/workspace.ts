@@ -2,12 +2,10 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, type Stats } from "node:fs";
 import { join, sep } from "node:path";
+import { CREDENTIAL_URL } from "@snpa/common";
 import { RunFailure } from "./flow.js";
 
 /* workdir の中身はコンテナ内の AI が書き換えられる。ホスト側で触るときは、リンクで外に出ないか確かめる。 */
-
-/** 認証情報を埋め込んだ URL */
-export const CREDENTIAL_URL = /\bhttps?:\/\/[^/\s]*@/i;
 
 const lstat = (p: string): Stats | undefined => lstatSync(p, { throwIfNoEntry: false });
 

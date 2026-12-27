@@ -105,6 +105,11 @@ export class GitHubTracker implements Tracker {
     return items.filter((i) => !i.pull_request).map((i) => this.toIssue(i));
   }
 
+  /** リポジトリにあるラベルの名前 */
+  async listLabels(): Promise<string[]> {
+    return (await this.getAll<{ name: string }>("/labels?per_page=100")).map((l) => l.name);
+  }
+
   async getIssue(id: string): Promise<Issue> {
     return this.toIssue((await this.req<GhIssue>("GET", `/issues/${id}`))!);
   }

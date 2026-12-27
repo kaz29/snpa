@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -44,6 +44,21 @@ async function withEnv<T>(vars: Record<string, string>, fn: () => Promise<T>): P
       else process.env[k] = before[k];
     }
   }
+}
+
+for (const name of ["claude", "copilot"] as const) {
+  it(`proposer/${name} --check: AI を呼ばずに、CLI を起動できるかだけを確かめる`, () => {
+    const run = (command: string[]) => spawnSync(command[0]!, [...command.slice(1), "--check"], { encoding: "utf8", input: "" });
+    const f = fakeCli(name, `fs.writeFileSync(dir + "/args.json", JSON.stringify(process.argv.slice(2))); console.log("1.2.3");`);
+    const r = run(f.command);
+    assert.deepEqual([r.status, r.stdout], [0, `${name} 1.2.3\n`], r.stderr);
+    const args = JSON.parse(readFileSync(join(f.dir, "args.json"), "utf8")) as string[];
+    assert.ok(args.includes("--version") && !args.includes("-p"));
+
+    const missing = run([TSX, entry(name), `--${name}-bin`, join(f.dir, "none")]);
+    assert.equal(missing.status, 1);
+    assert.match(missing.stderr, /起動できません/);
+  });
 }
 
 describe("proposer/claude（偽の claude）", () => {

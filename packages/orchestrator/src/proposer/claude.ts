@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import type { BlockerProposal } from "../orchestrator/ports.js";
-import { checkProposals, envWithoutGitHubTokens, inputJson, INSTRUCTIONS, parseJson, ProposerOutput, runCli, runProposer } from "./common.js";
+import { checkProposals, envWithoutGitHubTokens, inputJson, INSTRUCTIONS, parseJson, ProposerOutput, runCli, runProposer, VERSION_TIMEOUT_MS } from "./common.js";
 import type { ProposeOptions, ProposerInput } from "./common.js";
 
 /** `claude -p --output-format json` の出力のうち、使う項目 */
@@ -51,4 +51,7 @@ function structuredOutput(stdout: string): unknown {
   return res.data.structured_output;
 }
 
-await runProposer("claude", proposeWithClaude);
+const version = (bin: string) =>
+  runCli({ name: "claude", bin, args: ["--version"], stdin: "", cwd: tmpdir(), env: childEnv(), timeoutMs: VERSION_TIMEOUT_MS });
+
+await runProposer("claude", proposeWithClaude, version);

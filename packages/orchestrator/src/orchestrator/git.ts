@@ -1,5 +1,7 @@
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 
@@ -16,16 +18,22 @@ const parseReplyKeys = (log: string) =>
 /** clone の中に仕込まれたコマンド（hooks、fsmonitor）を、ホストの権限で実行しないための設定 */
 const SAFE_CONFIG = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"];
 
+/** 点検では、パスワードなどを聞かれても答える人がいないことがあるので、待たずに失敗させる */
+const PROBE = {
+  timeout: 30_000,
+  env: { ...process.env, GIT_TERMINAL_PROMPT: "0", SSH_ASKPASS: "false", SSH_ASKPASS_REQUIRE: "force" },
+};
+
 /** git CLI の薄いラッパ。作業ブランチの作成・同期・コミット・push だけを担う。 */
 export class GitOps {
   constructor(private readonly ident: { userName: string; userEmail: string }) {}
 
-  private async git(cwd: string, args: string[]): Promise<string> {
+  private async git(cwd: string, args: string[], opts: { timeout?: number; env?: NodeJS.ProcessEnv } = {}): Promise<string> {
     const { stdout } = await execFileP(
       "git",
       // パスは issue 本文から来る。`*` などを pathspec として展開させない
       ["--literal-pathspecs", ...SAFE_CONFIG, "-c", `user.name=${this.ident.userName}`, "-c", `user.email=${this.ident.userEmail}`, ...args],
-      { cwd, maxBuffer: 16 * 1024 * 1024 },
+      { cwd, maxBuffer: 16 * 1024 * 1024, ...opts },
     );
     return stdout.trim();
   }
@@ -33,6 +41,26 @@ export class GitOps {
   private async remoteBranchExists(workdir: string, branch: string): Promise<boolean> {
     const out = await this.git(workdir, ["ls-remote", "--heads", "origin", branch]);
     return out.length > 0;
+  }
+
+  /** clone せずに、リモートにブランチがあるか調べる。リモートを読めなければ例外。 */
+  async remoteHasBranch(url: string, branch: string): Promise<boolean> {
+    return (await this.git(process.cwd(), ["ls-remote", "--heads", "--", url, `refs/heads/${branch}`], PROBE)).length > 0;
+  }
+
+  /** 新しいブランチを push できるか、--dry-run で試す（リモートは変わらない）。できなければ例外。 */
+  async tryPush(url: string): Promise<void> {
+    const dir = mkdtempSync(join(tmpdir(), "snpa-push-"));
+    // url が相対パスでも clone と同じ場所を指すよう、cwd は変えない
+    const git = (...args: string[]) => this.git(process.cwd(), ["--git-dir", dir, ...args], PROBE);
+    try {
+      await git("init", "-q", "--bare");
+      const tree = await git("hash-object", "-t", "tree", "-w", "/dev/null");
+      const commit = await git("commit-tree", "-m", "check", tree);
+      await git("push", "--dry-run", "--", url, `${commit}:refs/heads/snpa-check-${randomUUID()}`);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   }
 
   /**

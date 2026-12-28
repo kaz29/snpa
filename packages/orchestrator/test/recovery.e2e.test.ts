@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, rmdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { readStatus, writeClosed } from "@snpa/common";
+import { GitTimeoutError } from "../src/orchestrator/git.js";
 import { saveState } from "../src/orchestrator/state.js";
 import { T, attemptsOf, body, clock, closings, dirOf, lastStop, reply, requestOf, settle, setup, sleep, stateOf, switchScenario, type Setup } from "./helpers.js";
 
@@ -16,6 +17,73 @@ function crashedWhileRunning(s: Setup, n: number) {
 }
 
 describe("e2e: 失敗と再起動からの復旧", () => {
+  it("blocked の停止を記録できなければ needs-human にし、ready の付け直しで続けられる", T, async () => {
+    const s = setup();
+    s.tracker.add({ number: 90, title: "[blocked]", body, labels: ["ai:ready"] });
+    await s.orch.tick();
+    const stops = join(dirOf(s, 90), "stops");
+    writeFileSync(stops, "ディレクトリではない"); // 書き込めない状態
+    await settle(s.orch);
+    assert.deepEqual([s.tracker.labelsOf("90"), stateOf(s, 90).status], [["ai:needs-human"], "done"]);
+
+    rmSync(stops);
+    s.tracker.humanLabels("90", "ai:ready");
+    await settle(s.orch);
+    assert.deepEqual([s.tracker.labelsOf("90"), lastStop(s, 90).kind], [["ai:blocked"], "blocked"]);
+  });
+
+  /** prepareWorkspace を count 回だけ失敗させ、呼ばれた回数を数える */
+  function failPrepare(s: Setup, count: number, error = new Error("一時的な通信の失敗")) {
+    const original = s.git.prepareWorkspace.bind(s.git);
+    const calls = { n: 0 };
+    s.git.prepareWorkspace = async (o) => {
+      if (calls.n++ < count) throw error;
+      return original(o);
+    };
+    return calls;
+  }
+
+  it("ワークスペースの準備の失敗は、間隔を空けてやり直す。その間も、ほかの issue に着手する", T, async () => {
+    const c = clock();
+    const s = setup({ retryBackoffMs: 60_000, maxRetries: 2 }, { now: c.now });
+    const calls = failPrepare(s, 1);
+    s.tracker.add({ number: 91, title: "[ok]", body, labels: ["ai:ready"] });
+    await s.orch.tick();
+    await s.orch.tick();
+    assert.deepEqual([calls.n, s.tracker.labelsOf("91"), s.orch.pendingRetries], [1, ["ai:ready"], 1], "時刻が来るまで試さない");
+    s.tracker.add({ number: 92, title: "[ok]", body, labels: ["ai:ready"] });
+    await s.orch.tick();
+    assert.equal(calls.n, 2);
+    c.ms += 60_000;
+    await settle(s.orch);
+    assert.deepEqual([s.tracker.labelsOf("91"), s.tracker.labelsOf("92")], [["ai:review"], ["ai:review"]]);
+  });
+
+  it("ワークスペースの準備に失敗し続けるか、git が時間切れなら needs-human にする", T, async () => {
+    const s = setup({ maxRetries: 2 });
+    const calls = failPrepare(s, 3);
+    s.tracker.add({ number: 93, title: "[ok]", body, labels: ["ai:ready"] });
+    await settle(s.orch);
+    assert.deepEqual([calls.n, s.tracker.labelsOf("93"), s.orch.pendingRetries], [3, ["ai:needs-human"], 0]);
+    assert.match(lastStop(s, 93).message, /準備に失敗しました（3 回試しました）: 一時的な通信の失敗/);
+
+    const t = setup({ maxRetries: 2 });
+    const once = failPrepare(t, 1, new GitTimeoutError("git clone が 600 秒以内に終わりませんでした"));
+    t.tracker.add({ number: 94, title: "[ok]", body, labels: ["ai:ready"] });
+    await settle(t.orch);
+    assert.deepEqual([once.n, t.tracker.labelsOf("94")], [1, ["ai:needs-human"]], "待つ間ほかの run も止まるので、繰り返さない");
+  });
+
+  it("準備のやり直しを待つ間に ready を外したら、忘れる", T, async () => {
+    const s = setup({ retryBackoffMs: 60_000 });
+    failPrepare(s, 1);
+    s.tracker.add({ number: 95, title: "[ok]", body, labels: ["ai:ready"] });
+    await s.orch.tick();
+    s.tracker.issues.get("95")!.labels = [];
+    await s.orch.tick();
+    assert.equal(s.orch.pendingRetries, 0);
+  });
+
   /** needs-human になった run が、再起動しても動かず、ready の付け直しで再開することを確かめる */
   async function assertParkedUntilReady(s: Setup, n: number) {
     const id = String(n);

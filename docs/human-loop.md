@@ -224,7 +224,7 @@ sequenceDiagram
 閉じた issue では sandbox を起動しない。
 
 - 未解決の停止がある run では、`resume` の適用前と、再起動後の最初の tick で issue の状態を確認する。閉じていれば、`status: done`、`lastClosed`（`issue_closed`）、`pendingLabel`（すべて外す）を保存し、`closed.json` を書いてからラベルを外す。届いていた回答は、解決済みの停止への回答として `rejected` になる。state が無ければ、ラベルを外してから `closed.json` を書く。
-- 自動再試行の前にも確認し、閉じていれば停止は作らず、`status: done` にしてラベルを外す。
+- 実行中に閉じられたら、sandbox を止める（[stop-run.md](stop-run.md)）。自動再試行の前にも確認する。どちらも停止は作らず、`status: done` にしてラベルを外す。
 - issue を開き直して続けるときは `ai:ready` を付ける。ただし、閉じている間に上の確認が行われていなければ、停止は未解決のままで `ai:blocked` も残っている（`factory inbox` に出る）。この場合 `ai:ready` は効かないので、停止に `resume` で回答して続けるか、`abort` してから `ai:ready` を付ける。
 
 ## 再起動時の復旧
@@ -238,11 +238,11 @@ sequenceDiagram
 
 確定点の前に落ちた回答は未処理のまま残るので、次の tick で最初から適用する。反映済みなら `Reply-Key` で分かるため、仕様に二重に追記しない。
 
-### 再試行を待つ間に `ai:needs-human` が付いた場合
-再開する前に issue を取得し、`ai:needs-human` が付いていれば `pendingLabel` で区別する。
+### 再試行を待つ間に、人がラベルを変えた場合
+再開する前に issue を取得し、`ai:needs-human` が付いているか `ai:running` が無ければ、`pendingLabel` で区別する。実行中に変えた場合は [stop-run.md](stop-run.md)。
 
 - 残っている: 確定点の後のラベルの更新漏れとみなし、再開する
-- 残っていない: 人が自動再試行を止めるために付けたとみなす。再開せず、`kind=needs_human` の停止を作る。人は `resume` / `abort` で回答できる
+- 残っていない: 人が止めるために変えたとみなす。再開せず、`kind=needs_human` の停止を作る。人は `resume` / `abort` で回答できる
 
 ## issue に残すもの
 - 着手の指示（`ai:ready`）と状態ラベル

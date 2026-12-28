@@ -1,6 +1,6 @@
 /**
  * テスト用の偽 sandbox CLI。契約（request.json → status.json / events.jsonl / 終了コード）だけを実装する。
- * issue タイトルの [scenario] で挙動を切り替える: ok | loop | blocked | blocked_empty | cancelled | flaky | crash | fatal | fatal10 | stall | hang | slow_stop | loop_blocked | loop_crash
+ * issue タイトルの [scenario] で挙動を切り替える: ok | loop | blocked | blocked_empty | cancelled | flaky | crash | fatal | fatal10 | stall | hang | slow_stop | stop | stop_ok | stop_blocked | stop_fail | loop_blocked | loop_crash
  */
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -81,6 +81,25 @@ switch (scenario) {
     setTimeout(() => process.exit(1), 30_000); // 取り残し防止
     break;
 
+  case "stop": // 1 回目はコミットを push せずに居座り、SIGTERM で終わる。後ろの語は、SIGTERM と重なった結果
+  case "stop_ok":
+  case "stop_blocked":
+  case "stop_fail":
+    if (attempt > 1) finishOk();
+    process.on("SIGTERM", () => {
+      if (scenario === "stop_ok") finishOk();
+      if (scenario === "stop_blocked") finishBlocked();
+      if (scenario === "stop_fail") process.exit(1);
+      writeStatus({ state: "cancelled", exitCode: EXIT_CODES.cancelled });
+      process.exit(EXIT_CODES.cancelled);
+    });
+    writeFileSync(join(req.workdir, "partial.txt"), "途中\n");
+    git("add", "partial.txt");
+    git("commit", "-m", "test: 途中までの作業");
+    appendFileSync(join(out, "lifecycle.log"), `start ${attempt}\n`);
+    setTimeout(() => process.exit(1), 30_000); // 取り残し防止
+    break;
+
   case "flaky":
     if (attempt === 1) {
       writeStatus({ state: "failed", exitCode: EXIT_CODES.failed_retryable, error: { code: "SANDBOX_START_FAILED", message: "一時的な失敗", retryable: true } });
@@ -133,31 +152,33 @@ switch (scenario) {
 
   case "loop_blocked": // 3 周目で不明点が見つかる
   case "blocked":
-    if (req.resolutions.length === 0) {
-      emit({ type: "blocked", blockerIds: ["b1"] });
-      writeStatus({
-        state: "blocked",
-        exitCode: EXIT_CODES.blocked,
-        phase: "spec_analysis",
-        ...(scenario === "loop_blocked" ? { loop: { current: 3, max: req.maxLoops } } : {}),
-        blockers: [
-          {
-            id: "b1",
-            kind: "spec_ambiguity",
-            question: "ページサイズの上限と既定値が指示書に無い。",
-            evidence: "指示書に数値の記載なし",
-            impact: "境界値テストが書けない",
-            options: [{ label: "最大100/既定20", description: "既存APIと揃える" }],
-          },
-        ],
-      });
-      process.exit(EXIT_CODES.blocked);
-    }
+    if (req.resolutions.length === 0) finishBlocked();
     finishOk();
     break;
 
   default:
     finishOk();
+}
+
+function finishBlocked(): never {
+  emit({ type: "blocked", blockerIds: ["b1"] });
+  writeStatus({
+    state: "blocked",
+    exitCode: EXIT_CODES.blocked,
+    phase: "spec_analysis",
+    ...(scenario === "loop_blocked" ? { loop: { current: 3, max: req.maxLoops } } : {}),
+    blockers: [
+      {
+        id: "b1",
+        kind: "spec_ambiguity",
+        question: "ページサイズの上限と既定値が指示書に無い。",
+        evidence: "指示書に数値の記載なし",
+        impact: "境界値テストが書けない",
+        options: [{ label: "最大100/既定20", description: "既存APIと揃える" }],
+      },
+    ],
+  });
+  process.exit(EXIT_CODES.blocked);
 }
 
 function finishOk(): never {

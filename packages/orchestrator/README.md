@@ -21,6 +21,8 @@ snpa start <config.json>
 
 止まると `ai:blocked`（質問あり）/ `ai:loop-exceeded` / `ai:failed` / `ai:needs-human` になり、内容を `runs/<runId>/stops/` に書く。人が `replies/` に回答を書くと、再開（`ai:running`）または中止（ラベルなし）する。`ai:blocked` 以外は `ai:ready` の付け直しでも仕切り直せる。
 
+実行中の run を 1 件だけ止めるには、`ai:running` を外すか、`ai:needs-human` を付ける。1 分ほどで止まって `ai:needs-human` になり、`resume` で続けられる。やめるなら issue を閉じる（[docs/stop-run.md](../../docs/stop-run.md)）。
+
 ## 停止への回答
 `snpa reply` で回答する。`runsRoot` は設定と同じ場所を指定する。
 

@@ -40,7 +40,10 @@ Trusted Publisher は、npm に既にあるパッケージにしか登録でき�
 
 ### 1. GitHub の準備
 - リポジトリを公開する。非公開のままだと、provenance（どのコミットから作ったかの証明）が付かない
-- Settings → Environments で `npm` を作り、Required reviewers に自分を入れ、Deployment branches and tags をタグ `v*` だけにする。**作らずに workflow が動くと、保護の無い `npm` が自動で作られ、承認なしで公開まで進む**
+- リポジトリを公開した後、最初のタグを push する前に、Settings → Environments で `npm` を作る。**作らずに workflow が動くと、保護の無い `npm` が自動で作られ、承認なしで公開まで進む**
+  - Required reviewers: 自分を入れる。Prevent self-review はオフのままにする（オンだと、自分で push したタグを自分で承認できない）
+  - Deployment branches and tags: Selected branches and tags にし、タグ `v*` だけを許可する
+  - Allow administrators to bypass configured protection rules: オフにする（管理者も承認を飛ばせなくなる）
 - Settings → Rules で、タグ `v*` を作れる人を絞る
 
 ### 2. 手元から公開する

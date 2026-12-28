@@ -232,7 +232,7 @@ export class Sandbox {
     const before = await readLimitHits(this.name, signal);
     const r = await run();
     if (r.code === 0 && !r.timedOut) return r;
-    const messages = limitMessages(before, await readLimitHits(this.name, signal), "作業用コンテナ", stack.limits, "limits");
+    const messages = await limitMessages(this.name, before, "作業用コンテナ", stack.limits, "limits", signal);
     return messages.length ? { ...r, tail: [r.tail, ...messages].join("\n") } : r;
   }
 

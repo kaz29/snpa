@@ -30,7 +30,7 @@ export interface LimitHits {
   pids: number;
 }
 
-/** 読めなければ null（cgroup v1 の Docker や、プロセス数を使い切っているとき）。説明を足すためだけに使うので、失敗にはしない。 */
+/** 読めなければ null（cgroup v1 の Docker や、プロセス数を使い切っていて cat を起動できないとき）。説明を足すためだけに使うので、失敗にはしない。 */
 export async function readLimitHits(container: string, signal: AbortSignal): Promise<LimitHits | null> {
   // 絶対パスで起動する。名前だけだと、AI が HOME に置いた偽物が動きうる
   const r = await docker(["exec", container, "/bin/cat", "/sys/fs/cgroup/memory.events", "/sys/fs/cgroup/pids.events"], { signal, timeoutMs: 10_000 });
@@ -39,9 +39,17 @@ export async function readLimitHits(container: string, signal: AbortSignal): Pro
   return r.code === 0 && memory && pids ? { memory: Number(memory[1]), pids: Number(pids[1]) } : null;
 }
 
-/** before と after の間に上限に達していれば、その説明 */
-export function limitMessages(before: LimitHits | null, after: LimitHits | null, what: string, limits: Limits, key: string): string[] {
-  if (!before || !after) return [];
+/** 今、プロセス数をほぼ使い切っているか。コンテナの外から数えるので、中で何も起動できなくても分かる */
+async function pidsExhausted(container: string, { pids }: Limits, signal: AbortSignal): Promise<boolean> {
+  const r = await docker(["stats", "--no-stream", "--format", "{{.PIDs}}", container], { signal, timeoutMs: 10_000 });
+  return r.code === 0 && Number(r.stdout) >= pids * 0.9; // 失敗したプロセスが終わった分だけ、上限より少し減っている
+}
+
+/** before を読んでから今までに上限に達していれば、その説明 */
+export async function limitMessages(container: string, before: LimitHits | null, what: string, limits: Limits, key: string, signal: AbortSignal): Promise<string[]> {
+  if (!before) return [];
+  const after = await readLimitHits(container, signal);
+  if (!after) return (await pidsExhausted(container, limits, signal)) ? [pidsMessage(what, limits, key)] : [];
   return [
     ...(after.memory > before.memory ? [memoryMessage(what, limits, key)] : []),
     ...(after.pids > before.pids ? [pidsMessage(what, limits, key)] : []),

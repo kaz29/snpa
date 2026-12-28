@@ -4,7 +4,7 @@
  */
 import { userInfo } from "node:os";
 import { parseArgs } from "node:util";
-import { Reply, SCHEMA_VERSION, plainText, readReceipts, readReplies, readStops, writeReply, type StopEntry } from "@snpa/common";
+import { Reply, SCHEMA_VERSION, indentRest, plainText, readReceipts, readReplies, readStops, writeReply, type StopEntry } from "@snpa/common";
 import { checkReply } from "../src/orchestrator/replies.js";
 import { listRunIds, runDir } from "../src/orchestrator/state.js";
 
@@ -28,6 +28,9 @@ function print(text: string, to: "log" | "error" = "log"): void {
   console[to](plainText(text));
 }
 
+/** AI の書いた文。2 行目以降を項目名より深く字下げし、別の質問や項目があるように見せる行を作らせない */
+const quote = (text: string) => indentRest(text, 6);
+
 function fail(message: string): never {
   print(message, "error");
   process.exit(1);
@@ -48,25 +51,25 @@ function show(runsRoot: string): void {
     found = true;
     print(`== ${runId} / 停止 ${entry.stopId}`);
     if (!entry.stop.ok) {
-      print(`停止の記録を読めません: ${entry.stop.error}\n`);
+      print(`停止の記録を読めません: ${quote(entry.stop.error)}\n`);
       continue;
     }
     const { value: stop } = entry.stop;
-    print(`種類: ${stop.kind}（使える回答: ${stop.allowedActions.join(" / ")}）\n${stop.message}`);
+    print(`種類: ${stop.kind}（使える回答: ${stop.allowedActions.join(" / ")}）\n    ${quote(stop.message)}`);
     const proposals = new Map((entry.draft?.ok ? entry.draft.value.proposals : []).map((p) => [p.blockerId, p]));
     for (const b of stop.blockers) {
       const p = proposals.get(b.id);
-      print(`\n[${b.id}] ${b.question}`);
-      if (b.evidence) print(`  根拠: ${b.evidence}`);
-      if (b.impact) print(`  影響: ${b.impact}`);
-      for (const o of b.options) print(`  選択肢: ${o.label} — ${o.description}`);
-      if (p) print(`  回答案（推測を含みます）: ${p.answer || "（なし）"}${p.rationale ? `\n  理由: ${p.rationale}` : ""}`);
+      print(`\n[${quote(b.id)}] ${quote(b.question)}`);
+      if (b.evidence) print(`  根拠: ${quote(b.evidence)}`);
+      if (b.impact) print(`  影響: ${quote(b.impact)}`);
+      for (const o of b.options) print(`  選択肢: ${quote(`${o.label} — ${o.description}`)}`);
+      if (p) print(`  回答案（推測を含みます）: ${quote(p.answer) || "（なし）"}${p.rationale ? `\n  理由: ${quote(p.rationale)}` : ""}`);
     }
     // この停止への（停止を特定できないものも含む）最新の回答の状態
     const latest = readReplies(dir).filter((r) => r.stopId === entry.stopId || r.stopId === null).at(-1);
     if (latest) {
       const receipt = readReceipts(dir).find((r) => r.replyId === latest.replyId)?.receipt;
-      const state = !receipt ? "未処理" : !receipt.ok ? "処理済み" : receipt.value.result === "rejected" ? `却下: ${receipt.value.reason}` : "適用済み";
+      const state = !receipt ? "未処理" : !receipt.ok ? "処理済み" : receipt.value.result === "rejected" ? `却下: ${quote(receipt.value.reason ?? "")}` : "適用済み";
       print(`\n回答 ${latest.replyId}: ${state}`);
     }
     print("");
@@ -119,13 +122,14 @@ for (const a of values.answer) {
   if (i <= 0) fail(`--answer は <blockerId>=<回答> の形で指定してください: ${a}`);
   answers.set(a.slice(0, i), a.slice(i + 1));
 }
+// 表示では見えない文字を取り除くので、保存する文も同じにする。承認した人が見ていない文を、仕様や AI への指示に入れないため
 const input = {
   runId,
   createdAt: new Date().toISOString(),
   stopId: entry.stopId,
   action,
-  answers: [...answers].map(([blockerId, answer]) => ({ blockerId, answer })),
-  instructions: values.instructions,
+  answers: [...answers].map(([blockerId, answer]) => ({ blockerId, answer: plainText(answer) })),
+  instructions: values.instructions && plainText(values.instructions),
   repliedBy: values.by ?? userInfo().username,
 } as const;
 // 却下されると分かっているものは、書く前に止める

@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { parseEventsJsonl, plainText, readStatus, type Blocker, type Phase, type RunEvent, type RunState, type Status } from "@snpa/common";
+import { indentRest, parseEventsJsonl, plainText, readStatus, type Blocker, type Phase, type RunEvent, type RunState, type Status } from "@snpa/common";
 
 /* status.json の人向けの表示（docs/human-cli.md） */
 
@@ -48,7 +48,6 @@ const STATE: Record<RunState, string> = {
   cancelled: "中断されました",
 };
 
-const indent = (text: string, width: number) => text.trim().replaceAll("\n", `\n${" ".repeat(width)}`);
 const pad2 = (n: number) => String(n).padStart(2, "0");
 
 function clock(iso: string): string {
@@ -69,10 +68,10 @@ function branchLine({ branch, headSha, pushedSha }: Status): string {
 
 function blockerLines(b: Blocker, i: number): string[] {
   return [
-    `  ${i + 1}. ${indent(b.question, 5)}`,
-    ...(b.evidence.trim() ? [`     根拠: ${indent(b.evidence, 11)}`] : []),
-    ...(b.impact.trim() ? [`     影響: ${indent(b.impact, 11)}`] : []),
-    ...b.options.map((o) => `     案:   ${indent([o.label, o.description].filter(Boolean).join(" — "), 11)}`),
+    `  ${i + 1}. ${indentRest(b.question, 5)}`,
+    ...(b.evidence.trim() ? [`     根拠: ${indentRest(b.evidence, 11)}`] : []),
+    ...(b.impact.trim() ? [`     影響: ${indentRest(b.impact, 11)}`] : []),
+    ...b.options.map((o) => `     案:   ${indentRest([o.label, o.description].filter(Boolean).join(" — "), 11)}`),
   ];
 }
 
@@ -88,17 +87,17 @@ export function formatReport({ status: s, warnings }: RunReport, now = Date.now(
     `  時間       ${time}`,
   ];
   if (s.pr) lines.push(`  PR         ${s.pr.url}`);
-  if (s.error) lines.push("", `エラー（${s.error.code}、${s.error.retryable ? "再試行できます" : "再試行しても直りません"}）`, `  ${indent(s.error.message, 2)}`);
+  if (s.error) lines.push("", `エラー（${s.error.code}、${s.error.retryable ? "再試行できます" : "再試行しても直りません"}）`, `  ${indentRest(s.error.message, 2)}`);
   if (s.blockers.length > 0) lines.push("", `確認したいこと（${s.blockers.length} 件）`, ...s.blockers.flatMap(blockerLines));
   if (s.lastReview) {
     const { verdict, openFindings, summary } = s.lastReview;
     lines.push("", `最後のレビュー（${verdict === "approve" ? "承認" : `必ず直す指摘が ${openFindings} 件`}）`);
-    if (summary.trim()) lines.push(`  ${indent(summary, 2)}`);
+    if (summary.trim()) lines.push(`  ${indentRest(summary, 2)}`);
   }
   if (warnings.length > 0) {
     const hidden = warnings.length - MAX_WARNINGS;
     lines.push("", `警告（${warnings.length} 件${hidden > 0 ? `。新しい ${MAX_WARNINGS} 件だけを表示` : ""}）`);
-    lines.push(...warnings.slice(-MAX_WARNINGS).map((w) => `  - ${indent(w, 4)}`));
+    lines.push(...warnings.slice(-MAX_WARNINGS).map((w) => `  - ${indentRest(w, 4)}`));
   }
   return plainText(lines.join("\n"));
 }
@@ -108,7 +107,7 @@ export function formatEvent(e: RunEvent): string | null {
   const text = eventText(e);
   if (text === null) return null;
   const d = new Date(e.ts);
-  return plainText(`${[d.getHours(), d.getMinutes(), d.getSeconds()].map(pad2).join(":")}  ${indent(text, 10)}`);
+  return plainText(`${[d.getHours(), d.getMinutes(), d.getSeconds()].map(pad2).join(":")}  ${indentRest(text, 10)}`);
 }
 
 function eventText(e: RunEvent): string | null {

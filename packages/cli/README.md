@@ -63,12 +63,13 @@ snpa reply ./runs issue-12 resume --answer b1="最大 50 件" --instructions "�
 snpa reply ./runs issue-12 abort                # 中止する
 ```
 
-`snpa report ./runs` で、run の結果、時間、止まった理由などを集計する。指示書や質問などの文章は出ない。
-
 `b1` は、表示された質問の番号。質問への回答は、指示書に追記されて PR に入る。
 
 ### 実行中の run を 1 件だけ止める
 issue から `ai:running` を外すか、`ai:needs-human` を付ける。1 分ほどで止まり、`resume` で続けられる。やめるなら issue を閉じる。
+
+### 記録を集計する
+`snpa report ./runs` で、run の結果、時間、止まった理由などを集計する。指示書や質問などの文章は出ない。
 
 ### 常駐させる
 `snpa doctor` が示す `node` と CLI の絶対パスで起動する（Volta などの shim を挟むと、終了の合図が届かない）。更新は、止めてから行う。

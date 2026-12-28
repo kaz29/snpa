@@ -56,8 +56,7 @@
       "required": [
         "current",
         "max"
-      ],
-      "additionalProperties": false
+      ]
     },
     "branch": {
       "type": "string",
@@ -103,8 +102,7 @@
           "required": [
             "url",
             "number"
-          ],
-          "additionalProperties": false
+          ]
         },
         {
           "type": "null"
@@ -158,20 +156,15 @@
               "required": [
                 "label",
                 "description"
-              ],
-              "additionalProperties": false
+              ]
             }
           }
         },
         "required": [
           "id",
           "kind",
-          "question",
-          "evidence",
-          "impact",
-          "options"
-        ],
-        "additionalProperties": false
+          "question"
+        ]
       }
     },
     "lastReview": {
@@ -199,8 +192,7 @@
             "verdict",
             "openFindings",
             "summary"
-          ],
-          "additionalProperties": false
+          ]
         },
         {
           "type": "null"
@@ -265,8 +257,7 @@
             "code",
             "message",
             "retryable"
-          ],
-          "additionalProperties": false
+          ]
         },
         {
           "type": "null"
@@ -283,11 +274,7 @@
         "reportMd": {
           "type": "string"
         }
-      },
-      "required": [
-        "eventsLog"
-      ],
-      "additionalProperties": false
+      }
     }
   },
   "required": [
@@ -300,7 +287,6 @@
     "headSha",
     "pushedSha",
     "pr",
-    "blockers",
     "lastReview",
     "startedAt",
     "updatedAt",
@@ -309,6 +295,5 @@
     "exitCode",
     "error",
     "artifacts"
-  ],
-  "additionalProperties": false
+  ]
 }

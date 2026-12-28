@@ -43,8 +43,7 @@
         "required": [
           "blockerId",
           "answer"
-        ],
-        "additionalProperties": false
+        ]
       }
     },
     "instructions": {
@@ -62,8 +61,6 @@
     "createdAt",
     "stopId",
     "action",
-    "answers",
     "repliedBy"
-  ],
-  "additionalProperties": false
+  ]
 }

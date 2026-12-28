@@ -35,6 +35,5 @@
     "stopId",
     "closedAt",
     "reason"
-  ],
-  "additionalProperties": false
+  ]
 }

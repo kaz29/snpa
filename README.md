@@ -25,7 +25,8 @@ packages/
 ```bash
 pnpm install
 pnpm typecheck
-pnpm test                 # common（契約・I/O）+ orchestrator（単体・e2e: 実git・実プロセス・偽sandbox）
+pnpm test                 # common（契約・I/O）+ orchestrator（単体・e2e: 実git・実プロセス・偽sandbox）+ sandbox（単体・実際の Docker・偽の Claude）
+pnpm test:real            # orchestrator の e2e を、偽 sandbox の代わりに本物の sandbox CLI で動かす（Docker が必要。Claude は偽物）
 pnpm test:stacks          # 同梱のスタックと DB などのサービスを、本物のイメージとレジストリで動かす（Docker が必要）
 pnpm gen:jsonschema       # packages/common/jsonschema を再生成
 GITHUB_TOKEN=... pnpm --filter @snpa/orchestrator start packages/orchestrator/config.example.json

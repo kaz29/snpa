@@ -125,7 +125,7 @@ flowchart TD
 
 | フロー上の出来事 | status | events | 終了コード |
 |---|---|---|---|
-| 起動 | `state=running, phase=spec_analysis` | `run_started` | — |
+| 起動 | `state=running, phase=null`（最初のフェーズが始まるまで） | `run_started` | — |
 | フェーズ開始/終了 | `phase` 更新 | `phase_started` / `phase_finished` | — |
 | テスト実行 | — | `tests_ran` | — |
 | レビュー | `lastReview`, `loop.current` | `review_result` | — |

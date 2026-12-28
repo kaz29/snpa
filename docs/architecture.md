@@ -33,7 +33,8 @@ flowchart LR
   O -- stdin JSON --> P
   P -- 回答案 JSON --> O
   S -- 実行 --> C
-  C -- コミット --> FS
+  C -- "ファイルの変更" --> FS
+  S -- "コミット（ホスト側）" --> FS
   S -- push / PR 作成（ホスト側） --> R
   S --> PR
 ```
@@ -105,7 +106,17 @@ packages/
     test/                    unit / e2e（実 git・実プロセス）
   sandbox/
     bin/snpa.mjs             入口
-    src/                     cli（引数）/ run（実行の枠）/ flow（フローの型）/ redact
-    test/                    unit / 実プロセス（シグナル）
+    src/
+      cli / prepare / doctor / clean / status    コマンドの入口（引数、人用の run の準備、点検、片付け、表示）
+      run / flow / redact                        実行の枠（入出力と終了処理）、フローの型、秘密情報の除去
+      container-flow / spec-analysis             フロー全体と仕様分析
+      impl-loop / impl-prompts / findings        実装のループ、フェーズごとのプロンプト、レビューの指摘
+      container / image / docker / limits        作業用コンテナ、派生イメージ、docker の呼び出し、上限
+      services                                   テストに必要な DB など
+      helper-container / proxy / egress          中継（認証情報）と外への出口。*-server.mjs がコンテナの中で動く
+      claude / auth                              Claude CLI の呼び出しと認証
+      work-tree / workspace / pull-request       ホスト側の git、clone の検査、PR
+      stack                                      スタック定義
+    test/                    unit / 実プロセス / 実際の Docker / stacks（同梱のスタックのサンプル）
 docs/                        本設計書
 ```

@@ -310,13 +310,13 @@ flowchart LR
 | `ROOT_USER` | しない | CLI を root で動かしている |
 | `DOCKER_UNAVAILABLE` / `DOCKER_FAILED` | する | Docker の操作に失敗した（イメージの取得・作成と、その時間切れを含む） |
 | `DOCKER_UNSUPPORTED` | しない | Docker が 28.0 より古く、外への通信を制限できない |
-| `PROXY_FAILED` | する | 中継用か出口コンテナが起動しない |
+| `PROXY_FAILED` | する | 中継用か出口コンテナが起動しないか、実行中に止まった。実行中のコマンドは打ち切る |
 | `SETUP_FAILED` | する | `setup` のコマンドが失敗したか、30 分以内に終わらなかった |
 | `SERVICE_FAILED` | する | サービスが起動しないか、CLI のテストの間に落ちた（[services.md](services.md)「失敗したとき」） |
 
 ## 残るリスク
 - 許可した宛先を通して、対象のコードを外に送れる場合がある（[egress.md](egress.md)「残るリスク」）。Claude の認証情報は中継用コンテナにしか無いので送れない
-- 共通キャッシュは、同じリポジトリで同じスタックの別の issue から改ざんされうる
+- 共通キャッシュは、同じリポジトリで同じスタックの別の issue から改ざんされうる。`node-pnpm` では、パッケージだけでなく、実行される pnpm 本体（`/cache/corepack`）も入っている。書き換えられると、別の issue の `setup` やテストで、そのままそのコードが動く。動くのはその issue の作業用コンテナの中で、ホストと本物の認証情報には届かないが、コードの改ざんやテスト結果の偽装はできる。疑わしいときは、共通キャッシュの volume（`snpa-cache-…`）を消せば、次の run で作り直される
 - run の実行中は、作業用コンテナの中のプログラムが、中継を通して Claude の利用枠を使える
 - AI が書いたコード（テストや `package.json` のスクリプトなど）を、**ホスト側で実行してはいけない**
 - 使わなくなった共通キャッシュ・派生イメージと、`runs/` を先に消してしまった run の volume は、手で消す必要がある（`docker volume ls --filter label=snpa.kind`）
@@ -336,7 +336,7 @@ flowchart LR
 - `snpa clean --output-dir <dir>` は、その run のコンテナ（サービスとそのデータを含む）、ネットワーク、専用 volume（依存、`HOME`）を消す。runId はリポジトリが違うと重なるので、`outputDir` で指定する
 - 共通キャッシュ、派生イメージ、`runs/` のファイルは消さない。オーケストレーターの run は、issue が閉じて 14 日たつとオーケストレーターが消す（[orchestrator.md](orchestrator.md)「`runs/` の保持期間」）
 - 直近 2 分以内に heartbeat があれば、実行中とみなして消さない
-- 片付けた後に issue を開き直しても、依存を入れ直して続けられる。`HOME` に残っていた Claude のセッションは失われる
+- 片付けた後に issue を開き直しても、`setup` をやり直して続けられる。Claude のセッションは、もともと保存していない（`--no-session-persistence`）
 
 ## 参考
 - https://code.claude.com/docs/en/devcontainer （root での制約、自動更新の停止、資格情報の注意）

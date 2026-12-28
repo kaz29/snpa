@@ -229,7 +229,7 @@ run が始まった後は契約のまま（0 / 10 / 20 / 30 / 40 / 130）。始�
 
 **本物では未確認**: `loop_exceeded` と失敗からの続き、人が push した変更の取り込み、`--github` と `--github-api`、`setup` のあるスタック（いずれも、偽の Claude や、フローを差し替えたテストでは確認済み）。
 
-`run --issue` は、偽の GitHub API と偽の Claude で確認した。本物では未確認。
+`run --issue` は、2026-12-28 に本物の GitHub と Claude で 1 件通した（[issue-spec.md](issue-spec.md)「確かめたこと」）。質問で止まった後の続きは、本物では未確認。
 
 ## 始まる前のエラー
 

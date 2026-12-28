@@ -23,6 +23,8 @@ packages/
 - 設計は OpenAI の Symphony を参考にしている（takt は使わない）。
 
 ## 開発
+決まりと、変更したら流すテストは [AGENTS.md](AGENTS.md)（`CLAUDE.md` は同じファイルへの symlink）。
+
 ```bash
 pnpm install
 pnpm typecheck

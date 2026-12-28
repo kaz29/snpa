@@ -56,12 +56,12 @@ export async function ensurePullRequest(gh: GitHubAccess, input: PullRequestInpu
   const { branch, baseBranch: base, title, body, details, draft, draftOnly } = input;
   const path = `/repos/${encodeURIComponent(gh.owner)}/${encodeURIComponent(gh.repo)}/pulls`;
   const query = new URLSearchParams({ state: "open", head: `${gh.owner}:${branch}` });
-  const found = await call(gh, "GET", `${path}?${query}`, undefined, signal);
+  const found = await callGitHub(gh, "GET", `${path}?${query}`, undefined, signal);
   if (!found.ok) throw failure(found);
   const open = (found.json as GhPull[]).find((p) => p.head.ref === branch);
   if (open) {
     if (details !== undefined && open.body?.includes(PENDING)) {
-      const filled = await call(gh, "PATCH", `${path}/${open.number}`, { body: open.body.replace(PENDING, () => details) }, signal);
+      const filled = await callGitHub(gh, "PATCH", `${path}/${open.number}`, { body: open.body.replace(PENDING, () => details) }, signal);
       if (!filled.ok) {
         const e = failure(filled);
         if (e.retryable) throw e;
@@ -71,7 +71,7 @@ export async function ensurePullRequest(gh: GitHubAccess, input: PullRequestInpu
     return { number: open.number, url: open.html_url, created: false };
   }
 
-  const create = (asDraft: boolean) => call(gh, "POST", path, { title, body, head: branch, base, draft: asDraft }, signal);
+  const create = (asDraft: boolean) => callGitHub(gh, "POST", path, { title, body, head: branch, base, draft: asDraft }, signal);
   let res = await create(draft);
   if (draft && !draftOnly && res.status === 422 && /draft pull requests are not supported/i.test(res.text)) {
     warn("リポジトリが Draft に対応していないので、普通の PR を作ります");
@@ -91,7 +91,8 @@ interface Reply {
   rateLimited: boolean;
 }
 
-async function call(gh: GitHubAccess, method: string, path: string, body: unknown, signal: AbortSignal): Promise<Reply> {
+/** つながらないときは、errorCode の失敗にする。応答があれば、状態によらず返す */
+export async function callGitHub(gh: GitHubAccess, method: string, path: string, body: unknown, signal: AbortSignal, errorCode = "PR_FAILED"): Promise<Reply> {
   const what = `GitHub ${method} ${path.split("?")[0]}`;
   try {
     const res = await fetch(`${gh.apiBase.replace(/\/$/, "")}${path}`, {
@@ -112,7 +113,7 @@ async function call(gh: GitHubAccess, method: string, path: string, body: unknow
   } catch (e) {
     signal.throwIfAborted();
     const { message, cause } = e as Error;
-    throw new RunFailure("PR_FAILED", `${what} に失敗しました: ${message}${cause instanceof Error ? `: ${cause.message}` : ""}`, true);
+    throw new RunFailure(errorCode, `${what} に失敗しました: ${message}${cause instanceof Error ? `: ${cause.message}` : ""}`, true);
   }
 }
 

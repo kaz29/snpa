@@ -34,6 +34,12 @@ snpa run --spec docs/spec/paging.md --stack node-pnpm
 
 もう一度実行すると、続きから動く。質問で止まったときは、指示書を直して実行し直す。
 
+小さな変更なら、指示書のファイルの代わりに、issue の本文を使える。
+
+```bash
+snpa run --issue 12 --stack node-pnpm
+```
+
 ## GitHub Issues から動かす
 `config.json` を作る。
 

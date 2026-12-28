@@ -51,17 +51,27 @@ function setup(files: Record<string, string> = {}) {
     };
   };
   /** snpa run --spec を実行し、終了コードと表示を返す */
-  const go = async (flow: Flow, extra: string[] = [], spec = join(repo, SPEC)) => {
+  const go = async (flow: Flow, extra: string[] = [], spec: string | null = join(repo, SPEC)) => {
     let output = "";
     const mocks = (["log", "error"] as const).map((m) => mock.method(console, m, (s: string) => void (output += `${s}\n`)));
     try {
-      const args = ["run", "--spec", spec, "--stack", "s", "--stacks-dir", stacksDir, "--runs-root", runsRoot, "--github", "o/r", ...extra];
+      const args = ["run", ...(spec === null ? [] : ["--spec", spec]), "--stack", "s", "--stacks-dir", stacksDir, "--runs-root", runsRoot, "--github", "o/r", ...extra];
       return { code: await main(args, { flow }), output };
     } finally {
       for (const m of mocks) m.mock.restore();
     }
   };
-  return { root, origin, repo, put, stacksDir, runsRoot, at, go };
+  /** clone の中で snpa run --issue を実行する */
+  const goIssue = async (flow: Flow, issue: string, extra: string[] = [], cwd = repo) => {
+    const before = process.cwd();
+    process.chdir(cwd);
+    try {
+      return await go(flow, ["--issue", issue, ...extra], null);
+    } finally {
+      process.chdir(before);
+    }
+  };
+  return { root, origin, repo, put, stacksDir, runsRoot, at, go, goIssue };
 }
 
 const never: Flow = async () => assert.fail("実行しない");
@@ -271,7 +281,7 @@ describe("run --spec", () => {
     git(s.repo, "config", "user.name", "手元の名前");
     git(s.repo, "config", "user.email", "local@example.com");
     const env = { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: "/dev/null", GITHUB_TOKEN: "x", CLAUDE_CODE_OAUTH_TOKEN: "x" };
-    const { req, ident } = await prepareRun({ spec: join(s.repo, "仕様.md"), stack: "s", stacksDir: s.stacksDir, maxLoops: 5, github: "o/r", runsRoot: s.runsRoot, signal: new AbortController().signal, env });
+    const { req, ident } = await prepareRun({ source: { spec: join(s.repo, "仕様.md") }, stack: "s", stacksDir: s.stacksDir, maxLoops: 5, github: "o/r", runsRoot: s.runsRoot, signal: new AbortController().signal, env });
     assert.deepEqual(ident, { name: "手元の名前", email: "local@example.com" });
     assert.equal(git(req.workdir, "log", "-1", "--format=%an <%ae>|%s"), "手元の名前 <local@example.com>|docs(spec): 仕様");
     assert.match(req.runId, /^spec-[0-9a-f]{6}$/);
@@ -315,6 +325,103 @@ describe("run --spec", () => {
     }
     for (const url of ["https://github.com.example.com/o/r", "https://example.com/github.com/o/r", "github-work:o/r.git", "https://github.com/o", "/tmp/o/r.git"]) assert.throws(() => selectRepo(url), /--github/, url);
     assert.deepEqual(selectRepo("git@ghe.example.com:a/b.git", "a/b", "https://ghe.example.com/api/v3"), { owner: "a", repo: "b", apiBase: "https://ghe.example.com/api/v3" });
+  });
+});
+
+describe("run --issue", () => {
+  const ISSUE_ID = "run-issue-12";
+  const ISSUE_SPEC = "docs/specs/issue-12.md";
+  let github: FakeGitHub;
+  before(async () => { github = await startFakeGitHub(); });
+  after(() => github.close());
+  /** 偽の GitHub に #12 を置く */
+  const prepare = (body: string | null, over: object = {}) => {
+    const s = setup();
+    const issue = (next: string | null, o: object = {}) => github.putIssue("r", { number: 12, body: next, ...o });
+    issue(body, over);
+    const run = s.at(ISSUE_ID);
+    return { ...s, issue, run, spec: () => git(run.work, "show", `HEAD:${ISSUE_SPEC}`), start: (flow: Flow, extra: string[] = []) => s.goIssue(flow, "12", ["--github-api", github.apiBase, ...extra]) };
+  };
+
+  it("issue の本文を専用の clone にコミットして始める。人の clone は変えず、PR で issue を閉じられるようにする", async () => {
+    const s = prepare("上限は 50\r\n<!-- 記入の説明 -->\r\n");
+    const before = [git(s.repo, "status", "--porcelain"), git(s.repo, "for-each-ref")];
+    const r = await s.start(succeed);
+    assert.equal(r.code, 0, r.output);
+    const req = s.run.req();
+    assert.deepEqual([req.runId, req.git.branch, req.specPath, req.mode], [ISSUE_ID, `ai/${ISSUE_ID}`, ISSUE_SPEC, "new"]);
+    assert.deepEqual(req.issue, { id: "12", title: "ページング" });
+    assert.equal(s.spec(), "上限は 50");
+    assert.deepEqual(s.run.log(), ["docs(spec): ページング (#12)"]);
+    assert.deepEqual([git(s.repo, "status", "--porcelain"), git(s.repo, "for-each-ref")], before);
+    assert.match(r.output, /issue #12 の本文を直して/);
+  });
+
+  it("質問で止まったら、本文を直して打ち直すと続きから動く。--name で別の run にできる", async () => {
+    const s = prepare("上限は?");
+    const blocked = await s.start(async () => ({ state: "blocked", blockers: [{ id: "a", kind: "other", question: "上限は?", evidence: "", impact: "", options: [] }] }));
+    assert.equal(blocked.code, 40);
+    assert.match(blocked.output, /次にすること\n  issue #12 の本文に答えを書き足して、同じコマンド/);
+    s.issue("上限は 50");
+    assert.equal((await s.start(failAt(2))).code, 10);
+    assert.deepEqual([s.run.req().mode, s.run.req().loopStart, s.spec()], ["resume", 0, "上限は 50"]);
+    assert.equal((await s.start(succeed)).code, 0);
+    assert.equal(s.run.req().loopStart, 2, "本文が同じなら、中断したループから");
+    assert.equal(s.run.log().length, 2, "変わらなければコミットしない");
+    assert.equal((await s.start(succeed, ["--name", "again"])).code, 0);
+    assert.equal(s.at("again").req().git.branch, "ai/again");
+  });
+
+  it("ブランチの指示書が別に直されていたら一度止め、次は issue の本文を使う", async () => {
+    const s = prepare("最初");
+    await s.start(async (ctx) => { push(ctx); return { state: "succeeded" }; });
+    const other = join(s.root, "other");
+    sh("git", ["clone", "-q", "-b", `ai/${ISSUE_ID}`, s.origin, other]);
+    writeFileSync(join(other, ISSUE_SPEC), "GitHub 側");
+    git(other, "commit", "-qam", "人の変更");
+    git(other, "push", "-q");
+    const r = await s.start(never);
+    assert.deepEqual([r.code, /SPEC_CONFLICT.*issue #12 の本文に取り込んで/.test(r.output)], [30, true], r.output);
+    assert.equal((await s.start(succeed)).code, 0);
+    assert.equal(s.spec(), "最初");
+  });
+
+  it("使えない issue なら、何も作らずに理由を示して止める", async () => {
+    const s = prepare("");
+    const cases: [body: string | null, over: object, message: RegExp][] = [
+      [null, {}, /ISSUE_INVALID.*本文が空/],
+      ["<!-- 説明 -->", {}, /ISSUE_INVALID.*本文が空/],
+      ["spec: docs/a.md", {}, /ISSUE_INVALID.*--spec docs\/a\.md/],
+      ["spec: a b", {}, /ISSUE_INVALID.*spec:/],
+      ["x", { pull_request: {} }, /ISSUE_INVALID.*PR/],
+      ["x", { state: "closed" }, /ISSUE_INVALID.*閉じ/],
+      ["x", { number: 13 }, /ISSUE_INVALID.*移され/], // 別の番号が返る
+    ];
+    for (const [body, over, message] of cases) {
+      if ("number" in over) github.fail("GET", "r/issues", { status: 200, message: "", headers: {} });
+      else s.issue(body, over);
+      const r = await s.start(never);
+      assert.equal(r.code, 30, r.output);
+      assert.match(r.output, message);
+    }
+    s.issue("x");
+    for (const [issue, extra, message, cwd] of [
+      ["0", [], /--issue/], ["#12", [], /--issue/], ["1.5", [], /--issue/],
+      ["99", [], /ISSUE_INVALID.*Issues の読み取り/s],
+      ["12", ["--spec", "x.md"], /usage/], ["12", ["--request", "x"], /usage/],
+      ["12", [], /REPO_NOT_FOUND.*clone の中/s, s.root],
+    ] as [string, string[], RegExp, string?][]) {
+      const r = await s.goIssue(never, issue, ["--github-api", github.apiBase, ...extra], cwd);
+      assert.equal(r.code, 30, r.output);
+      assert.match(r.output, message);
+    }
+    for (const reply of [{ status: 502, message: "x" }, { status: 403, message: "x", headers: { "retry-after": "1" } }]) {
+      github.fail("GET", "r/issues", reply);
+      const r = await s.start(never);
+      assert.deepEqual([r.code, /ISSUE_FETCH_FAILED/.test(r.output)], [10, true], r.output);
+    }
+    assert.match((await s.goIssue(never, "12", ["--github-api", "http://127.0.0.1:9"])).output, /ISSUE_FETCH_FAILED/);
+    assert.equal(existsSync(s.runsRoot), false);
   });
 });
 
@@ -368,5 +475,15 @@ describe("run --spec（偽の Claude と実際の Docker）", { skip: noDocker }
     assert.equal(third.code, 0, third.output);
     assert.deepEqual([github.pulls("r").length, run.log().length, remoteHead()], [1, 7, run.head()]);
     assert.deepEqual(ids(track(run.out, run.work), "ps"), []);
+
+    // issue の本文からでも、同じ流れで PR ができる
+    github.putIssue("r", { number: 12, title: "並び順", body: "新しい順" });
+    n = 0; // 偽の Claude は、clone ごとに数え直す
+    const fromIssue = await s.goIssue(flow(impl("c")), "12", api);
+    assert.equal(fromIssue.code, 0, fromIssue.output);
+    const made = github.pulls("r")[1]!;
+    assert.deepEqual([made.title, made.draft, made.head.ref], ["並び順 (#12)", true, "ai/run-issue-12"]);
+    assert.match(made.body, /^Closes #12\n/);
+    assert.equal(git(s.origin, "show", "ai/run-issue-12:docs/specs/issue-12.md"), "新しい順");
   });
 });

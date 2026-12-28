@@ -24,7 +24,7 @@
 | `schemaVersion` | `1` | |
 | `runId` | string | run の識別子。resume でも同じ値 |
 | `mode` | `"new"` \| `"resume"`（既定 `new`） | resume は status.json / 作業ツリーを引き継ぐ |
-| `issue` | `{ id?, title, url? }` | `id` は issue 番号。オーケストレーターは必ず渡す。人用の `run --spec` では無く、そのときコミットと PR に `(#N)` と `Closes #N` を書かない |
+| `issue` | `{ id?, title, url? }` | `id` は issue 番号。オーケストレーターは必ず渡す。人用の `run --spec` では無く、そのときコミットと PR に `(#N)` と `Closes #N` を書かない。`run --issue` では渡す |
 | `specPath` | string | 指示書のパス（workdir からの相対 or 絶対） |
 | `stack` | string | 技術スタック名（例 `node-nestjs`）。イメージ・フローの切替キー |
 | `maxLoops` | int 1〜50 | 実装→レビューのループ上限 |

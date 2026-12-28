@@ -9,6 +9,7 @@ snpa（GitHub Issues を起点に、Docker サンドボックス内の Claude �
 | [contract.md](contract.md) | オーケストレーター ⇔ sandbox の契約（request / status / events / 終了コード） | 実装済み（`packages/common`） |
 | [orchestrator.md](orchestrator.md) | オーケストレーターの処理・状態遷移・ブロッカー解消フロー・設定 | 実装済み（`packages/orchestrator`） |
 | [human-loop.md](human-loop.md) | 停止時の質問・回答をファイルでやり取りする仕様（`stops/` / `replies/` / `receipts/`） | 実装済み（試験用リポジトリで確認済み） |
+| [stop-run.md](stop-run.md) | 実行中の run を、人が 1 件だけ止める方法 | 設計（#130、未実装） |
 | [cli-spec.md](cli-spec.md) | sandbox CLI（snpa）の仕様 | 実装済み |
 | [container.md](container.md) | コンテナ実行と、依存パッケージの置き場所（図と具体例） | 実装済み（フェーズの実行を除く） |
 | [impl-loop.md](impl-loop.md) | 実装のループ（テスト → 実装 → レビュー）。認証情報の中継、権限、コミット、判定 | 実装済み（#17） |

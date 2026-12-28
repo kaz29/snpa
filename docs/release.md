@@ -1,6 +1,6 @@
 # npm への公開
 
-`snpa` を npm に公開する手順。公開は人が決めて行う。まだ一度も公開していない（#106）。
+`snpa` コマンドを、npm に `@snpa/cli` として公開する手順。パッケージ名を `snpa` にしないのは、2026-12-28 の公開で、既存の名前（`pnpm`、`npm` など）に似すぎていると npm に断られたため。公開は人が決めて行う。まだ一度も公開していない（#106）。
 npm 側の仕様は、2026-12-28 に npm の文書（[Trusted publishing](https://docs.npmjs.com/trusted-publishers)、[npm trust](https://docs.npmjs.com/cli/v11/commands/npm-trust)）と npm 11.21.3 のソースで確認した。
 
 ## 流れ
@@ -29,7 +29,7 @@ flowchart LR
    git tag v0.2.0 && git push origin v0.2.0
    ```
 3. Actions の Release で、テストが通ったのを見て `npm` environment を承認する
-4. `npm view snpa version` で、公開された版を確かめる
+4. `npm view @snpa/cli version` で、公開された版を確かめる
 
 - タグと `version` が違うと、`pack` で失敗する。タグを消し、正しい版で付け直す
 - 公開した版は上書きできない。問題があれば、`version` を上げて公開し直し、古い版には `npm deprecate` を付ける
@@ -52,17 +52,16 @@ Trusted Publisher は、npm に既にあるパッケージにしか登録でき�
 
    ```bash
    gh run download <run の ID> --name package --dir /tmp/snpa-release
-   tar tzf /tmp/snpa-release/snpa-0.1.0.tgz
+   tar tzf /tmp/snpa-release/snpa-cli-0.1.0.tgz
    npm login
-   npm publish /tmp/snpa-release/snpa-0.1.0.tgz --access public
+   npm publish /tmp/snpa-release/snpa-cli-0.1.0.tgz --access public
    ```
-3. 似た名前があるなどの理由で `snpa` が断られたら、`@snpa/cli` に変える。`packages/cli/package.json` の `name` のほか、`snpa` をパッケージ名として使っている `pnpm --filter snpa`、`with-package.ts` の `node_modules/snpa`、`npm install -g snpa` の説明も直し、1 からやり直す。コマンド名は `snpa` のまま
 
 ### 3. 別のマシンで確かめる
 clone していないマシンで、次が動くことを見て #106 を閉じる。
 
 ```bash
-npm install -g snpa
+npm install -g @snpa/cli
 snpa doctor
 snpa run --spec <指示書> --stack <スタック>
 snpa start --check config.json

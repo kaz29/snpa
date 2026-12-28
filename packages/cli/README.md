@@ -12,7 +12,7 @@ GitHub Issues を起点に、Docker サンドボックスの中の Claude に実
 
 ## インストール
 ```bash
-npm install -g snpa
+npm install -g @snpa/cli
 snpa doctor          # Docker や認証などの前提を点検する
 ```
 

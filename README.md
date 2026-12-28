@@ -14,7 +14,7 @@ packages/
   common/        @snpa/common        契約スキーマ（zod）と I/O ヘルパ。sandbox と orchestrator で共有
   orchestrator/  @snpa/orchestrator  ポーリング型オーケストレーター（GitHub Issues → sandbox 起動 → 人の判断）
   sandbox/       @snpa/sandbox       sandbox CLI 本体
-  cli/           snpa                上の 2 つを束ねる snpa コマンド
+  cli/           @snpa/cli           上の 2 つを束ねる snpa コマンド
 ```
 
 ## 方針

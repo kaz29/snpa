@@ -16,7 +16,7 @@ const manifest = JSON.parse(readFileSync(join(pkg, "package.json"), "utf8"));
 /** 入れたときにできる bin のリンクから起動する。実際の ~/.snpa/stacks に左右されないようにする */
 const home = mkdtempSync(join(tmpdir(), "home-"));
 const snpa = (...args: string[]) => {
-  const r = spawnSync(resolve(pkg, "../../../bin/snpa"), args, { cwd: home, encoding: "utf8", env: { ...process.env, HOME: home } });
+  const r = spawnSync(resolve(pkg, "../../../../bin/snpa"), args, { cwd: home, encoding: "utf8", env: { ...process.env, HOME: home } });
   return { code: r.status, out: r.stdout, err: r.stderr };
 };
 

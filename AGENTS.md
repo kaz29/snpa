@@ -13,7 +13,7 @@ snpa は、GitHub Issues を起点に、Docker サンドボックスの中の Cl
 | `packages/orchestrator` | issue をポーリングして sandbox を起動し、停止と回答、再試行を扱う |
 | `packages/cli` | 上の 2 つを 1 つの `snpa` コマンドに束ね、npm に `@snpa/cli` として配る |
 | `stacks/` | 同梱のスタック（言語ごとの実行環境の定義） |
-| `docs/` | 設計書。決定と理由は [docs/decisions.md](docs/decisions.md)（D1〜）、残作業は [docs/roadmap.md](docs/roadmap.md) |
+| `docs/` | 設計書。決定と理由は [docs/decisions.md](docs/decisions.md)（D1〜）、残作業は [docs/roadmap.md](docs/roadmap.md)。`docs/specs/` は、snpa に実装させるときの指示書 |
 
 - **orchestrator と sandbox は、互いのコードを import しない**。つながりは `request.json`、`status.json`、`events.jsonl`、終了コードだけ（[docs/contract.md](docs/contract.md)）。共有するものは `packages/common` に置く
 - Node.js 22 以上、TypeScript、pnpm。Python は使わない

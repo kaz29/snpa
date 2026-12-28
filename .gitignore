@@ -4,3 +4,7 @@ runs/
 *.tgz
 .env
 .envrc
+.pnpm-store/
+.claude/worktrees/
+.claude/settings.local.json
+.claude/.cc-writes/

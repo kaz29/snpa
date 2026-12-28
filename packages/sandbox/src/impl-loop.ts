@@ -226,7 +226,7 @@ export class ImplLoop {
     const limits = { timeoutMs: this.o.commandTimeoutMs ?? COMMAND_TIMEOUT_MS, tailLines: OUTPUT_LINES };
     const results: Check[] = [];
     // AI が依存を変えていれば入れ直す。ロックファイルどおりに入らなければ、テストの失敗と同じく AI に直させる
-    const broken = setup ? await sandbox.setup(false, limits) : null;
+    const broken = setup ? await sandbox.setup(limits) : null;
     if (broken) {
       log(`setup に失敗しました: ${broken.command}`);
       results.push(toCheck(broken.command, broken, limits.timeoutMs));

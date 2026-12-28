@@ -150,7 +150,7 @@ export class Sandbox {
       { name: `snpa-home-${key}`, target: HOME, kind: "home" },
       { name: cacheVolume(repo, req.stack), target: CACHE, kind: "cache" },
     ];
-    const created = await sandbox.ensureVolumes(volumes, image, uid, gid);
+    await sandbox.ensureVolumes(volumes, image, uid, gid);
 
     const mounts: Record<string, string | true>[] = [
       { type: "bind", source: realpathSync(req.workdir), target: WORK },
@@ -183,7 +183,7 @@ export class Sandbox {
       for (const r of started) if (r.status === "rejected") throw r.reason;
       // 上限が無いと、止まったままの setup を誰も打ち切らない。heartbeat は進むので、無応答としても検知されない
       const timeoutMs = opts.commandTimeoutMs ?? COMMAND_TIMEOUT_MS;
-      const failed = await sandbox.setup(volumes.some((v) => v.kind !== "cache" && created.has(v.name)), { timeoutMs });
+      const failed = await sandbox.setup({ timeoutMs });
       if (failed) {
         const names = Object.keys(stack.services);
         const hint = names.length ? `\nサービス（${names.join("、")}）は setup の後に起動します。テーブルの作成などは test に含めてください` : "";
@@ -249,11 +249,13 @@ export class Sandbox {
     return [`${LABEL}.kind=${kind}`, `${RUN_LABEL}=${this.key}`, `${LABEL}.run-id=${runId}`, `${LABEL}.output-dir=${outputDir}`].flatMap((l) => ["--label", l]);
   }
 
-  /** 足りない volume を作り、所有者を実行ユーザーに合わせる（作った直後は root のもの）。作ったものの名前を返す。 */
-  private async ensureVolumes(volumes: Volume[], image: string, uid: number, gid: number): Promise<Set<string>> {
+  /** 足りない volume を作り、所有者を実行ユーザーに合わせる（作った直後は root のもの）。 */
+  private async ensureVolumes(volumes: Volume[], image: string, uid: number, gid: number): Promise<void> {
     const { signal } = this.opts;
     const existing = new Set((await dockerOk("volume の確認", ["volume", "ls", "-q"], { signal })).split("\n"));
     const created = volumes.filter((v) => !existing.has(v.name));
+    // 空の volume に、前の volume での成功の記録を使わせない。作った後だと、その間に落ちたときに記録が残るので、作る前に消す
+    if (created.some((v) => v.kind !== "cache")) forgetSetup(this.opts.req.outputDir);
     for (const v of created) {
       // 共通キャッシュは run のものではないので、run のラベルを付けない（run の掃除で消さないため）
       const labels = v.kind === "cache" ? ["--label", `${LABEL}.kind=cache`] : this.labels(v.kind);
@@ -266,20 +268,19 @@ export class Sandbox {
       ...volumes.flatMap((v, i) => ["--mount", mountArg({ type: "volume", source: v.name, target: `/snpa/${i}` })]),
       "--entrypoint", "chown", image, `${uid}:${gid}`, ...volumes.map((_, i) => `/snpa/${i}`),
     ], { signal });
-    return new Set(created.map((v) => v.name));
   }
 
   /** 依存をインストールする。前回の成功時から何も変わっていなければ省く。失敗したら、そのコマンドと出力を返す。 */
-  async setup(fresh = false, limits: Pick<ExecOptions, "timeoutMs" | "tailLines"> = {}): Promise<(ExecResult & { command: string }) | null> {
+  async setup(limits: Pick<ExecOptions, "timeoutMs" | "tailLines"> = {}): Promise<(ExecResult & { command: string }) | null> {
     const { req, stack, log } = this.opts;
     if (stack.setup.length === 0) return null;
     const path = join(req.outputDir, SETUP_HASH_FILE);
     const hash = () => setupHash(req.workdir, stack.lockfiles, [this.image, stack.setup, stack.env, this.depDirs]);
-    if (!fresh && stack.lockfiles.length > 0 && readOrNull(path) === hash()) {
+    if (stack.lockfiles.length > 0 && readOrNull(path) === hash()) {
       log("依存は前回のままなので、setup を省略します");
       return null;
     }
-    rmSync(path, { force: true }); // 途中で失敗したら、次回やり直す
+    forgetSetup(req.outputDir); // 途中で失敗したら、次回やり直す
     for (const command of stack.setup) {
       log(`setup: ${command}`);
       const r = await this.exec(command, limits);

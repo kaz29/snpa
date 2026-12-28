@@ -31,7 +31,9 @@ describe("付随サービス（実際の Docker と Redis）", { skip: noDocker 
     const p = prepare({ services: { redis: { ...REDIS, ready: "false" } } });
     const container = `snpa-svc-${p.key}-redis`;
     const failed = assert.rejects(p.start(), (e: Error) => failsWith("SERVICE_FAILED")(e) && /終了コード 137[^]*メモリの上限（2g）に達した可能性.*services\.redis\.limits\.memory/.test(e.message));
-    while (spawnSync("docker", ["kill", container], { stdio: "ignore" }).status !== 0) await new Promise((r) => setTimeout(r, 100));
+    let pending = true;
+    void failed.catch(() => {}).finally(() => (pending = false)); // 起動の前に失敗したら、止める相手はもう現れない
+    while (pending && spawnSync("docker", ["kill", container], { stdio: "ignore" }).status !== 0) await new Promise((r) => setTimeout(r, 100));
     await failed;
   });
 

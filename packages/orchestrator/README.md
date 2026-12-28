@@ -35,6 +35,18 @@ snpa reply ./runs issue-12 abort                # 中止
 
 `runs/` に書ける人は誰でも承認できる。アクセス制限はマシンとディレクトリの権限で行う。形式と動作は [docs/human-loop.md](../../docs/human-loop.md)。
 
+## 記録の集計
+`snpa report` は、`runs/` の記録から、結果、起動とループの回数、フェーズごとの時間、テストとレビューの結果、止まった理由、質問の種類、エラーの code を数える。`--json` で JSON になる。
+
+```bash
+snpa report ./runs
+```
+
+- 指示書、質問、指摘、エラーの文、スタックの名前などは出さない。出るのは数と種類、run の番号だけなので、案件の内容を見せずに共有できる
+- 読むだけなので、常駐中に動かしてよい。読めない記録は数だけを示し、残りを集計する
+- `runs/issue-<N>/` は issue を閉じて 14 日（`runsRetentionDays`）で消える。続けて見たいときは、消える前に集計を保存する
+- `snpa run --spec` で人が直接動かした run（`~/.snpa/runs`）は対象外
+
 ## 構成
 - `src/start.ts` `snpa start` の処理（設定の読み込み、常駐のループ、シグナル）
 - `src/orchestrator/` 本体（状態遷移、再試行、stall 検知、停止の記録と回答による再開）
@@ -42,5 +54,6 @@ snpa reply ./runs issue-12 abort                # 中止
 - `src/adapters/` GitHub Issues（REST）、外部コマンド型の提案 AI
 - `src/proposer/` 回答案を作るコマンド（`claude-cli.ts` / `copilot-cli.ts`）。`snpa propose` で呼ぶ
 - `src/reply.ts` `snpa reply` の処理（停止の表示と回答の書き込み）
+- `src/report.ts` `snpa report` の処理（記録の集計）
 - `src/main.ts`、`src/proposer/claude.ts`、`src/proposer/copilot.ts`、`scripts/reply.ts` 前からある入口。中身は上と同じ
 - `scripts/fake-sandbox.ts` 契約だけを実装した偽 CLI（e2e テスト用）

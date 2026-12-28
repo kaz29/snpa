@@ -29,7 +29,7 @@ describe("snpa コマンドの振り分け", () => {
   it("使い方には、sandbox とオーケストレーターの両方のコマンドが出る", () => {
     const help = snpa(["--help"]);
     assert.equal(help.code, 0, help.err);
-    for (const c of ["snpa run --spec", "snpa doctor", "snpa start", "snpa reply", "snpa propose"]) assert.ok(help.out.includes(c), c);
+    for (const c of ["snpa run --spec", "snpa doctor", "snpa start", "snpa reply", "snpa report", "snpa propose"]) assert.ok(help.out.includes(c), c);
     for (const args of [[], ["strat"]]) {
       const r = snpa(args);
       assert.equal(r.code, 30, args.join(" "));
@@ -43,6 +43,16 @@ describe("snpa コマンドの振り分け", () => {
     assert.equal(list.code, 0, list.err);
     assert.match(list.out, /^node-pnpm\t/m);
     assert.equal(snpa(["run"]).code, 30);
+  });
+
+  it("report: run の記録を集計する。場所の誤りは、0 件とは表示しない", () => {
+    const root = tmp();
+    mkdirSync(join(root, "issue-1"));
+    const text = snpa(["report", root]);
+    assert.equal(text.code, 0, text.err);
+    assert.match(text.out, /run 1 件/);
+    assert.equal(JSON.parse(snpa(["report", "--json", root]).out).total.runs, 1);
+    for (const args of [[], [join(root, "none")], [root, "x"], ["--jsn", root]]) assert.equal(snpa(["report", ...args]).code, 1, args.join(" "));
   });
 
   it("start: 引数と設定の誤りは 2", () => {

@@ -6,6 +6,7 @@ const USAGE = `${SANDBOX_USAGE}
 オーケストレーター（GitHub Issues から run を動かす）:
   snpa start [--check] <config.json>  常駐して、issue ごとに run を動かす。--check は、起動せずに前提を点検する
   snpa reply <runsRoot> [...]         止まった run の質問を表示し、回答する（詳しくは snpa reply --help）
+  snpa report [--json] <runsRoot>     run の結果、時間、止まった理由などを数える。指示書や質問などの文章は出さない
   snpa propose <claude|copilot>       回答案を作る。設定の proposer.command に書く
 
   snpa --version                      版を表示する`;
@@ -21,6 +22,8 @@ export async function main(argv: string[], entry: string): Promise<number> {
       return (await import("@snpa/orchestrator/start")).start(args, { self: [process.execPath, entry] });
     case "reply":
       return (await import("@snpa/orchestrator/reply")).reply(args);
+    case "report":
+      return (await import("@snpa/orchestrator/report")).report(args);
     case "propose":
       return (await import("@snpa/orchestrator/propose")).propose(args);
     case "--version":

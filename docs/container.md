@@ -210,7 +210,7 @@ flowchart LR
 
 test_impl と prod_impl では、`--tools` に `Edit,Write,Bash` を足し、`--permission-mode bypassPermissions` で動かす。コンテナの中では制限しない（D25、[impl-loop.md](impl-loop.md)「Claude に渡す権限」）。
 
-2026-12-27 に、Claude CLI 2.1.358 と偽の API を使い、ネットワークを切ったコンテナで、これらが効くことを確かめた。`CLAUDE_VERSION` を上げるときは確かめ直す。
+2026-12-27 に、Claude CLI 2.1.358 と偽の API を使い、ネットワークを切ったコンテナで、これらが効くことを確かめた。`CLAUDE_VERSION` を上げるときは確かめ直す。中継の本文の検査で断られないことも確かめる（[egress.md](egress.md)）。
 
 ### 名前の付け方
 runId（`issue-1`）はリポジトリが違うと重なる。1 台で複数のオーケストレーターを動かすと、依存が混ざったり、相手のコンテナを消したりするため、`outputDir` の絶対パスのハッシュを識別子にする。

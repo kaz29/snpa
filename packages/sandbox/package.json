@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "description": "1 issue 分の開発フローをコンテナ内の Claude CLI で実行する CLI",
+  "exports": { ".": "./src/cli.ts" },
   "bin": { "snpa": "./bin/snpa.mjs" },
   "scripts": {
     "typecheck": "tsc --noEmit",

@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "description": "snpa の sandbox を束ねるポーリング型オーケストレーター",
+  "exports": { "./start": "./src/start.ts", "./reply": "./src/reply.ts", "./propose": "./src/propose.ts" },
   "scripts": {
     "start": "tsx src/main.ts",
     "reply": "tsx scripts/reply.ts",

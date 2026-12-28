@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { statfsSync } from "node:fs";
+import { realpathSync, statfsSync } from "node:fs";
 import { basename } from "node:path";
 import { selectAuth } from "./auth.js";
 import { docker, isSupportedDocker, MIN_DOCKER } from "./docker.js";
@@ -42,7 +42,7 @@ function checkNode(): Check {
   if (launchedByShim()) {
     return warn(name, `Volta などの shim を経由して起動しています。オーケストレーターの sandbox.cli に shim の node を書くと、終了の合図が届かず CLI が残ります。次のパスを書いてください: ${process.execPath}`);
   }
-  return ok(name, `${process.version}（${process.execPath}）`);
+  return ok(name, `${process.version}（${process.execPath}）。CLI の場所は ${realpathSync(process.argv[1]!)}`);
 }
 
 const commandLine = (pid: number) => execFileSync("ps", ["-ww", "-o", "command=", "-p", String(pid)], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();

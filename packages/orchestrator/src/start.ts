@@ -1,0 +1,128 @@
+import { readFileSync } from "node:fs";
+import { parseArgs } from "node:util";
+import { z } from "zod";
+import { CommandProposer } from "./adapters/command-proposer.js";
+import { GitHubTracker } from "./adapters/github.js";
+import { diagnose, formatChecks } from "./check.js";
+import { Config } from "./orchestrator/config.js";
+import { GitOps } from "./orchestrator/git.js";
+import { Orchestrator } from "./orchestrator/orchestrator.js";
+import type { Logger } from "./orchestrator/ports.js";
+import { ProcessRunner } from "./orchestrator/runner.js";
+import { LegacyStateError } from "./orchestrator/state.js";
+
+const USAGE = `usage: snpa start [--check] <config.json>   (環境変数 GITHUB_TOKEN が必要)
+  --check   起動せずに、設定と GitHub などの前提を点検する。NG があれば 1 で終わる`;
+
+function readArgs(args: string[]) {
+  try {
+    const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { check: { type: "boolean", default: false } } });
+    if (positionals.length === 1) return { check: values.check, configPath: positionals[0]! };
+  } catch (e) {
+    console.error((e as Error).message);
+  }
+  console.error(USAGE);
+  process.exit(2);
+}
+
+function readJson(path: string): unknown {
+  try {
+    return JSON.parse(readFileSync(path, "utf8"));
+  } catch (e) {
+    console.error(`設定を読めません: ${path}: ${(e as Error).message}`);
+    process.exit(2);
+  }
+}
+
+const isMap = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/**
+ * 設定に書くコマンドの先頭の "snpa" を、動いている snpa 自身（node の実体と入口の絶対パス）に置き換える。sandbox.cli は省略できる。
+ * PATH を通さないので、Volta などの shim を挟まず、終了の合図が直接届く。形の誤りは、後の検証に任せる。
+ */
+export function withSelf(raw: unknown, self: string[]): unknown {
+  if (!isMap(raw)) return raw;
+  const replace = (command: unknown) => (Array.isArray(command) && command[0] === "snpa" ? [...self, ...command.slice(1)] : command);
+  const { sandbox = {}, proposer } = raw;
+  return {
+    ...raw,
+    sandbox: isMap(sandbox) ? { ...sandbox, cli: replace(sandbox.cli ?? ["snpa"]) } : sandbox,
+    ...(isMap(proposer) ? { proposer: { ...proposer, command: replace(proposer.command) } } : {}),
+  };
+}
+
+/** 常駐する本体。終了の合図で止まったら、終了コードを返す。呼び出し元はすぐにプロセスを終えること。self は、この snpa を起動するコマンド（snpa コマンドから呼ばれたときだけ） */
+export async function start(argv: string[], { self }: { self?: string[] } = {}): Promise<number> {
+  const { check, configPath } = readArgs(argv);
+  const token = process.env.GITHUB_TOKEN;
+
+  const raw = readJson(configPath);
+  const parsed = Config.safeParse(self ? withSelf(raw, self) : raw);
+  if (!parsed.success) {
+    console.error(`設定が不正です: ${configPath}\n${z.prettifyError(parsed.error)}`);
+    return 2;
+  }
+  const config = parsed.data;
+  if (check) {
+    const checks = await diagnose({ config, token });
+    console.log(formatChecks(checks));
+    return checks.some((c) => c.level === "ng") ? 1 : 0;
+  }
+  if (!token) {
+    console.error("GITHUB_TOKEN が未設定です");
+    return 2;
+  }
+  if (!config.proposer) {
+    console.error("config.proposer が未設定です（ブロッカー解消案を作るコマンド）");
+    return 2;
+  }
+
+  const log: Logger = (level, message, meta) =>
+    console.log(JSON.stringify({ ts: new Date().toISOString(), level, message, ...meta }));
+
+  const orchestrator = new Orchestrator({
+    config,
+    tracker: new GitHubTracker({ owner: config.repo.owner, repo: config.repo.name, token, apiBase: config.repo.apiBase }),
+    proposer: new CommandProposer({ command: config.proposer.command, timeoutMs: config.proposer.timeoutMs }),
+    git: new GitOps(config.git),
+    runner: new ProcessRunner({ ...config.sandbox, git: config.git }),
+    log,
+  });
+
+  try {
+    orchestrator.recover();
+  } catch (e) {
+    if (!(e instanceof LegacyStateError)) throw e;
+    console.error(e.message);
+    return 1;
+  }
+
+  let stopping = false;
+  let ticking: Promise<void> = Promise.resolve();
+  const tick = async () => {
+    try {
+      await orchestrator.tick();
+    } catch (e) {
+      log("error", "tick failed", { error: (e as Error).message });
+    }
+  };
+  const loop = async () => {
+    while (!stopping) {
+      await (ticking = tick());
+      await new Promise((r) => setTimeout(r, config.pollIntervalMs));
+    }
+  };
+  let finish = (_code: number) => {};
+  const stopped = new Promise<number>((resolve) => (finish = resolve));
+  const stop = async (sig: string) => {
+    if (stopping) return; // sandbox の終了待ち。killGraceMs を過ぎれば SIGKILL されるので、必ず終わる
+    stopping = true;
+    log("info", `received ${sig}; stopping children`);
+    // 処理中の tick は 3 秒だけ待つ（途中で終わっても、次の起動で続きから処理する）
+    await Promise.all([orchestrator.shutdown(), Promise.race([ticking, new Promise((r) => setTimeout(r, 3_000))])]);
+    finish(0);
+  };
+  for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => void stop(sig));
+  void loop();
+  return stopped;
+}

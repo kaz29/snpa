@@ -26,7 +26,9 @@
 - `src/work-tree.ts`: ホスト側の git の操作（書きかけの退避、コミット、指示書の保護）
 - `src/container.ts`: コンテナと volume の操作、`setup`。`src/image.ts`: 派生イメージ。`src/clean.ts`: 片付け。`src/workspace.ts`: clone の検査と `depDirs` の展開。`src/docker.ts`: `docker` コマンドの実行
 
-オーケストレーターの `sandbox.cli` には `node` の実体と `bin/snpa.mjs` を絶対パスで指定する（例: `packages/orchestrator/config.example.json`）。Volta の shim の `node` を挟むと SIGTERM が届かず、CLI が残る。書くべきパスは `snpa doctor` で分かる。
+人が使う `snpa` コマンドは `packages/cli` にあり、この CLI とオーケストレーター（`snpa start` / `reply` / `propose`）を束ねる（D41）。下のコマンドは、引数をそのまま `src/cli.ts` の `main` に渡す。
+
+オーケストレーターの `sandbox.cli` は、`snpa start` で起動するなら書かなくてよい。動いている `snpa` 自身を、`node` の実体と絶対パスで起動する。別の CLI を使うときは絶対パスで書く。Volta の shim の `node` を挟むと SIGTERM が届かず、CLI が残る。`node` と CLI の絶対パスは `snpa doctor` で分かる。
 
 ## コマンド
 

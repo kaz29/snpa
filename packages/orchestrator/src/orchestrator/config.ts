@@ -20,7 +20,7 @@ export type Labels = z.infer<typeof Labels>;
 /** 廃止した項目。黙って捨てると気づけないので、書き換え方を示してエラーにする。 */
 const moved = (key: string) =>
   z.undefined({
-    error: `sandbox.${key} は廃止しました。sandbox.cli に CLI の起動コマンドだけを書いてください（例: "cli": ["/path/to/node", "/path/to/bin/snpa.mjs"]）。run や clean の引数は自動で付きます`,
+    error: `sandbox.${key} は廃止しました。sandbox.cli に CLI の起動コマンドだけを書いてください（例: "cli": ["snpa"]）。run や clean の引数は自動で付きます`,
   }).optional();
 
 export const Config = z.object({
@@ -38,8 +38,8 @@ export const Config = z.object({
   /** issue が閉じてから、runs/<runId>/ を消すまでの日数。null なら消さない */
   runsRetentionDays: z.number().positive().nullable().default(14),
   sandbox: z.object({
-    /** sandbox CLI の起動コマンド。例: ["/path/to/node", "/path/to/bin/snpa.mjs"]。引数（run や clean）はオーケストレーターが足す */
-    cli: z.array(z.string().min(1)).min(1),
+    /** sandbox CLI の起動コマンド。`snpa start` なら省略でき、先頭の "snpa" は動いている snpa 自身になる（start.ts）。引数（run や clean）はオーケストレーターが足す */
+    cli: z.array(z.string().min(1), { error: "sandbox CLI の起動コマンドを、配列で書いてください（`snpa start` で起動するなら省略できます）" }).min(1),
     command: moved("command"),
     cleanCommand: moved("cleanCommand"),
     /** 片付けの対象（閉じた issue の run）を調べる間隔 */

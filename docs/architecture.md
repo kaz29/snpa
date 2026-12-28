@@ -94,11 +94,13 @@ packages/
   common/
     src/schema.ts            契約（zod）とヘルパ
     src/io.ts                readStatus / writeStatusAtomic / JsonlEventWriter
-    src/terminal.ts          端末に出す文から制御文字を取り除く（sandbox の表示と reply.ts で使う）
+    src/terminal.ts          端末に出す文から制御文字を取り除く（sandbox の表示と `snpa reply` で使う）
     jsonschema/              生成された JSON Schema（他言語実装向け）
     fixtures/                契約のサンプル（テストで検証）
   orchestrator/
-    src/main.ts              エントリポイント（ポーリングループ・シグナル処理）
+    src/start.ts             `snpa start`（設定の読み込み・ポーリングループ・シグナル処理）
+    src/reply.ts             `snpa reply`（停止の表示と回答の書き込み）
+    src/propose.ts           `snpa propose`（下の proposer/ を選ぶ）
     src/orchestrator/        本体（orchestrator / runner / git / state / replies / proposal / config / ports / events）
     src/adapters/            GitHubTracker（REST）、CommandProposer
     src/proposer/            回答案を作るコマンド（claude / copilot）と共通部分
@@ -118,5 +120,6 @@ packages/
       work-tree / workspace / pull-request       ホスト側の git、clone の検査、PR
       stack                                      スタック定義
     test/                    unit / 実プロセス / 実際の Docker / stacks（同梱のスタックのサンプル）
+  cli/                       人が使う `snpa` コマンド。sandbox と orchestrator を束ねる（D41）
 docs/                        本設計書
 ```

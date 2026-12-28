@@ -1,12 +1,14 @@
 # オーケストレーター設計
 
-実装: `packages/orchestrator`。エントリは `src/main.ts`、本体は `src/orchestrator/orchestrator.ts` の `Orchestrator`。
+実装: `packages/orchestrator`。エントリは `src/start.ts`（`snpa start`。`src/main.ts` からも呼べる）、本体は `src/orchestrator/orchestrator.ts` の `Orchestrator`。
 
 ## 起動
 ```bash
-GITHUB_TOKEN=... pnpm --filter @snpa/orchestrator start <config.json>
+GITHUB_TOKEN=... snpa start <config.json>
 ```
-`main.ts` は config を検証し、依存（`GitHubTracker` / `CommandProposer` / `GitOps` / `ProcessRunner`）を組み立てて `recover()` → `tick()` を `pollIntervalMs` ごとに回す。SIGINT/SIGTERM を受けると新しい sandbox の起動をやめ、動いている sandbox に SIGTERM を送り、すべて終わるまで待って終了する（`killGraceMs` を過ぎたものは SIGKILL。止めた run は次回起動時の `recover()` で再開）。起動の直前でラベルの更新を待っていた run も起動しない（state は `running` で保存済みなので、同じく `recover()` で再開する）。処理中の tick は 3 秒だけ待つ。常駐の仕組み（systemd など）の停止の猶予は `killGraceMs` より長くする。`node` が Volta の shim だと、shim に送った SIGTERM は本体に届かず、本体が動き続ける。常駐させるときは `volta which node` で得た実体を使い、本体に直接シグナルを送る。
+`snpa` は `packages/cli` のコマンドで、リポジトリの中では `node packages/cli/bin/snpa.mjs` で動く（D41）。
+
+`start.ts` は config を検証し、依存（`GitHubTracker` / `CommandProposer` / `GitOps` / `ProcessRunner`）を組み立てて `recover()` → `tick()` を `pollIntervalMs` ごとに回す。SIGINT/SIGTERM を受けると新しい sandbox の起動をやめ、動いている sandbox に SIGTERM を送り、すべて終わるまで待って終了する（`killGraceMs` を過ぎたものは SIGKILL。止めた run は次回起動時の `recover()` で再開）。起動の直前でラベルの更新を待っていた run も起動しない（state は `running` で保存済みなので、同じく `recover()` で再開する）。処理中の tick は 3 秒だけ待つ。常駐の仕組み（systemd など）の停止の猶予は `killGraceMs` より長くする。`node` が Volta の shim だと、shim に送った SIGTERM は本体に届かず、本体が動き続ける。`snpa` を Volta で入れたときの `snpa` も shim なので同じ。常駐させるときは、`snpa doctor` が示す `node` と CLI の絶対パスで起動し、本体に直接シグナルを送る。動いている間に `snpa` や `node` を更新すると、次に起動する sandbox が前の場所を見つけられないことがあるので、止めてから更新する。
 
 ### GitHub のトークン（`GITHUB_TOKEN`）に必要な権限
 対象のリポジトリだけを選んだ fine-grained PAT なら、次の権限を付ける。オーケストレーターと sandbox（PR の作成）で同じトークンを使う。
@@ -23,7 +25,7 @@ GITHUB_TOKEN=... pnpm --filter @snpa/orchestrator start <config.json>
 
 ### 起動前の点検（`--check`）
 ```bash
-GITHUB_TOKEN=... pnpm --filter @snpa/orchestrator start --check <config.json>
+GITHUB_TOKEN=... snpa start --check <config.json>
 ```
 起動せずに、設定の値が実際に使えるかを点検し、結果と直し方をまとめて表示する（`src/check.ts`）。NG が 1 つでもあれば 1、引数や設定の形が不正なら 2 で終わる。GitHub とリモートのリポジトリは変更しない。常駐させるときと同じユーザーと環境変数で実行する。
 
@@ -199,7 +201,7 @@ GitHub の rate limit に達したら、応答が示す時刻（`retry-after` �
 形式と規則は [human-loop.md](human-loop.md)。ここでは実装の入口だけを示す。
 
 - **ブロッカーと回答案**（`stopBlocked`）: 停止を記録してから、proposer に指示書本文を渡して回答案を作り、`stops/<stopId>.draft.json` に書く。失敗しても、`spec:` が外を指していても `blocked` のまま残し、人が回答できるようにする。`round + 1 > maxProposalRounds` なら `proposal_round_limit` を記録し、回答案を作らない
-- **検証**（`replies.ts` の `judgeReplies`）: 停止・回答・処理結果から「適用する 1 件」と「却下するものと理由」を返す。古い `resume` があれば、反映コミットがリモートにあるかを `findRemoteReplyCommit` で確かめてから判定する。副作用は無い。`scripts/reply.ts` も書き込む前に同じ `checkReply` を使う
+- **検証**（`replies.ts` の `judgeReplies`）: 停止・回答・処理結果から「適用する 1 件」と「却下するものと理由」を返す。古い `resume` があれば、反映コミットがリモートにあるかを `findRemoteReplyCommit` で確かめてから判定する。副作用は無い。`snpa reply`（`src/reply.ts`）も書き込む前に同じ `checkReply` を使う
 - **適用**（`processReplies`）:
   1. `blocked` の `resume` なら、前回の途中で残ったものを捨て（`discardReplyLeftovers`）、`syncBranch` の後、`Reply-Key: <停止の uid>/<replyId>` のコミットを探す。無ければ仕様に `renderSpecAddendum`（`## 確定事項（Issue #N / 承認: X）`）を追記し、`Approved-by:` / `AI-Proposed: true` / `Reply-Key:` を付けてコミット・push する。それ以外の `resume` は `syncBranch` だけ
   2. `state.json` を 1 回で更新する（確定点）
@@ -293,11 +295,11 @@ flowchart TD
 | `repo.apiBase` | `https://api.github.com` | GHES 用。URL で書く（`https://` などから） |
 | `runsRoot` | 必須 | 相対パスは起動した場所から見て、絶対パスに直す |
 | `runsRetentionDays` | 14 | issue が閉じてから `runs/issue-<N>/` を消すまでの日数。`null` なら消さない |
-| `sandbox.cli` | 必須 | sandbox CLI の起動コマンド。オーケストレーターが `run --request <path>` と `clean --output-dir <dir>` を付ける。どちらかだけ設定を忘れることがないよう、場所だけを書く |
+| `sandbox.cli` | `["snpa"]`（`main.ts` から直接起動するなら必須） | sandbox CLI の起動コマンド。先頭が `snpa` なら、PATH からは探さず、動いている `snpa` 自身を `node` の実体で起動する（`start.ts` の `withSelf`）。shim を挟まないので SIGTERM が届く。引数を足すなら `["snpa", "--stacks-dir", "/path"]`。オーケストレーターが `run --request <path>` と `clean --output-dir <dir>` を付ける。どちらかだけ設定を忘れることがないよう、場所だけを書く |
 | `sandbox.command` / `sandbox.cleanCommand` | — | 廃止。残っていれば起動時にエラー |
 | `sandbox.cleanIntervalMs` | 600000 | 片付けと、保持期間が過ぎた run を調べる間隔 |
 | `sandbox.stallTimeoutMs` / `killGraceMs` / `monitorIntervalMs` | 300000 / 10000 / 1000 | |
-| `proposer.command` / `timeoutMs` | （main では必須）/ 300000 | stdin JSON → stdout JSON 配列。同梱のコマンドは `src/proposer/claude.ts` と `src/proposer/copilot.ts`（下記「差し替え可能なポート」） |
+| `proposer.command` / `timeoutMs` | （main では必須）/ 300000 | stdin JSON → stdout JSON 配列。同梱のものは `["snpa", "propose", "claude"]` と `["snpa", "propose", "copilot"]`。先頭の `snpa` は `sandbox.cli` と同じ扱い（下記「差し替え可能なポート」） |
 | `labels.*` | `ai:ready` 等 | |
 | `concurrency` | 3 | 同時実行数 |
 | `pollIntervalMs` | 30000 | |
@@ -313,9 +315,9 @@ flowchart TD
 ## 差し替え可能なポート（`ports.ts`）
 - `Tracker`: `listByLabel` / `getIssue` / `addComment` / `setLabels` / `labeledAt`。実装は `GitHubTracker`（REST。github.com の実 API で確認済み、GHES は未確認）。一覧系（`listByLabel` / `labeledAt` のイベント）は Link ヘッダーの `rel="next"` を辿って全ページ取得する。イベントは古い順なので、1 ページ目だけでは最後に付いた時刻を取れない。100 ページを超えたとき、または API と別オリジンの URL を指されたときは例外にする（トークンを外に送らない）
 - `Proposer`: `propose({ issue, blockers, specText }) → BlockerProposal[]`。実装は `CommandProposer`（外部コマンド）。
-  - 同梱のコマンドは 2 つ。どちらもホストの CLI で回答案を作る。`command` の相対パスは `packages/orchestrator`（`pnpm ... start` の実行場所）から見たもの
+  - 同梱のコマンドは 2 つ。どちらもホストの CLI で回答案を作る。前からある入口（`src/proposer/claude.ts` / `copilot.ts`）も使える。`command` の相対パスは、起動した場所から見る
 
-    | | `src/proposer/claude.ts` | `src/proposer/copilot.ts` |
+    | | `snpa propose claude` | `snpa propose copilot` |
     |---|---|---|
     | 使う CLI | `claude -p` | Copilot CLI（`copilot`） |
     | 認証 | ホストの `claude` のログイン状態や環境変数。`CLAUDE_CODE_OAUTH_TOKEN` があれば `ANTHROPIC_API_KEY` は渡さない（D16） | 下記「Copilot CLI の認証とモデル」 |
@@ -345,7 +347,7 @@ flowchart TD
   - `test/human-loop.e2e.test.ts`: 停止ごとの `resume` / `abort`、不正な回答、適用の途中で落ちた場合、ラベルの更新漏れ、壊れた停止、仕切り直し、`instructions`、反映の失敗の上限、反映済みの回答の訂正、停止の記録の途中で落ちた場合、閉じた issue、`ai:ready` が付いた時刻
   - `test/shutdown.e2e.test.ts`: `main.ts` を別プロセスで動かし、SIGTERM / SIGKILL で止めてすぐ再起動しても sandbox が同時に 2 つ動かないこと。ラベルの更新を待つ間に shutdown されたら起動しないこと。残った sandbox の停止
 - `test/clean.e2e.test.ts` / `test/retention.e2e.test.ts`: 閉じた issue の volume の片付けと、`runs/` の保持期間
-- `test/check.test.ts`: 起動前の点検（モック fetch、偽の sandbox CLI、`main.ts --check` の実プロセス）
+- `test/check.test.ts`: 起動前の点検（モック fetch、偽の sandbox CLI、`main.ts --check` の実プロセス）。`test/start.test.ts`: `snpa` の置き換え
 - `test/replies.test.ts`（回答の検証）、`test/git.test.ts`（反映コミットの検索と後始末、応答しないリモートの打ち切り）、`test/reply-script.test.ts`（`scripts/reply.ts`。制御文字を端末に出さないことも）
 - `test/real/e2e.test.ts`: `e2e.test.ts` と同じ本体を、本物の sandbox CLI で動かす（`pnpm test:real`。Docker が必要。[contract-test.md](contract-test.md)）
 - 偽 CLI は issue タイトルの `[ok|loop|blocked|blocked_empty|cancelled|slow_stop|flaky|crash|fatal|fatal10|stall|hang|loop_blocked|loop_crash]` で挙動を切り替える

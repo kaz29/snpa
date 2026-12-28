@@ -152,7 +152,8 @@ describe("起動前の点検", { concurrency: true }, () => {
     });
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
     const path = join(root, "config.json");
-    writeFileSync(path, JSON.stringify({ ...config, repo: { ...config.repo, apiBase: `http://127.0.0.1:${(server.address() as AddressInfo).port}` } }));
+    const valid = { ...config, repo: { ...config.repo, apiBase: `http://127.0.0.1:${(server.address() as AddressInfo).port}` } };
+    writeFileSync(path, JSON.stringify(valid));
     const main = async (args: string[], env: Record<string, string> = {}) => {
       const child = spawn(process.execPath, ["--import", "tsx", MAIN, ...args], { env: { ...process.env, GITHUB_TOKEN: TOKEN, ...env }, stdio: ["ignore", "pipe", "pipe"] });
       const code = new Promise((r) => child.on("close", r));
@@ -172,6 +173,14 @@ describe("起動前の点検", { concurrency: true }, () => {
       assert.equal(readonly.code, 1, readonly.err);
       assert.match(readonly.out, /^OK   cloneUrl: [\s\S]*^NG   push: .*書き込みの権限[\s\S]*NG が 1 件/m);
       for (const args of [[], ["--chekc", path], ["--check", join(root, "none.json")]]) assert.equal((await main(args)).code, 2, args.join(" "));
+      // 契約に合わない設定は、点検を始める前に弾く（#113）
+      const invalid = join(root, "invalid.json");
+      for (const [key, over] of [["maxLoops", { maxLoops: 60 }], ["repo.apiBase", { repo: { ...valid.repo, apiBase: "api.github.com" } }]] as const) {
+        writeFileSync(invalid, JSON.stringify({ ...valid, ...over }));
+        const r = await main(["--check", invalid]);
+        assert.equal(r.code, 2, `${key}: ${r.out}${r.err}`);
+        assert.match(r.err, new RegExp(`設定が不正です: [\\s\\S]*→ at ${key}$`, "m"));
+      }
       assert.ok(!existsSync(config.runsRoot));
     } finally {
       server.close();

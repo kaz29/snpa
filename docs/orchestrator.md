@@ -263,13 +263,14 @@ flowchart TD
 以前の版（コメントでの承認）で処理中だった state（`awaiting_approval` か `pendingEscalation`）が 1 つでもあれば、対象をすべて示して起動時にエラーで終了する（[human-loop.md](human-loop.md)「移行」）。
 
 ## 設定（`Config`）
+`request.json` にそのまま渡す項目（`repo.owner` / `repo.name` / `repo.apiBase` / `defaultStack` / `maxLoops`）は、契約（`RunRequest`）の定義で検証する。合わなければ、起動時も `--check` でも 2 で終わる。
 
 | キー | 既定 | 説明 |
 |---|---|---|
-| `repo.owner` / `repo.name` | 必須 | |
+| `repo.owner` / `repo.name` | 必須 | 空文字は不可 |
 | `repo.cloneUrl` | 必須 | URL またはローカルパス |
 | `repo.baseBranch` | `main` | 作業ブランチの起点（request.git.baseBranch）。空文字は不可 |
-| `repo.apiBase` | `https://api.github.com` | GHES 用 |
+| `repo.apiBase` | `https://api.github.com` | GHES 用。URL で書く（`https://` などから） |
 | `runsRoot` | 必須 | 相対パスは起動した場所から見て、絶対パスに直す |
 | `runsRetentionDays` | 14 | issue が閉じてから `runs/issue-<N>/` を消すまでの日数。`null` なら消さない |
 | `sandbox.cli` | 必須 | sandbox CLI の起動コマンド。オーケストレーターが `run --request <path>` と `clean --output-dir <dir>` を付ける。どちらかだけ設定を忘れることがないよう、場所だけを書く |
@@ -280,8 +281,8 @@ flowchart TD
 | `labels.*` | `ai:ready` 等 | |
 | `concurrency` | 3 | 同時実行数 |
 | `pollIntervalMs` | 30000 | |
-| `defaultStack` | なし | |
-| `maxLoops` | 5 | request.maxLoops |
+| `defaultStack` | なし | 空文字は不可。使わないなら項目ごと省く |
+| `maxLoops` | 5 | request.maxLoops。1〜50 |
 | `maxRetries` / `retryBackoffMs` | 2 / 60000 | |
 | `maxProposalRounds` | 3 | |
 | `approvers` | — | 廃止。残っていれば起動時にエラー |

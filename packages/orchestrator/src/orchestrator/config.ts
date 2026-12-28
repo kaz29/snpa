@@ -1,5 +1,10 @@
 import { resolve } from "node:path";
+import { RunRequest } from "@snpa/common";
 import { z } from "zod";
+
+/** RunRequest にそのまま渡す項目は、契約の定義で検証する。ずれると、設定は通るのに run の起動がすべて失敗する */
+const request = RunRequest.shape;
+const github = request.github.unwrap().shape;
 
 export const Labels = z.object({
   ready: z.string().default("ai:ready"), // 人が付ける: 着手してよい
@@ -20,13 +25,13 @@ const moved = (key: string) =>
 
 export const Config = z.object({
   repo: z.object({
-    owner: z.string(),
-    name: z.string(),
+    owner: github.owner,
+    name: github.repo,
     /** clone 元（URL またはローカルパス） */
     cloneUrl: z.string(),
     /** 作業ブランチの起点。request.json の git.baseBranch にも渡す */
     baseBranch: z.string().min(1).default("main"),
-    apiBase: z.string().default("https://api.github.com"),
+    apiBase: github.apiBase,
   }),
   /** 相対パスは起動した場所から見る。sandbox は別の場所で動くので、絶対パスに直して渡す */
   runsRoot: z.string().min(1).transform((p) => resolve(p)),
@@ -48,8 +53,8 @@ export const Config = z.object({
   labels: Labels.prefault({}),
   concurrency: z.number().int().min(1).default(3),
   pollIntervalMs: z.number().int().positive().default(30_000),
-  defaultStack: z.string().optional(),
-  maxLoops: z.number().int().min(1).default(5),
+  defaultStack: request.stack.optional(),
+  maxLoops: request.maxLoops.default(5),
   maxRetries: z.number().int().min(0).default(2),
   retryBackoffMs: z.number().int().min(0).default(60_000),
   maxProposalRounds: z.number().int().min(1).default(3),

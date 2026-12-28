@@ -31,20 +31,33 @@ export interface GitHubOptions {
   token: string;
   apiBase?: string; // GHES の場合に指定
   fetch?: typeof fetch; // テスト用
+  now?: () => number; // テスト用
 }
+
+/** 待つ時刻が示されない rate limit（secondary rate limit）で待つ時間。GitHub は 1 分以上を求めている */
+const RATE_LIMIT_DEFAULT_MS = 60_000;
+/** GitHub の枠は 1 時間ごとに戻る。応答の時刻がおかしくても、これより長くは待たない */
+const RATE_LIMIT_MAX_MS = 60 * 60_000;
 
 /** GitHub Issues を Tracker として使うアダプタ（REST API）。 */
 export class GitHubTracker implements Tracker {
   private readonly base: string;
   private readonly f: typeof fetch;
+  private readonly now: () => number;
+  /** rate limit のため、この時刻までは要求を送らない。送り続けると、制限が延びることがある */
+  private limitedUntil = 0;
 
   constructor(private readonly o: GitHubOptions) {
     this.base = `${(o.apiBase ?? "https://api.github.com").replace(/\/$/, "")}/repos/${o.owner}/${o.repo}`;
     this.f = o.fetch ?? fetch;
+    this.now = o.now ?? Date.now;
   }
 
   private async send(method: string, url: string, body?: unknown): Promise<Response> {
-    return this.f(url, {
+    if (this.now() < this.limitedUntil) {
+      throw new Error(`GitHub の rate limit に達したため、${new Date(this.limitedUntil).toISOString()} まで要求を送りません（${method} ${url}）`);
+    }
+    const res = await this.f(url, {
       method,
       headers: {
         Authorization: `Bearer ${this.o.token}`,
@@ -54,6 +67,11 @@ export class GitHubTracker implements Tracker {
       },
       body: body ? JSON.stringify(body) : undefined,
     });
+    if (res.status === 403 || res.status === 429) {
+      const wait = rateLimitWait(res.headers, res.status, await res.clone().text(), this.now());
+      if (wait !== null) this.limitedUntil = this.now() + wait;
+    }
+    return res;
   }
 
   private async req<T>(method: string, path: string, body?: unknown, okStatuses: number[] = []): Promise<T | null> {
@@ -148,6 +166,19 @@ export class GitHubTracker implements Tracker {
     if (!last) return null;
     return new Date(Date.parse(last.created_at) + (Math.abs(skew) < CLOCK_SKEW_MIN_MS ? 0 : skew)).toISOString();
   }
+}
+
+/** rate limit の応答なら、待つ時間（ミリ秒）。403 は権限不足でも返るので、そのときは null */
+function rateLimitWait(headers: Headers, status: number, text: string, now: number): number | null {
+  const number = (name: string) => (headers.get(name) ? Number(headers.get(name)) : NaN);
+  const retryAfter = number("retry-after");
+  const exhausted = headers.get("x-ratelimit-remaining") === "0";
+  if (status !== 429 && Number.isNaN(retryAfter) && !exhausted && !/rate limit/i.test(text)) return null;
+  // reset は GitHub の時計なので、このマシンの時計とのずれは Date ヘッダーで補正する
+  const server = Date.parse(headers.get("date") ?? "");
+  const untilReset = exhausted ? number("x-ratelimit-reset") * 1000 - (Number.isNaN(server) ? now : server) : NaN;
+  const wait = [retryAfter * 1000, untilReset].find((ms) => !Number.isNaN(ms)) ?? RATE_LIMIT_DEFAULT_MS;
+  return Math.min(Math.max(wait, 1_000), RATE_LIMIT_MAX_MS);
 }
 
 /** Link ヘッダーから rel="next" の URL を取り出す */

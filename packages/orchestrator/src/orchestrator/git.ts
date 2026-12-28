@@ -31,6 +31,9 @@ const noPromptEnv = (): NodeJS.ProcessEnv => ({ ...process.env, GIT_TERMINAL_PRO
 
 const seconds = (ms: number) => String(Math.round(ms / 100) / 10);
 
+/** 上限までに終わらなかった git */
+export class GitTimeoutError extends Error {}
+
 const killGroup = (pid: number | undefined, signal: NodeJS.Signals) => {
   try {
     if (pid !== undefined) process.kill(-pid, signal);
@@ -66,7 +69,7 @@ function runGit(args: string[], opts: { cwd?: string; timeoutMs: number }): Prom
       killGroup(pid, "SIGTERM");
       killTimer = setTimeout(() => killGroup(pid, "SIGKILL"), KILL_GRACE_MS);
     };
-    const timer = setTimeout(() => abort(new Error(`${name} が ${seconds(opts.timeoutMs)} 秒以内に終わりませんでした`)), opts.timeoutMs);
+    const timer = setTimeout(() => abort(new GitTimeoutError(`${name} が ${seconds(opts.timeoutMs)} 秒以内に終わりませんでした`)), opts.timeoutMs);
     const collect = (add: (s: string) => number) => (s: string) => {
       if (add(s) > MAX_OUTPUT) abort(new Error(`${name} の出力が大きすぎます`));
     };

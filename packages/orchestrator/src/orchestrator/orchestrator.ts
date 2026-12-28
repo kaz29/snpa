@@ -21,7 +21,7 @@ import {
 } from "@snpa/common";
 import type { Config } from "./config.js";
 import { OrchestratorEvents } from "./events.js";
-import type { GitOps } from "./git.js";
+import { GitTimeoutError, type GitOps } from "./git.js";
 import type { Issue, Logger, Proposer, Tracker } from "./ports.js";
 import { renderSpecAddendum } from "./proposal.js";
 import { judgeReplies, type AcceptableReply, type RejectedReply } from "./replies.js";
@@ -161,6 +161,8 @@ export class Orchestrator {
   /** runId → issue にまだ投稿できていない完了のコメント（次の tick でやり直す） */
   private readonly pendingComments = new Map<string, { issueId: string; body: string }>();
   /** runId → 反映に失敗した回答、失敗した回数、やり直してよい時刻(epoch ms) */
+  /** ワークスペースの準備に失敗し、次に試す時刻を待っている issue。ラベルは ready のままなので、再起動で忘れてもよい */
+  private readonly prepareRetries = new Map<string, { failures: number; at: number }>();
   private readonly replyRetries = new Map<string, { replyId: string; failures: number; at: number }>();
   /** 仕様に反映済みと確かめた回答（Reply-Key）。人の次の回答を待つ間、tick のたびにリモートを見ないため */
   private readonly reflectedReplies = new Set<string>();
@@ -192,7 +194,7 @@ export class Orchestrator {
     return this.running.size;
   }
   get pendingRetries(): number {
-    return this.retryQueue.size;
+    return this.retryQueue.size + this.prepareRetries.size;
   }
 
   /**
@@ -417,11 +419,15 @@ export class Orchestrator {
   private async dispatchReady(): Promise<void> {
     const L = this.cfg.labels;
     if (this.stopping || this.running.size >= this.cfg.concurrency) return;
-    for (const listed of await this.d.tracker.listByLabel(L.ready)) {
+    const ready = await this.d.tracker.listByLabel(L.ready);
+    const readyRuns = new Set(ready.map(runIdFor));
+    for (const runId of this.prepareRetries.keys()) if (!readyRuns.has(runId)) this.prepareRetries.delete(runId); // 人が ready を外した
+    for (const listed of ready) {
       if (this.running.size >= this.cfg.concurrency) break;
       const runId = runIdFor(listed);
       if (this.running.has(runId) || this.retryQueue.has(runId) || this.orphans.has(runId)) continue;
       if (this.pendingLabels.has(runId)) continue; // 残っていた ready で再開しないよう、ラベルの反映を先に済ませる
+      if ((this.prepareRetries.get(runId)?.at ?? 0) > this.now().getTime()) continue;
 
       // GitHub の一覧は数秒遅れることがある。外したはずの ready で二重に着手しないよう、最新の状態で確かめる
       let issue: Issue;
@@ -484,9 +490,19 @@ export class Orchestrator {
         saveState(this.cfg.runsRoot, state);
         if (!existing) this.emit(runId, { type: "branch_created", branch, baseSha });
       } catch (e) {
-        await cannotStart(`ワークスペースの準備に失敗しました: ${(e as Error).message}`);
+        const error = (e as Error).message;
+        const failures = (this.prepareRetries.get(runId)?.failures ?? 0) + 1;
+        // 通信の一時的な失敗なら、ready のまま後で試す。時間切れは、待つ間ほかの run の処理も止まるので、繰り返さない
+        if (failures <= this.cfg.maxRetries && !(e instanceof GitTimeoutError)) {
+          const wait = this.cfg.retryBackoffMs * 2 ** (failures - 1);
+          this.prepareRetries.set(runId, { failures, at: this.now().getTime() + wait });
+          this.log("error", "failed to prepare workspace; will try again", { runId, failures, wait, error });
+          continue;
+        }
+        await cannotStart(`ワークスペースの準備に失敗しました${failures > 1 ? `（${failures} 回試しました）` : ""}: ${error}`);
         continue;
       }
+      this.prepareRetries.delete(runId);
       this.settleClosed(state);
       await this.launch(issue, state, existing ? "resume" : "new");
     }
@@ -741,6 +757,7 @@ export class Orchestrator {
     this.retryQueue.delete(runId);
     this.unreadableRuns.delete(runId);
     this.replyRetries.delete(runId);
+    this.prepareRetries.delete(runId);
 
     let stop: Stop | null = null;
     let created = false;
@@ -763,7 +780,8 @@ export class Orchestrator {
       this.log("error", "failed to record stop", { runId, message: s.message, error: (e as Error).message });
     }
 
-    const pending = { label: this.stopLabel(s.kind), since: this.now().toISOString() };
+    // 停止が無いと回答できず、回答待ちの ai:blocked では ai:ready の付け直しも効かない
+    const pending = { label: stop ? this.stopLabel(s.kind) : this.cfg.labels.needsHuman, since: this.now().toISOString() };
     this.pendingLabels.set(runId, { issueId: issue.id, ...pending });
     this.updateState(runId, (state) => {
       Object.assign(state, s.patch);

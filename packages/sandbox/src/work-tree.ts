@@ -164,6 +164,22 @@ export class WorkTree {
     return changed.map((f) => f.path);
   }
 
+  /**
+   * filter を使う .gitattributes への変更を戻し、戻したファイルを返す。stage の後に呼ぶ。
+   * コミットに入ると、次の起動から checkSupported で止まり、再開できなくなる。HEAD には無いことを確かめてあるので、戻せば済む。
+   */
+  async revertFilters(): Promise<string[]> {
+    this.checkNested();
+    const changed = (await this.nameStatus(["diff", "--cached", "HEAD"])).filter((f) => f.status !== "D" && ATTRIBUTES.test(f.path));
+    const reverted: string[] = [];
+    for (const { status, path } of changed) {
+      if (!findFilter(await this.git(["cat-file", "blob", `:${path}`]))) continue;
+      await this.git(status === "A" ? ["rm", "-fq", "--", path] : ["checkout", "HEAD", "--", path]);
+      reverted.push(path);
+    }
+    return reverted;
+  }
+
   /** stage した後の変更（テストが作ったものなど）を捨てる。無視されるファイルと、keep（マウント先）は残す。 */
   async discardUnstaged(keep: string[]): Promise<void> {
     this.checkNested();
@@ -323,13 +339,16 @@ export class WorkTree {
       const [mode, , sha] = e.slice(0, e.indexOf("\t")).split(" ");
       const path = e.slice(e.indexOf("\t") + 1);
       if (mode === "160000") throw bad(`submodule があります: ${path}`);
-      if (!/(^|\/)\.gitattributes$/.test(path)) continue;
-      const lines = (await this.git(["cat-file", "blob", sha!])).split("\n");
-      const filter = lines.find((l) => !l.trimStart().startsWith("#") && /\sfilter=\S/.test(l));
+      if (!ATTRIBUTES.test(path)) continue;
+      const filter = findFilter(await this.git(["cat-file", "blob", sha!]));
       if (filter) throw bad(`Git LFS などの filter を使っています: ${path}: ${filter.trim()}`);
     }
   }
 }
+
+const ATTRIBUTES = /(^|\/)\.gitattributes$/;
+/** .gitattributes の中の、filter を使う行 */
+const findFilter = (text: string) => text.split("\n").find((l) => !l.trimStart().startsWith("#") && /\sfilter=\S/.test(l));
 
 function clip(text: string, maxBytes: number): Pick<Diff, "text" | "truncated"> {
   const bytes = Buffer.from(text);
@@ -337,12 +356,12 @@ function clip(text: string, maxBytes: number): Pick<Diff, "text" | "truncated"> 
   return { text: bytes.subarray(0, bytes.lastIndexOf("\n", maxBytes - 1) + 1).toString(), truncated: true };
 }
 
-/** AI の要約に「Closes #5」などとあっても、マージしたときに別の issue が閉じないよう、番号を離して参照と見なされない形にする。 */
+/** AI の要約や issue の題名に「Closes #5」などとあっても、マージしたときに別の issue が閉じないよう、番号を離して参照と見なされない形にする。 */
 const unlinkIssues = (text: string) => text.replace(/(#|\bGH-|\/(?:issues|pull|discussions)\/)(?=\d)/gi, "$1 ");
 
 /** コミットと PR の題名。issue 番号があれば、末尾に付ける */
 export function issueTitle({ id, title }: RunRequest["issue"], maxChars = Infinity): string {
-  const line = title.replace(/\s+/g, " ").trim().slice(0, maxChars);
+  const line = unlinkIssues(title.replace(/\s+/g, " ").trim()).slice(0, maxChars);
   return id === undefined ? line : `${line} (#${id})`;
 }
 

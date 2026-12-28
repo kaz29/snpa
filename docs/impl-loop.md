@@ -60,6 +60,7 @@ flowchart LR
 ### 中継の作り
 - 版を固定した Node.js のイメージで、小さなスクリプト（依存パッケージなし）を動かす。スタックのイメージは使わない
 - 通すのは `POST /v1/messages`、`POST /v1/messages/count_tokens`、`HEAD /api/hello` だけ。宛先は `api.anthropic.com` に固定し、他は 403 にする
+- 本文も調べ、API の側から外と通信させる指定（サーバー側ツール、MCP サーバー、URL の画像など）は 400 で断る（[egress.md](egress.md)「中継の本文の検査」）
 - 差し替えるのは認証のヘッダーだけ。`anthropic-version` や `anthropic-beta` はそのまま通す（落とすと、トークンでの認証は 401 になる）
 - 本物の認証情報は標準入力で渡す。引数や環境変数に書くと、`ps` や `docker inspect` で見える。標準入力が閉じたら中継は終わるので、CLI が強制終了されても、認証情報を持ったまま残らない
 - コンテナとネットワークには run のラベルを付け、作業用コンテナと一緒に消す（`snpa clean` も）

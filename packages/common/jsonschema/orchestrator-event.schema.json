@@ -43,8 +43,7 @@
         "type",
         "branch",
         "baseSha"
-      ],
-      "additionalProperties": false
+      ]
     },
     {
       "type": "object",
@@ -93,8 +92,7 @@
         "type",
         "stopId",
         "kind"
-      ],
-      "additionalProperties": false
+      ]
     },
     {
       "type": "object",
@@ -139,8 +137,7 @@
         "type",
         "stopId",
         "round"
-      ],
-      "additionalProperties": false
+      ]
     },
     {
       "type": "object",
@@ -183,8 +180,7 @@
         "type",
         "stopId",
         "message"
-      ],
-      "additionalProperties": false
+      ]
     },
     {
       "type": "object",
@@ -239,8 +235,7 @@
         "stopId",
         "action",
         "repliedBy"
-      ],
-      "additionalProperties": false
+      ]
     },
     {
       "type": "object",
@@ -286,8 +281,7 @@
         "type",
         "replyId",
         "reason"
-      ],
-      "additionalProperties": false
+      ]
     },
     {
       "type": "object",
@@ -328,8 +322,7 @@
         "ts",
         "type",
         "round"
-      ],
-      "additionalProperties": false
+      ]
     },
     {
       "type": "object",
@@ -369,8 +362,7 @@
         "ts",
         "type",
         "fromSha"
-      ],
-      "additionalProperties": false
+      ]
     }
   ]
 }

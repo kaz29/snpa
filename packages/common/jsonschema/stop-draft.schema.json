@@ -34,10 +34,8 @@
         },
         "required": [
           "blockerId",
-          "answer",
-          "rationale"
-        ],
-        "additionalProperties": false
+          "answer"
+        ]
       }
     }
   },
@@ -46,6 +44,5 @@
     "stopId",
     "createdAt",
     "proposals"
-  ],
-  "additionalProperties": false
+  ]
 }

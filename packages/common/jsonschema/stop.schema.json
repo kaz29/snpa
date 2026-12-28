@@ -96,20 +96,15 @@
               "required": [
                 "label",
                 "description"
-              ],
-              "additionalProperties": false
+              ]
             }
           }
         },
         "required": [
           "id",
           "kind",
-          "question",
-          "evidence",
-          "impact",
-          "options"
-        ],
-        "additionalProperties": false
+          "question"
+        ]
       }
     },
     "lastReview": {
@@ -138,8 +133,7 @@
             "verdict",
             "openFindings",
             "summary"
-          ],
-          "additionalProperties": false
+          ]
         },
         {
           "type": "null"
@@ -166,8 +160,7 @@
             "code",
             "message",
             "retryable"
-          ],
-          "additionalProperties": false
+          ]
         },
         {
           "type": "null"
@@ -183,10 +176,6 @@
     "createdAt",
     "kind",
     "message",
-    "allowedActions",
-    "blockers",
-    "lastReview",
-    "error"
-  ],
-  "additionalProperties": false
+    "allowedActions"
+  ]
 }

@@ -1,6 +1,6 @@
 # 契約: オーケストレーター ⇔ sandbox CLI
 
-正: `packages/common/src/schema.ts`（zod）。他言語向けに `packages/common/jsonschema/*.schema.json` を生成している。サンプルは `packages/common/fixtures/`。
+正: `packages/common/src/schema.ts`（zod）。他言語向けに `packages/common/jsonschema/*.schema.json` を生成している。ファイルに書かれる JSON の形で、既定値のある項目は省け、知らない項目は受け付ける。項目どうしの関係（`loopStart` は `maxLoops` 以下など）は zod でだけ確かめる。サンプルは `packages/common/fixtures/`。
 
 - 契約バージョン: `schemaVersion: 1`（`SCHEMA_VERSION`）。破壊的変更時に上げる。全ファイル・全イベントに入る。
 - 日時はすべてオフセット付き ISO 8601。SHA は 7〜40 桁の小文字 16 進。
@@ -140,6 +140,6 @@ CLI が追記する 1 行 1 JSON。共通項目 `schemaVersion, runId, seq, ts`�
 
 ## 7. 変更手順
 1. `schema.ts` を変更（後方互換が無いなら `SCHEMA_VERSION` を上げる）
-2. `pnpm gen:jsonschema` → `fixtures/` と `scripts/validate-fixtures.ts` を更新
+2. `pnpm gen:jsonschema`（忘れると `jsonschema.test.ts` が失敗する）→ `fixtures/` と `scripts/validate-fixtures.ts` を更新
 3. `fake-sandbox.ts` と本ドキュメントを更新
 4. `pnpm typecheck && pnpm test`

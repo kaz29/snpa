@@ -36,8 +36,7 @@
       },
       "required": [
         "title"
-      ],
-      "additionalProperties": false
+      ]
     },
     "specPath": {
       "type": "string",
@@ -87,12 +86,9 @@
         }
       },
       "required": [
-        "baseBranch",
         "branch",
-        "baseSha",
-        "draftPr"
-      ],
-      "additionalProperties": false
+        "baseSha"
+      ]
     },
     "github": {
       "type": "object",
@@ -113,10 +109,8 @@
       },
       "required": [
         "owner",
-        "repo",
-        "apiBase"
-      ],
-      "additionalProperties": false
+        "repo"
+      ]
     },
     "resolutions": {
       "default": [],
@@ -145,8 +139,7 @@
           "blockerId",
           "answer",
           "approvedBy"
-        ],
-        "additionalProperties": false
+        ]
       }
     },
     "instructions": {
@@ -157,16 +150,12 @@
   "required": [
     "schemaVersion",
     "runId",
-    "mode",
     "issue",
     "specPath",
     "stack",
     "maxLoops",
-    "loopStart",
     "outputDir",
     "workdir",
-    "git",
-    "resolutions"
-  ],
-  "additionalProperties": false
+    "git"
+  ]
 }

@@ -48,15 +48,18 @@ export interface ProposeOptions {
 /**
  * config.proposer.command から起動する入口。stdin に { issue, blockers, specText }、stdout に回答案の JSON 配列だけを出す。
  * 引数は --model / --timeout-ms / --<name>-bin。--check を付けると、AI を呼ばずに CLI を起動できるかだけを確かめる（stdin は読まない）。
+ * 終了コードを返す。
  */
 export async function runProposer(
   name: string,
+  argv: string[],
   propose: (input: ProposerInput, o: ProposeOptions) => Promise<BlockerProposal[]>,
   version: (bin: string) => Promise<string>,
-): Promise<void> {
+): Promise<number> {
   try {
     const binOption = `${name}-bin`;
     const { values } = parseArgs({
+      args: argv,
       options: {
         model: { type: "string" },
         // config.proposer.timeoutMs（既定 5 分）より短くする。先に外側で止められると AI の CLI のプロセスが残る
@@ -67,19 +70,23 @@ export async function runProposer(
     }) as unknown as { values: { check: boolean; model?: string; "timeout-ms": string } & Record<string, unknown> };
     const bin = values[binOption] as string;
     if (values.check) {
-      process.stdout.write(`${name} ${(await version(bin)).trim()}\n`);
-      return;
+      await print(`${name} ${(await version(bin)).trim()}\n`);
+      return 0;
     }
     const timeoutMs = Number(values["timeout-ms"]);
     if (!Number.isInteger(timeoutMs) || timeoutMs <= 0) throw new Error("--timeout-ms は正の整数で指定してください");
     const input = ProposerInput.parse(JSON.parse(await text(process.stdin)));
     const proposals = await propose(input, { bin, timeoutMs, model: values.model });
-    process.stdout.write(JSON.stringify(proposals) + "\n");
+    await print(JSON.stringify(proposals) + "\n");
+    return 0;
   } catch (e) {
     console.error((e as Error).message);
-    process.exitCode = 1;
+    return 1;
   }
 }
+
+/** 書き終わるまで待つ。呼び出し元は、戻り値を受け取ってすぐに終了することがある */
+const print = (s: string) => new Promise<void>((resolve) => process.stdout.write(s, () => resolve()));
 
 /** --version を待つ上限 */
 export const VERSION_TIMEOUT_MS = 30_000;

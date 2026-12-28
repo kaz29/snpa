@@ -12,7 +12,8 @@ import type { E2eTarget } from "../targets.js";
 /* 本物の snpa と Docker で e2e を動かす。偽物は Claude と GitHub API だけ（docs/contract-test.md） */
 
 const here = dirname(fileURLToPath(import.meta.url));
-const SNPA = resolve(here, "../../../sandbox/bin/snpa.mjs");
+/** SNPA_CLI で、別の入口（packages/cli や配布物）に替えられる。絶対パスで指定する */
+const SNPA = process.env.SNPA_CLI ?? resolve(here, "../../../sandbox/bin/snpa.mjs");
 /** スタック名はイメージと共通キャッシュの名前に入る。このテストが作ったものだけを消せるよう、プロセスごとに変える */
 const STACK = `snpa-e2e-${process.pid}`;
 const IMAGE = `${STACK}:base`;

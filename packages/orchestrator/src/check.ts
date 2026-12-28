@@ -8,7 +8,7 @@ import { GitHubTracker } from "./adapters/github.js";
 import type { Config } from "./orchestrator/config.js";
 import { GitOps } from "./orchestrator/git.js";
 
-/* 起動前の点検（main.ts --check）。sandbox 側の前提は、sandbox.cli の doctor に任せる */
+/* 起動前の点検（snpa start --check）。sandbox 側の前提は、sandbox.cli の doctor に任せる */
 
 export interface Check {
   /** ng があれば、issue に着手しても失敗する。warn は動くが、確かめたほうがよい */
@@ -141,7 +141,7 @@ async function checkSandbox({ sandbox, defaultStack, git }: Config, cwd: string)
 
 async function checkProposer({ proposer }: Config): Promise<Check> {
   const name = "proposer.command";
-  if (!proposer) return ng(name, "未設定です。回答案を作るコマンドを指定してください（例: packages/orchestrator/config.example.json）");
+  if (!proposer) return ng(name, '未設定です。回答案を作るコマンドを指定してください（例: "command": ["snpa", "propose", "claude"]）');
   const r = await exec([...proposer.command, "--check"]);
   return r.ok
     ? ok(name, `起動できます（AI の認証は確かめていません）${r.stdout.trim() ? `: ${r.stdout.trim().split("\n")[0]}` : ""}`)

@@ -13,7 +13,7 @@ import { executeRun, type RunOptions } from "./run.js";
 import { describeStackErrors, formatStack, listStacks, loadStack, originLabel } from "./stack.js";
 import { formatEvent, formatReport, loadReport, nextSteps, shellQuote } from "./status.js";
 
-const USAGE = `usage:
+export const USAGE = `usage:
   snpa run --spec <path> --stack <name>
                                       指示書を実装し、Draft PR を作る。もう一度実行すると、続きから動く
   snpa run --request <request.json>   オーケストレーターからの依頼を実行する
@@ -34,6 +34,9 @@ run --spec の options:
   --github <owner/repo>   PR を作るリポジトリ（既定: origin の URL から読む。github.com だけ）
   --github-api <url>      GitHub Enterprise Server の API の URL
   --runs-root <dir>       clone と結果の置き場所（既定: ~/.snpa/runs）`;
+
+/** main が受け付けるコマンド */
+export const COMMANDS = ["run", "status", "stacks", "clean", "doctor"];
 
 const DEFAULT_MAX_LOOPS = 5;
 const text = { type: "string" } as const;

@@ -13,7 +13,8 @@
 packages/
   common/        @snpa/common        契約スキーマ（zod）と I/O ヘルパ。sandbox と orchestrator で共有
   orchestrator/  @snpa/orchestrator  ポーリング型オーケストレーター（GitHub Issues → sandbox 起動 → 人の判断）
-  sandbox/       sandbox CLI 本体
+  sandbox/       @snpa/sandbox       sandbox CLI 本体
+  cli/           snpa                上の 2 つを束ねる snpa コマンド
 ```
 
 ## 方針
@@ -29,7 +30,8 @@ pnpm test                 # common（契約・I/O）+ orchestrator（単体・e2
 pnpm test:real            # orchestrator の e2e を、偽 sandbox の代わりに本物の sandbox CLI で動かす（Docker が必要。Claude は偽物）
 pnpm test:stacks          # 同梱のスタックと DB などのサービスを、本物のイメージとレジストリで動かす（Docker が必要）
 pnpm gen:jsonschema       # packages/common/jsonschema を再生成
-GITHUB_TOKEN=... pnpm --filter @snpa/orchestrator start packages/orchestrator/config.example.json
+node packages/cli/bin/snpa.mjs --help   # snpa コマンドを、ビルドせずに動かす
+GITHUB_TOKEN=... node packages/cli/bin/snpa.mjs start packages/orchestrator/config.example.json
 ```
 
 各パッケージの詳細は `packages/*/README.md` と [docs/](docs/README.md) を参照。

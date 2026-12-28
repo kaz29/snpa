@@ -1,0 +1,37 @@
+import { readFileSync } from "node:fs";
+import { COMMANDS, main as sandbox, USAGE as SANDBOX_USAGE } from "@snpa/sandbox";
+
+const USAGE = `${SANDBOX_USAGE}
+
+オーケストレーター（GitHub Issues から run を動かす）:
+  snpa start [--check] <config.json>  常駐して、issue ごとに run を動かす。--check は、起動せずに前提を点検する
+  snpa reply <runsRoot> [...]         止まった run の質問を表示し、回答する（詳しくは snpa reply --help）
+  snpa propose <claude|copilot>       回答案を作る。設定の proposer.command に書く
+
+  snpa --version                      版を表示する`;
+
+/**
+ * sandbox の CLI とオーケストレーターを、1 つのコマンドに束ねる。終了コードを返す。
+ * 両者は互いを知らず、オーケストレーターは sandbox を別プロセスとして起動する（docs/contract.md）。entry は、この snpa の入口の絶対パス
+ */
+export async function main(argv: string[], entry: string): Promise<number> {
+  const [command, ...args] = argv;
+  switch (command) {
+    case "start":
+      return (await import("@snpa/orchestrator/start")).start(args, { self: [process.execPath, entry] });
+    case "reply":
+      return (await import("@snpa/orchestrator/reply")).reply(args);
+    case "propose":
+      return (await import("@snpa/orchestrator/propose")).propose(args);
+    case "--version":
+      console.log(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version);
+      return 0;
+    case "--help":
+    case "-h":
+      console.log(USAGE);
+      return 0;
+  }
+  if (command?.startsWith("-") || COMMANDS.includes(command ?? "")) return sandbox(argv);
+  console.error(USAGE);
+  return 30; // sandbox の CLI の、使い方の誤りと同じ
+}

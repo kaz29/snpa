@@ -11,7 +11,8 @@ import { Config } from "../src/orchestrator/config.js";
 import { ProcessRunner, commandLineOf } from "../src/orchestrator/runner.js";
 import { T, body, dirOf, settle, setup, sleep, stateOf, type Setup } from "./helpers.js";
 
-const MAIN = resolve(dirname(fileURLToPath(import.meta.url)), "../src/main.ts");
+/** 起動するもの。SNPA_CLI に snpa の入口の絶対パスを指定すると、`snpa start` で動かす */
+const START = process.env.SNPA_CLI ? [process.env.SNPA_CLI, "start"] : ["--import", "tsx", resolve(dirname(fileURLToPath(import.meta.url)), "../src/main.ts")];
 const until = async (cond: () => boolean, what: string, ms = 30_000) => {
   const deadline = Date.now() + ms;
   while (!cond()) {
@@ -52,7 +53,7 @@ async function serve(s: Setup) {
     proposer: { command: ["true"] }, pollIntervalMs: 100, sandbox: { ...s.config.sandbox, killGraceMs: 8_000 },
   }));
   return () => {
-    const child = spawn(process.execPath, ["--import", "tsx", MAIN, configPath], { env: { ...process.env, GITHUB_TOKEN: "dummy-token" }, stdio: ["ignore", "pipe", "inherit"] });
+    const child = spawn(process.execPath, [...START, configPath], { env: { ...process.env, GITHUB_TOKEN: "dummy-token" }, stdio: ["ignore", "pipe", "inherit"] });
     children.push(child);
     child.stdout!.resume();
     return { child, exited: new Promise<number | null>((r) => child.on("close", (code) => r(code))) };

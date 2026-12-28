@@ -1,6 +1,6 @@
 # npm への公開
 
-`snpa` コマンドを、npm に `@snpa/cli` として公開する手順。パッケージ名を `snpa` にしないのは、2026-12-28 の公開で、既存の名前（`pnpm`、`npm` など）に似すぎていると npm に断られたため。公開は人が決めて行う。まだ一度も公開していない（#106）。
+`snpa` コマンドを、npm に `@snpa/cli` として公開する手順。パッケージ名を `snpa` にしないのは、2026-12-28 の公開で、既存の名前（`pnpm`、`npm` など）に似すぎていると npm に断られたため。公開は人が決めて行う。2026-12-28 に 0.1.0 を手元から公開した（#106）。workflow からの公開はまだ行っていない。
 npm 側の仕様は、2026-12-28 に npm の文書（[Trusted publishing](https://docs.npmjs.com/trusted-publishers)、[npm trust](https://docs.npmjs.com/cli/v11/commands/npm-trust)）と npm 11.21.3 のソースで確認した。
 
 ## 流れ
@@ -56,6 +56,9 @@ Trusted Publisher は、npm に既にあるパッケージにしか登録でき�
    npm login
    npm publish /tmp/snpa-release/snpa-cli-0.1.0.tgz --access public
    ```
+3. `npm view @snpa/cli version` が `0.1.0` になるのを待つ。新しいパッケージでは、先に仮の版 `0.0.0-stage` だけが公開され、本当の版は [stage](https://docs.npmjs.com/staged-publishing)（承認を待つ場所）に入ることがある。2026-12-28 は、仮の版の約 2 分半後に 0.1.0 が公開された
+   - 変わらなければ、`npx npm@11 stage list @snpa/cli` か、npm のサイトの Staged Packages で確かめ、残っていれば承認する。stage にある版は `npm publish` をやり直しても公開できない
+   - この間に `npm view` などを実行したマシンでは、キャッシュのせいで、公開後も `npm install` で仮の版が入ることがある（`snpa` コマンドが無い）。`@snpa/cli@0.1.0` と版を指定して入れ直す
 
 ### 3. 別のマシンで確かめる
 clone していないマシンで、次が動くことを見て #106 を閉じる。
@@ -86,4 +89,4 @@ npm のパッケージの Settings → Trusted publishing で、GitHub Actions �
 workflow からの公開が 1 回成功したら、同じ Settings の Publishing access を「Require two-factor authentication and disallow tokens」にする。盗まれたトークンでは公開できなくなる。Trusted Publishing はそのまま使える。
 
 ## まだ確かめていないこと
-`release.yml` は、公開するまで通しでは動かせない。`publish` の job と environment の承認は、2 回目の公開で初めて確かめることになる。
+`release.yml` の `test` と `pack` は、0.1.0 のタグで動いた。`publish` の job（Trusted Publishing）は、2 回目の公開で初めて確かめることになる。

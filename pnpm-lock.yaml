@@ -20,19 +20,28 @@ importers:
 
   packages/cli:
     dependencies:
+      yaml:
+        specifier: ^2.9.1
+        version: 2.9.1
+      zod:
+        specifier: ^4.0.0
+        version: 4.6.7
+    devDependencies:
       '@snpa/orchestrator':
         specifier: workspace:*
         version: link:../orchestrator
       '@snpa/sandbox':
         specifier: workspace:*
         version: link:../sandbox
-      tsx:
-        specifier: ^4.19.0
-        version: 4.23.15
-    devDependencies:
       '@types/node':
         specifier: ^22.0.0
         version: 22.20.8
+      esbuild:
+        specifier: ^0.28.2
+        version: 0.28.2
+      tsx:
+        specifier: ^4.19.0
+        version: 4.23.15
       typescript:
         specifier: ^5.6.0
         version: 5.9.3

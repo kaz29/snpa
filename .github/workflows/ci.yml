@@ -35,7 +35,32 @@ jobs:
 
   # コンテナのテストどうしが同じマシンで競合しないよう、別の job にする（docs/contract-test.md）
   e2e-real:
-    name: e2e（実 CLI）
+    name: e2e（実 CLI・${{ matrix.target.name }}）
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - { name: ソース, script: "test:real" }
+          - { name: 配布物, script: "test:real:package" }
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run "$SCRIPT"
+        env:
+          SCRIPT: ${{ matrix.target.script }}
+
+  # npm のレジストリにつなぐので、ほかのテストと分ける
+  package:
+    name: 配布物
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -48,7 +73,7 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm test:real
+      - run: pnpm test:package
 
   # 本物のイメージとレジストリにつなぐので、ほかのテストと分ける
   stacks:

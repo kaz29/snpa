@@ -125,10 +125,15 @@ packages/orchestrator/test/
 | | `pnpm test` | `pnpm test:real` |
 |---|---|---|
 | 対象 | 今までどおり | 実 CLI の e2e |
-| CI | 今の job | **別の job**（PR と main で毎回） |
+| CI | 今の job | **別の job**（PR と main で毎回）。ソースと配布物の 2 通り |
 | Docker が無いとき | 省く（今までどおり） | 手元では省き、CI では失敗にする |
 
 job を分けるのは、コンテナのテストどうしが同じマシンで競合しないようにするため。`pnpm -r test` は各パッケージを並列に動かすので、混ぜると時間切れによる不安定な失敗が増えやすい。
+
+### 配布物で動かす
+`SNPA_CLI` に入口の絶対パスを指定すると、相手をその CLI に替えられる。`pnpm test:real:package` は、配布物を作ってリポジトリの外に `npm install -g` と同じ形で入れ、それを相手に動かす。まとめ忘れたファイルや、リポジトリの中でしか見つからないものに気づける（D14）。
+
+Docker の要らない確認は `pnpm test:package` に分けた。入っているファイルの一覧、依存、`snpa` コマンドのテスト、`snpa start` の終了と再起動を確かめる。
 
 ## 先に直したもの
 `sandbox.cli` に `--stacks-dir` を含めると、片付けが必ず失敗していた（試作で判明、#68 で修正）。オーケストレーターは `sandbox.cli` の後ろに `run` や `clean` を足すが、`snpa clean` は `--stacks-dir` を usage エラーにしていた。`run` は動くので気づきにくく、閉じた issue の volume が残り続ける。

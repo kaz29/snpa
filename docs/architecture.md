@@ -120,6 +120,10 @@ packages/
       work-tree / workspace / pull-request       ホスト側の git、clone の検査、PR
       stack                                      スタック定義
     test/                    unit / 実プロセス / 実際の Docker / stacks（同梱のスタックのサンプル）
-  cli/                       人が使う `snpa` コマンド。sandbox と orchestrator を束ねる（D41）
+  cli/                       人が使う `snpa` コマンド。sandbox と orchestrator を束ねる（D41）。npm に配るパッケージ
+    bin/snpa.mjs             リポジトリの中で、ビルドせずに動かす入口
+    src/                     main（コマンドの振り分け）、bin（配布物の入口）
+    scripts/build.ts         配布物（dist/）を作る。snpa.mjs と、実行時に読む *-server.mjs、stacks/（D14）
+    scripts/with-package.ts  配布物をリポジトリの外に入れ、それを使ってコマンドを動かす（テスト用）
 docs/                        本設計書
 ```

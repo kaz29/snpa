@@ -29,6 +29,8 @@ pnpm typecheck
 pnpm test                 # common（契約・I/O）+ orchestrator（単体・e2e: 実git・実プロセス・偽sandbox）+ sandbox（単体・実際の Docker・偽の Claude）
 pnpm test:real            # orchestrator の e2e を、偽 sandbox の代わりに本物の sandbox CLI で動かす（Docker が必要。Claude は偽物）
 pnpm test:stacks          # 同梱のスタックと DB などのサービスを、本物のイメージとレジストリで動かす（Docker が必要）
+pnpm test:package         # npm に配るものを作り、リポジトリの外に入れて動かす
+pnpm test:real:package    # test:real を、入れた配布物で動かす（Docker が必要）
 pnpm gen:jsonschema       # packages/common/jsonschema を再生成
 node packages/cli/bin/snpa.mjs --help   # snpa コマンドを、ビルドせずに動かす
 GITHUB_TOKEN=... node packages/cli/bin/snpa.mjs start packages/orchestrator/config.example.json
@@ -37,4 +39,7 @@ GITHUB_TOKEN=... node packages/cli/bin/snpa.mjs start packages/orchestrator/conf
 各パッケージの詳細は `packages/*/README.md` と [docs/](docs/README.md) を参照。
 
 ## ドキュメント
-設計書は [docs/](docs/README.md)。未決事項・既知の課題・残作業は [docs/roadmap.md](docs/roadmap.md)。
+使い方は [packages/cli/README.md](packages/cli/README.md)（npm のページと同じもの）。設計書は [docs/](docs/README.md)。未決事項・既知の課題・残作業は [docs/roadmap.md](docs/roadmap.md)。
+
+## ライセンス
+[MIT](LICENSE)

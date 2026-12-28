@@ -8,6 +8,8 @@
     "test": "pnpm -r test",
     "test:real": "pnpm --filter @snpa/orchestrator test:real",
     "test:stacks": "pnpm --filter @snpa/sandbox test:stacks",
+    "test:package": "pnpm --filter snpa test:package",
+    "test:real:package": "pnpm --filter snpa with-package pnpm -w test:real",
     "gen:jsonschema": "pnpm --filter @snpa/common gen:jsonschema"
   },
   "devDependencies": {

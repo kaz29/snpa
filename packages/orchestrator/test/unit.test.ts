@@ -212,6 +212,32 @@ describe("GitHubTracker（fetchをモック）", () => {
     assert.ok(corrected >= 600_000 && corrected < 605_000, String(corrected));
   });
 
+  it("rate limit に達したら、GitHub が示す時刻まで要求を送らない", async () => {
+    const at = Date.parse("2026-12-28T12:00:00Z");
+    const date = new Date(at - 600_000).toUTCString(); // GitHub の時計は 10 分遅れ
+    const reset = String((at - 600_000) / 1000 + 120);
+    for (const [name, status, headers, text, waitMs] of [
+      ["上限", 403, { "x-ratelimit-remaining": "0", "x-ratelimit-reset": reset, date }, "", 120_000],
+      ["retry-after", 429, { "retry-after": "30" }, "", 30_000],
+      ["時刻が無い", 403, {}, "You have exceeded a secondary rate limit", 60_000],
+      ["長すぎる", 429, { "retry-after": "999999" }, "", 3_600_000],
+      ["ただの権限不足", 403, { "x-ratelimit-remaining": "10" }, "Forbidden", 0],
+    ] as const) {
+      let now = at;
+      let sent = 0;
+      const f = (async () => (sent++ === 0 ? new Response(text, { status, headers }) : new Response("[]"))) as unknown as typeof fetch;
+      const t = new GitHubTracker({ owner: "o", repo: "r", token: "t", fetch: f, now: () => now });
+      await assert.rejects(t.listLabels(), new RegExp(String(status)), name);
+      if (waitMs > 0) {
+        now = at + waitMs - 1;
+        await assert.rejects(t.listLabels(), /rate limit/, name);
+        assert.equal(sent, 1, `${name}: 待つ間は送らない`);
+        now = at + waitMs;
+      }
+      assert.deepEqual(await t.listLabels(), [], name);
+    }
+  });
+
   /** Link ヘッダー付きのページングを返す fetch */
   const paged = (pages: Record<string, { items: unknown[]; next?: string }>) => {
     const seen: string[] = [];

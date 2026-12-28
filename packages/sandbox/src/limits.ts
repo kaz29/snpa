@@ -21,6 +21,9 @@ export const limitArgs = ({ memory, pids }: Limits) => ["--memory", memory, "--m
 /** 上限に達したことの説明。what は「作業用コンテナ」など、key は stack.yaml の項目 */
 export const memoryMessage = (what: string, { memory }: Limits, key: string) =>
   `${what}がメモリの上限（${memory}）に達し、プロセスが止められました（必要なら、stack.yaml の ${key}.memory で上げてください）`;
+/** 強制終了（137）されたが、メモリ不足だったとは確かめられないときの説明 */
+export const maybeMemoryMessage = (what: string, { memory }: Limits, key: string) =>
+  `${what}は強制終了されました。メモリの上限（${memory}）に達した可能性があります（必要なら、stack.yaml の ${key}.memory で上げてください）`;
 const pidsMessage = (what: string, { pids }: Limits, key: string) =>
   `${what}がプロセス数の上限（${pids}）に達し、新しいプロセスを作れませんでした（必要なら、stack.yaml の ${key}.pids で上げてください）`;
 

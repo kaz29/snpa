@@ -2,7 +2,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { docker, dockerOk } from "./docker.js";
 import { RunFailure } from "./flow.js";
 import { ensureImage } from "./image.js";
-import { limitArgs, memoryMessage } from "./limits.js";
+import { limitArgs, maybeMemoryMessage, memoryMessage } from "./limits.js";
 import type { Stack } from "./stack.js";
 
 /* テストに必要な DB など（docs/services.md） */
@@ -126,8 +126,11 @@ export class Services {
 
   private async failure(name: string, why: string): Promise<RunFailure> {
     const logs = await docker(["logs", "--tail", "20", this.container(name)], { signal: this.o.signal });
-    const oom = await docker(["inspect", "--format", "{{.State.OOMKilled}}", this.container(name)], { signal: this.o.signal });
-    if (oom.stdout === "true") why += `\n${memoryMessage(`サービス ${name} `, this.o.services[name]!.limits, `services.${name}.limits`)}`;
+    const state = await docker(["inspect", "--format", "{{.State.OOMKilled}} {{.State.ExitCode}}", this.container(name)], { signal: this.o.signal });
+    const [oom, code] = state.stdout.split(" ");
+    // メモリ不足の記録は、終了より後に届くか、届かないことがある
+    const message = oom === "true" ? memoryMessage : code === "137" ? maybeMemoryMessage : null;
+    if (message) why += `\n${message(`サービス ${name} `, this.o.services[name]!.limits, `services.${name}.limits`)}`;
     return new RunFailure("SERVICE_FAILED", `サービス ${name}: ${why}\nログの末尾:\n${logs.tail}`, true);
   }
 }

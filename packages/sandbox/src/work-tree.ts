@@ -147,7 +147,8 @@ export class WorkTree {
     const parts = lexical?.split("/") ?? [];
     const paths = new Set([...parts.map((_, i) => parts.slice(0, i + 1).join("/")), real]);
     const entries = (await this.git(["ls-tree", "-z", "HEAD", "--", ...paths])).split("\0").filter(Boolean);
-    return entries.filter((e) => !e.startsWith("040000 ")).map((e) => e.slice(e.indexOf("\t") + 1));
+    // ls-tree は、フォルダとその中のパスを一緒に渡すと、フォルダの直下のほかのファイルも返す
+    return entries.filter((e) => !e.startsWith("040000 ")).map((e) => e.slice(e.indexOf("\t") + 1)).filter((path) => paths.has(path));
   }
 
   /**

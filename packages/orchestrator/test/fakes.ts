@@ -13,7 +13,7 @@ export class FakeTracker implements Tracker {
   private failures = new Map<string, number>(); // メソッド名 -> 残りの失敗回数
 
   /** 次の count 回の呼び出しを失敗させる（API の一時的な障害の再現） */
-  failNext(method: "getIssue" | "labeledAt" | "setLabels" | "addComment", count: number) {
+  failNext(method: "listByLabel" | "getIssue" | "labeledAt" | "setLabels" | "addComment", count: number) {
     this.failures.set(method, count);
   }
   private maybeFail(method: string) {
@@ -56,6 +56,7 @@ export class FakeTracker implements Tracker {
   }
 
   async listByLabel(label: string) {
+    this.maybeFail("listByLabel");
     return [...this.issues.values()].map((i) => this.stale.get(i.id) ?? i).filter((i) => i.state === "open" && i.labels.includes(label)).map((i) => ({ ...i, labels: [...i.labels] }));
   }
   async getIssue(id: string) {
@@ -93,6 +94,10 @@ export class FakeTracker implements Tracker {
     if (i.labels.includes(label)) return;
     i.labels.push(label);
     this.stamp(id, label);
+  }
+  humanUnlabels(id: string, label: string) {
+    const i = this.issues.get(id)!;
+    i.labels = i.labels.filter((l) => l !== label);
   }
   lastComment(id: string) {
     return (this.comments.get(id) ?? []).at(-1);

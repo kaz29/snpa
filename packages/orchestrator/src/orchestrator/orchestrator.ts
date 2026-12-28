@@ -117,10 +117,20 @@ const replyKey = ({ stop, replyId }: AcceptableReply) => `${stop.uid}/${replyId}
 
 type Closed = NonNullable<RunStateFile["lastClosed"]>;
 
+/** 人が GitHub で run を止める操作（docs/stop-run.md） */
+type StopSignal = "closed" | "needsHuman" | "notRunning";
+
 interface Running {
   handle: RunHandle;
   issue: Issue;
+  /** 止める操作に初めて気づいた時刻(epoch ms)。GitHub の古い応答かもしれないので、間をあけてもう一度確かめる */
+  suspectedAt?: number;
+  /** 止める操作を確かめ、sandbox に終了を指示した */
+  stop?: StopSignal;
 }
+
+/** 止める操作を確かめ直すまでの時間。GitHub の応答は、数秒前の内容のことがある */
+const STOP_CONFIRM_MS = 10_000;
 
 /** issue にまだ反映できていない状態ラベル。label が null なら「すべて外す」。since はそれを決めた時刻 */
 interface PendingLabel {
@@ -160,9 +170,9 @@ export class Orchestrator {
   private readonly pendingLabels = new Map<string, PendingLabel>();
   /** runId → issue にまだ投稿できていない完了のコメント（次の tick でやり直す） */
   private readonly pendingComments = new Map<string, { issueId: string; body: string }>();
-  /** runId → 反映に失敗した回答、失敗した回数、やり直してよい時刻(epoch ms) */
   /** ワークスペースの準備に失敗し、次に試す時刻を待っている issue。ラベルは ready のままなので、再起動で忘れてもよい */
   private readonly prepareRetries = new Map<string, { failures: number; at: number }>();
+  /** runId → 反映に失敗した回答、失敗した回数、やり直してよい時刻(epoch ms) */
   private readonly replyRetries = new Map<string, { replyId: string; failures: number; at: number }>();
   /** 仕様に反映済みと確かめた回答（Reply-Key）。人の次の回答を待つ間、tick のたびにリモートを見ないため */
   private readonly reflectedReplies = new Set<string>();
@@ -307,6 +317,7 @@ export class Orchestrator {
     await this.stopUnreadableRuns();
     await this.checkRecoveredStops();
     await this.drainFinished();
+    await this.stopRequested();
     await this.startDueRetries();
     await this.processReplies();
     await this.dispatchReady();
@@ -580,7 +591,8 @@ export class Orchestrator {
       this.actions++;
       // 1 件の失敗で他の run を止めない。処理が済むまで running に残し、結果を扱う前に起動し直さない
       try {
-        if (!exit.cancelledByUs) await this.handleExit(r.issue, exit); // 止めたものは、再起動後に recover が拾う
+        // shutdown で止めたものは、再起動後に recover が拾う。人が止めたものも、shutdown と重なればそちらに任せる
+        if (r.stop ? !this.stopping : !exit.cancelledByUs) await this.handleExit(r.issue, exit, r.stop);
       } catch (e) {
         this.log("error", "failed to handle exit; will try again", { runId, error: (e as Error).message });
         // 再試行を予約済みなら、そちらに任せる
@@ -593,7 +605,87 @@ export class Orchestrator {
     }
   }
 
-  private async handleExit(issue: Issue, exit: RunExit): Promise<void> {
+  /* --------------------- 人が実行中の run を止める --------------------- */
+
+  /** 人が run を止める操作をしていれば、その種類。複数あれば、閉じたことを優先する */
+  private stopSignal(issue: Issue): StopSignal | null {
+    const L = this.cfg.labels;
+    if (issue.state !== "open") return "closed";
+    if (issue.labels.includes(L.needsHuman)) return "needsHuman";
+    return issue.labels.includes(L.running) ? null : "notRunning";
+  }
+
+  /**
+   * 実行中の run のうち、人が止める操作をしたものに終了を指示する。終わるのは待たず、後の drainFinished で扱う。
+   * 誤って止めないよう、一覧だけでは決めずに issue を取得し、間をあけて 2 回確かめる。取得できなければ何も決めない。
+   */
+  private async stopRequested(): Promise<void> {
+    // ラベルを付けられていない run は、外されたのかを区別できない。終わった run には、結果の処理だけが残っている
+    const targets = [...this.running].filter(([runId, r]) => !r.stop && !this.pendingLabels.has(runId) && !this.finished.some((e) => e.runId === runId));
+    if (this.stopping || !targets.length) return;
+    let listed: Map<string, Issue>;
+    try {
+      listed = new Map((await this.d.tracker.listByLabel(this.cfg.labels.running)).map((i) => [i.id, i]));
+    } catch (e) {
+      this.log("error", "failed to list running issues; will try again", { error: (e as Error).message });
+      return;
+    }
+    for (const [runId, r] of targets) {
+      const found = listed.get(r.issue.id);
+      if (found && !this.stopSignal(found)) {
+        r.suspectedAt = undefined;
+        continue;
+      }
+      let signal: StopSignal | null;
+      try {
+        signal = this.stopSignal(await this.d.tracker.getIssue(r.issue.id));
+      } catch (e) {
+        this.log("error", "failed to get running issue; will try again", { runId, error: (e as Error).message });
+        continue;
+      }
+      if (!signal) {
+        r.suspectedAt = undefined;
+        continue;
+      }
+      const now = this.now().getTime();
+      r.suspectedAt ??= now;
+      if (now - r.suspectedAt < STOP_CONFIRM_MS) continue;
+      this.actions++;
+      r.stop = signal;
+      r.handle.cancel();
+      this.log("info", "stopping run by human request", { runId, signal });
+    }
+  }
+
+  /** 人が止めた run を終える。閉じた issue なら停止を作らない。ラベルなら、回答で続けられる停止にする。 */
+  private async stopByHuman(issue: Pick<Issue, "id">, state: RunStateFile, signal: StopSignal, seen: Pick<StopInput, "lastReview" | "error"> = {}): Promise<void> {
+    const { runId } = state;
+    if (signal === "closed") {
+      this.finishRun(state, null);
+      this.retryQueue.delete(runId);
+      this.actions++;
+      this.log("info", "issue is closed; run ended", { runId });
+      await this.applyLabel(runId);
+      return;
+    }
+    const L = this.cfg.labels;
+    const why = signal === "needsHuman" ? `\`${L.needsHuman}\` が付けられた` : `\`${L.running}\` が外された`;
+    // 中断された sandbox は push しない。残したまま人が push すると履歴が分かれ、再開のときに取り込めなくなる
+    let unpushed = "";
+    try {
+      await this.d.git.push(workDir(this.cfg.runsRoot, runId), state.branch);
+    } catch (e) {
+      unpushed = `\n作業ブランチを push できませんでした。\`${runId}/work\` に、push できていないコミットが残っていることがあります: ${(e as Error).message}`;
+    }
+    await this.recordStop(issue, runId, {
+      kind: "needs_human",
+      resumable: true,
+      message: `${why}ため、実行を止めました。\`resume\` で回答すると続けられます。${unpushed}`,
+      ...seen,
+    });
+  }
+
+  private async handleExit(issue: Issue, exit: RunExit, stop?: StopSignal): Promise<void> {
     const { runId } = exit;
     const status = readStatus(outDir(this.cfg.runsRoot, runId));
     const code = exit.exitCode ?? -1;
@@ -612,6 +704,12 @@ export class Orchestrator {
       return;
     }
     const seen = { lastReview: status?.lastReview ?? null, error: status?.error ?? null };
+
+    // 終わるのと重なったら、出来上がった PR と、人への質問や指摘は失わない。閉じた issue では、PR だけを優先する
+    if (stop && kind !== "succeeded" && (stop === "closed" || (kind !== "blocked" && kind !== "loop_exceeded"))) {
+      await this.stopByHuman(issue, state, stop, seen);
+      return;
+    }
 
     switch (kind) {
       case "succeeded": {
@@ -706,21 +804,10 @@ export class Orchestrator {
     let issue: Issue;
     try {
       issue = await this.d.tracker.getIssue(state.issueId);
-      if (issue.state !== "open") {
-        this.finishRun(state, null);
-        this.retryQueue.delete(runId);
-        this.actions++;
-        this.log("info", "issue is closed; not resuming", { runId });
-        await this.applyLabel(runId);
-        return;
-      }
-      // pendingLabel が残っていれば、needs-human は再開した後のラベルの更新漏れ。無ければ人が止めるために付けたもの
-      if (issue.labels.includes(this.cfg.labels.needsHuman) && !state.pendingLabel) {
-        await this.recordStop(issue, runId, {
-          kind: "needs_human",
-          resumable: true,
-          message: `\`${this.cfg.labels.needsHuman}\` が付けられたため、自動での再開を止めました。`,
-        });
+      // pendingLabel が残っていれば、ラベルは再開した後の更新漏れなので、人の操作とはみなさない
+      const signal = this.stopSignal(issue);
+      if (signal && (signal === "closed" || !state.pendingLabel)) {
+        await this.stopByHuman(issue, state, signal);
         return;
       }
       await this.d.git.syncBranch(workDir(this.cfg.runsRoot, runId), state.branch);

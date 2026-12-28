@@ -51,10 +51,11 @@ GITHUB_TOKEN=... pnpm --filter @snpa/orchestrator start --check <config.json>
 1 回の `tick()` は次を順に実行し、何か処理した件数を返す（0 なら静か）。
 
 1. **flushLabels / flushComments**: 前回までに反映できなかった状態ラベル（`pendingLabel`）と、完了のコメント（`pendingComment`）をやり直す。続けて、起動時に `state.json` を読めなかった run を止める（`stopUnreadableRuns`、「`state.json` を読めないとき」）。起動時に停止が未解決だった run は、issue が閉じていれば停止を閉じ、`blocked` の回答案が無ければ作り直す（`checkRecoveredStops`）。
-2. **drainFinished**: 終了した子プロセスの結果を振り分ける（`handleExit`）。shutdown で止めたもの（`cancelledByUs`）は何もしない。処理に失敗した結果（`state.json` を保存できないなど）は次の tick に残し、他の run の処理は続ける。
-3. **startDueRetries**: 再試行待ちのうち時刻が来たものを `resume` で再起動（同時実行数の範囲内）。`ai:needs-human` が付いていて `pendingLabel` が無い（= 人が付けた）issue は再開せず、`needs_human` の停止を作る。閉じた issue は停止を作らず、state を `done` にしてラベルを外す。起動の失敗も再試行として数える（下記）。
-4. **processReplies**: 全 run の `replies/` を見て、未処理の回答を適用または却下する。
-5. **dispatchReady**: `ai:ready` の issue を事前点検し、空きがあれば起動する。
+2. **drainFinished**: 終了した子プロセスの結果を振り分ける（`handleExit`）。shutdown で止めたもの（`cancelledByUs`）は何もしない。処理に失敗した結果（`state.json` を保存できないなど）は次の tick に残し、他の run の処理は続ける。人が止めた run の扱いは [stop-run.md](stop-run.md)「終了の結果との組み合わせ」。
+3. **stopRequested**: 実行中の run のうち、人が `ai:running` を外す・`ai:needs-human` を付ける・issue を閉じる、のどれかをしたものに SIGTERM を送る。間をあけて 2 回確かめてから止め、終わるのは待たない（[stop-run.md](stop-run.md)）。
+4. **startDueRetries**: 再試行待ちのうち時刻が来たものを `resume` で再起動（同時実行数の範囲内）。`pendingLabel` が無いのに、`ai:needs-human` が付いているか `ai:running` が無い（= 人が変えた）issue は再開せず、`needs_human` の停止を作る。閉じた issue は停止を作らず、state を `done` にしてラベルを外す。起動の失敗も再試行として数える（下記）。
+5. **processReplies**: 全 run の `replies/` を見て、未処理の回答を適用または却下する。
+6. **dispatchReady**: `ai:ready` の issue を事前点検し、空きがあれば起動する。
 
 ## ラベル遷移
 
@@ -68,7 +69,8 @@ stateDiagram-v2
   running --> loop_exceeded: loop_exceeded
   running --> failed: failed（再試行不可、または再試行上限。無応答も含む）
   running --> blocked: blocked
-  running --> needs_human: cancelled / ブロッカーが空 / 起動失敗が上限に到達
+  running --> needs_human: cancelled / ブロッカーが空 / 起動失敗が上限に到達 / 人がラベルで止めた
+  running --> [*]: 人が issue を閉じた
   blocked --> running: resume（全質問に回答）
   loop_exceeded --> running: resume
   failed --> running: resume

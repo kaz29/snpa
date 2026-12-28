@@ -62,7 +62,7 @@
 - [x] `approvers` の廃止。承認できるのは `runs/` に書ける人（[human-loop.md](human-loop.md)）。設定に残っていれば起動時にエラーにする (#26)
 - [x] 起動前の点検（トークン、ラベル、`cloneUrl` など）。`main.ts --check`。sandbox 側の前提は `snpa doctor`（#19）を呼ぶ。詳細は [orchestrator.md](orchestrator.md)「起動前の点検」 (#52)
 - [x] `runs/` の保持期間と掃除。issue が閉じて 14 日たった run を丸ごと消す（D36）。詳細は [orchestrator.md](orchestrator.md)「`runs/` の保持期間」 (#27)
-- [ ] 実行中の run を、人が 1 件だけ止められるようにする。設計は [stop-run.md](stop-run.md) (#130)
+- [x] 実行中の run を、人が 1 件だけ止められるようにする。詳細は [stop-run.md](stop-run.md) (#130)
 
 ### M4: 共通・運用（必要になったら）
 - [ ] 各パッケージの README を整備（設計の詳細は docs/ へリンク）

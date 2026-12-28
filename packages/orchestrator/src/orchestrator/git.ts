@@ -49,11 +49,11 @@ process.on("exit", () => {
 });
 
 /**
- * git を動かし、標準出力を返す。失敗と時間切れは例外。
+ * git を動かし、標準出力を返す（raw でなければ、前後の空白を除く）。失敗と時間切れは例外。
  * 別のプロセスグループで動かし、時間切れなら git が起動した ssh や credential helper ごと止める。
  * 端末から切り離されるので、ssh が端末でパスフレーズを聞くこともない。
  */
-function runGit(args: string[], opts: { cwd?: string; timeoutMs: number }): Promise<string> {
+function runGit(args: string[], opts: { cwd?: string; timeoutMs: number; raw?: boolean }): Promise<string> {
   const name = `git ${args.find((a) => /^[a-z][a-z-]*$/.test(a)) ?? ""}`.trim();
   return new Promise((resolve, reject) => {
     const child = spawn("git", args, { cwd: opts.cwd, env: noPromptEnv(), stdio: ["ignore", "pipe", "pipe"], detached: true });
@@ -90,7 +90,7 @@ function runGit(args: string[], opts: { cwd?: string; timeoutMs: number }): Prom
     });
     child.on("close", (code, signal) => {
       if (failure) return;
-      if (code === 0) return resolve(out.trim());
+      if (code === 0) return resolve(opts.raw ? out : out.trim());
       reject(new Error(`${name} に失敗しました（${signal ?? `終了コード ${code}`}）: ${err.trim()}`));
     });
   });
@@ -104,11 +104,11 @@ export class GitOps {
     this.timeoutMs = opts.timeoutMs ?? GIT_TIMEOUT_MS;
   }
 
-  private git(cwd: string, args: string[], timeoutMs = this.timeoutMs): Promise<string> {
+  private git(cwd: string, args: string[], timeoutMs = this.timeoutMs, raw = false): Promise<string> {
     return runGit(
       // パスは issue 本文から来る。`*` などを pathspec として展開させない
       ["--literal-pathspecs", ...SAFE_CONFIG, "-c", `user.name=${this.ident.userName}`, "-c", `user.email=${this.ident.userEmail}`, ...args],
-      { cwd, timeoutMs },
+      { cwd, timeoutMs, raw },
     );
   }
 
@@ -179,6 +179,12 @@ export class GitOps {
     await this.git(workdir, ["add", "--", ...paths]);
     await this.git(workdir, ["commit", "-m", message, "--", ...paths]);
     return this.headSha(workdir);
+  }
+
+  /** HEAD にあるファイルの内容。無ければ null */
+  async readFile(workdir: string, path: string): Promise<string | null> {
+    if (!(await this.git(workdir, ["ls-tree", "HEAD", "--", path]))) return null;
+    return this.git(workdir, ["cat-file", "blob", `HEAD:${path}`], undefined, true);
   }
 
   async push(workdir: string, branch: string): Promise<void> {

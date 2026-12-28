@@ -1,9 +1,12 @@
-import { existsSync, lstatSync, mkdirSync, readFileSync, appendFileSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, appendFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
   RunRequest,
   SCHEMA_VERSION,
   isRetryable,
+  issueSpecPath,
+  issueSpecText,
+  parseSpecLine,
   readReceipts,
   readReplies,
   readStatus,
@@ -23,7 +26,7 @@ import type { Config } from "./config.js";
 import { OrchestratorEvents } from "./events.js";
 import { GitTimeoutError, type GitOps } from "./git.js";
 import type { Issue, Logger, Proposer, Tracker } from "./ports.js";
-import { renderSpecAddendum } from "./proposal.js";
+import { mergeIssueSpec, renderSpecAddendum } from "./proposal.js";
 import { judgeReplies, type AcceptableReply, type RejectedReply } from "./replies.js";
 import { retireStatus, type RunExit, type RunHandle, type SandboxRunner } from "./runner.js";
 import {
@@ -56,10 +59,9 @@ const runIdFor = (issue: Pick<Issue, "number">) => `issue-${issue.number}`;
 const issueIdFrom = (runId: string) => /^issue-(\d+)$/.exec(runId)?.[1] ?? null;
 const branchFor = (issue: Pick<Issue, "number">) => `ai/issue-${issue.number}`;
 
-/** 本文中の `spec: <path>` 行から仕様ドキュメントのパスを取る */
-export function parseSpecPath(body: string): string | null {
-  return /^\s*spec:\s*(\S+)\s*$/im.exec(body)?.[1] ?? null;
-}
+/** 着手できず、時間をおいても直らない */
+class CannotStartError extends Error {}
+
 /**
  * spec パスとして受け付けてよいかを字面だけで判定する。
  * 絶対パス・workDir の外（`..`）・`.git` 配下（git の設定やフックを書き換えられる）は拒否する。
@@ -453,12 +455,23 @@ export class Orchestrator {
 
       // 事前点検は規則だけで行う。指示書の内容は sandbox の spec_analysis が点検する（D35）
       const cannotStart = (message: string) => this.recordStop(issue, runId, { kind: "needs_human", message, resumable: false });
-      const specPath = parseSpecPath(issue.body);
+      const specLine = parseSpecLine(issue.body);
       const stack = issue.labels.find((l) => l.startsWith("stack:"))?.slice(6) ?? this.cfg.defaultStack;
-      if (!specPath || !stack) {
-        await cannotStart(`着手できません。本文に \`spec: <指示書のパス>\` の行と、\`stack:<名前>\` ラベル（または既定スタックの設定）が必要です。`);
+      if (!stack) {
+        await cannotStart("着手できません。`stack:<名前>` ラベル（または既定スタックの設定）が必要です。");
         continue;
       }
+      if (specLine === "invalid") {
+        await cannotStart("着手できません。本文の `spec:` の行からパスを読めません。`spec: <指示書のパス>` と、1 行に空白の無いパスだけを書いてください。本文を指示書にするなら、行を消してください（yaml などの例は、コードブロックに入れてください）。");
+        continue;
+      }
+      // spec: の行が無ければ、本文を指示書にする（docs/issue-spec.md）
+      const issueSpec = specLine ? undefined : issueSpecText(issue.body);
+      if (issueSpec === "") {
+        await cannotStart("着手できません。本文が空です（画面に見えない HTML コメントは数えません）。本文に指示を書くか、`spec: <指示書のパス>` の行を書いてください。");
+        continue;
+      }
+      const specPath = specLine ? specLine.path : issueSpecPath(issue.number);
       if (!isSafeSpecPath(specPath)) {
         await cannotStart(`着手できません。\`spec:\` にはリポジトリ内の相対パスを指定してください（絶対パス、\`..\` でリポジトリの外を指すもの、\`.git\` 配下は使えません）。`);
         continue;
@@ -476,6 +489,14 @@ export class Orchestrator {
         break;
       }
       if (waitingFor !== undefined) continue;
+      if (issueSpec !== undefined) {
+        const checked = await this.checkBody(issue, issueSpec);
+        if (checked === "retry") continue;
+        if (checked === "edited") {
+          await cannotStart(`着手できません。\`${L.ready}\` を付けた後に本文が編集されたか、付けた時刻を確かめられません。本文を確かめてから、\`${L.ready}\` を付け直してください。`);
+          continue;
+        }
+      }
 
       const loaded = await this.loadStateOrStop(issue, runId);
       if (!loaded) continue;
@@ -490,11 +511,13 @@ export class Orchestrator {
           branch,
         });
         if (existing) await this.d.git.syncBranch(workDir(this.cfg.runsRoot, runId), branch);
+        if (issueSpec !== undefined) await this.commitIssueSpec(issue.number, branch, issueSpec, existing?.issueSpec);
         state = existing
           ? { ...existing, issueTitle: issue.title, specPath, stack, retries: 0, round: 0, instructions: undefined } // 人が再度 ready にした = 仕切り直し
           : RunStateFile.parse({
               runId, issueId: issue.id, issueNumber: issue.number, issueTitle: issue.title, branch, baseSha, specPath, stack, status: "running",
             });
+        if (issueSpec !== undefined) state.issueSpec = issueSpec;
         const last = readStops(this.dir(runId)).at(-1);
         if (last && !last.closed) state.lastClosed = { stopId: last.stopId, reason: "restarted" };
         this.prepareRun(state, issue, "restart");
@@ -502,6 +525,10 @@ export class Orchestrator {
         if (!existing) this.emit(runId, { type: "branch_created", branch, baseSha });
       } catch (e) {
         const error = (e as Error).message;
+        if (e instanceof CannotStartError) {
+          await cannotStart(`着手できません。${error}`);
+          continue;
+        }
         const failures = (this.prepareRetries.get(runId)?.failures ?? 0) + 1;
         // 通信の一時的な失敗なら、ready のまま後で試す。時間切れは、待つ間ほかの run の処理も止まるので、繰り返さない
         if (failures <= this.cfg.maxRetries && !(e instanceof GitTimeoutError)) {
@@ -517,6 +544,48 @@ export class Orchestrator {
       this.settleClosed(state);
       await this.launch(issue, state, existing ? "resume" : "new");
     }
+  }
+
+  /**
+   * 指示書にする本文を、`ai:ready` を付けた人が見たものとみなせるか。
+   * issue の作者は、権限が無くても本文を編集できる。確かめられなければ決めつけず、次の tick でやり直す。
+   */
+  private async checkBody(issue: Issue, text: string): Promise<"ok" | "edited" | "retry"> {
+    try {
+      const { body, editedAt, labeledAt } = await this.d.tracker.readBody(issue.id, this.cfg.labels.ready);
+      if (parseSpecLine(body) !== null || issueSpecText(body) !== text) return "retry"; // 読んだ後に変わった
+      if (editedAt === null) return "ok";
+      // 時刻は秒単位なので、同じならどちらが先か分からない
+      return labeledAt !== null && Date.parse(editedAt) < Date.parse(labeledAt) ? "ok" : "edited";
+    } catch (e) {
+      this.log("error", "failed to check issue body; will try again", { issue: issue.number, error: (e as Error).message });
+      return "retry";
+    }
+  }
+
+  /** 本文を、作業ブランチの指示書としてコミットして push する。途中で落ちてもやり直せるよう、HEAD の内容で判断する。 */
+  private async commitIssueSpec(issueNumber: number, branch: string, next: string, previous: string | undefined): Promise<void> {
+    const { git } = this.d;
+    const wd = workDir(this.cfg.runsRoot, runIdFor({ number: issueNumber }));
+    const path = issueSpecPath(issueNumber);
+    const parts = path.split("/");
+    const link = parts.map((_, i) => parts.slice(0, i + 1).join("/")).find((p) => lstatSync(join(wd, p), { throwIfNoEntry: false })?.isSymbolicLink());
+    if (link) throw new CannotStartError(`本文を書く場所（\`${path}\`）の \`${link}\` がシンボリックリンクです。`);
+    const file = await git.readFile(wd, path);
+    const text = mergeIssueSpec({ file, previous, next, issueNumber });
+    if (text === null) {
+      throw new CannotStartError(
+        `ブランチ \`${branch}\` の \`${path}\` には、issue の本文から作ったものではない変更があります。上書きすると失われるので、どちらを使うかを決めてください。\n` +
+          `- ファイルを使う: 本文に \`spec: ${path}\` の行を書く\n` +
+          `- 本文を使う: 要る内容を本文に写し、ブランチ \`${branch}\` からファイルを消す\n` +
+          `その後、\`${this.cfg.labels.ready}\` を付け直してください。`,
+      );
+    }
+    if (text === file) return;
+    mkdirSync(dirname(join(wd, path)), { recursive: true });
+    writeFileSync(join(wd, path), text);
+    await git.commit(wd, `docs(spec): use the body of issue #${issueNumber}`, [path]);
+    await git.push(wd, branch);
   }
 
   /**

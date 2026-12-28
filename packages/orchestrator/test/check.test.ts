@@ -15,8 +15,13 @@ const ALL = Object.values(Labels.parse({}));
 const TOKEN = "dummy-token";
 
 /** issue とラベルの一覧だけに答える GitHub。GET 以外は受け付けない */
-const github = (labels = ALL, status = 200) =>
+const github = (labels = ALL, status = 200, graphql = true) =>
   (async (url: string | URL, init?: RequestInit) => {
+    const { pathname } = new URL(url);
+    if (pathname === "/graphql") {
+      assert.doesNotMatch(String(init?.body), /mutation/, "変更しない");
+      return Response.json(graphql ? { data: { repository: { id: "x" } } } : { errors: [{ message: "Resource not accessible" }] });
+    }
     assert.equal(init?.method, "GET", "変更しない");
     if (status !== 200) return new Response("Bad credentials", { status });
     return Response.json(new URL(url).pathname.endsWith("/labels") ? labels.map((name) => ({ name })) : []);
@@ -63,6 +68,14 @@ describe("起動前の点検", { concurrency: true }, () => {
       assert.doesNotMatch(formatChecks(checks), new RegExp(TOKEN));
       assert.equal(of(checks, "ラベル").length, 0, "同じ原因を 2 度出さない");
     }
+  });
+
+  it("issue の本文: GraphQL で読めなければ注意。spec: の行がある issue は動くので、NG にしない", async () => {
+    const checks = await run(base().config, { fetch: github(ALL, 200, false) });
+    const [c] = of(checks, "issue の本文");
+    assert.equal(c!.level, "warn");
+    assert.match(c!.detail, /spec:.*Resource not accessible/s);
+    assert.ok(checks.every((x) => x.level !== "ng"));
   });
 
   it("GitHub の PR: ブランチか PR を読めなければ NG", async () => {
@@ -148,7 +161,7 @@ describe("起動前の点検", { concurrency: true }, () => {
   it("実プロセス: main.ts --check は点検だけで終わり、NG があれば 1", async () => {
     const { config, root } = base();
     const server = createServer((req, res) => {
-      res.setHeader("Content-Type", "application/json").end(JSON.stringify(req.url!.includes("/labels") ? ALL.map((name) => ({ name })) : []));
+      res.setHeader("Content-Type", "application/json").end(JSON.stringify(req.url === "/graphql" ? { data: { repository: { id: "x" } } } : req.url!.includes("/labels") ? ALL.map((name) => ({ name })) : []));
     });
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
     const path = join(root, "config.json");

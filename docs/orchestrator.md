@@ -15,7 +15,7 @@ GITHUB_TOKEN=... snpa start <config.json>
 
 | 権限 | レベル | 使うところ |
 |---|---|---|
-| Issues | Read and write | issue とラベルの一覧、ラベルの付け外し、付いた時刻、コメント |
+| Issues | Read and write | issue とラベルの一覧、ラベルの付け外し、付いた時刻、コメント、本文と編集時刻（GraphQL） |
 | Pull requests | Read and write | Draft PR の検索と作成、本文の変更 |
 | Contents | Read-only | PR の作成。無いと 422 `not all refs are readable` で失敗する |
 | Metadata | Read-only | 自動で付く |
@@ -34,6 +34,7 @@ GITHUB_TOKEN=... snpa start --check <config.json>
 | 起動のしかた | Volta などの shim を経由していない（`packages/common/src/shim.ts`）。経由していれば、代わりに使うコマンドを示す。経由していなければ項目を出さない | 常に注意に留める。`ps` が使えないなどで見分けられなければ、何も出さない |
 | GitHub の issue | `GITHUB_TOKEN` で `labels.ready` の付いた issue の一覧を読める | 書き込みの権限（変更せずに確かめる方法が無い） |
 | GitHub の PR | `GITHUB_TOKEN` で `baseBranch` と PR の一覧を読める | 書き込みの権限。公開リポジトリは権限が無くても読めるので、不足を見つけられない |
+| issue の本文 | GraphQL でリポジトリを読める。本文を指示書にするときに使う | 読めなくても、`spec:` の行がある issue は動くので、注意に留める |
 | ラベル | `labels.*` がリポジトリにある。`labels.ready` が無い、または大文字と小文字が違えば NG（GitHub は区別しないが、オーケストレーターは区別する） | `labels.ready` 以外が無いときは注意。付けるときに GitHub が作る |
 | cloneUrl | 認証情報が埋め込まれていない。読めて、`baseBranch` がある | |
 | push | 空のコミットを新しいブランチに `git push --dry-run` できる | ブランチの保護などの規則 |
@@ -46,7 +47,7 @@ GITHUB_TOKEN=... snpa start --check <config.json>
 - run は clone の中で sandbox CLI を動かすので、`sandbox.cli` の相対パスは見つからない。点検では `runsRoot` に作った一時ディレクトリで動かし、これを見つける
 
 ## Issue の書き方（人の入力）
-- 本文に `spec: <指示書のパス>` の行（`parseSpecPath`）。リポジトリ内の相対パスに限る。絶対パス、`..` でリポジトリの外に出るもの、`.git` 配下は needs-human（`isSafeSpecPath`）。読み書きの直前にも、シンボリックリンク（リンク切れを含む）経由で外を指していないかを realpath で確認する（`resolveSpecFile`）。外を指していれば提案 AI に渡さず、回答も反映しない（回答を却下する）
+- 本文に `spec: <指示書のパス>` の行（`parseSpecLine`）。無ければ、本文を指示書にする（[issue-spec.md](issue-spec.md)）。パスはリポジトリ内の相対パスに限る。絶対パス、`..` でリポジトリの外に出るもの、`.git` 配下は needs-human（`isSafeSpecPath`）。読み書きの直前にも、シンボリックリンク（リンク切れを含む）経由で外を指していないかを realpath で確認する（`resolveSpecFile`）。外を指していれば提案 AI に渡さず、回答も反映しない（回答を却下する）
 - ラベル `stack:<名前>`（無ければ `config.defaultStack`）
 - `blocked by #N`（N が open の間は着手しない。N を取得できないとき（番号の間違い、API の障害）も着手せず、次の tick で確かめ直す。`parseDependencies`）
 - 着手させるときに `ai:ready` を付ける
@@ -113,6 +114,7 @@ stateDiagram-v2
 | `needsClean` | 起動した後、まだ片付けていない。issue が閉じて `clean` が成功したら `false` に戻す |
 | `pendingLabel` | issue にまだ反映できていない状態ラベル。`label: null` は「すべて外す」 |
 | `pendingComment` | issue にまだ投稿できていない完了のコメント |
+| `issueSpec` | 指示書としてコミットした issue の本文（[issue-spec.md](issue-spec.md)）。`spec:` の行で指定した run には無い |
 | `issueTitle` | 着手したときの issue の題名（下記「issue の書き換え」） |
 | `branch`, `baseSha`, `specPath`, `stack`, `issueId`, `issueNumber` | |
 
@@ -123,10 +125,11 @@ issue の作者は、いつでも題名と本文を書き換えられる。起�
 |---|---|---|
 | 題名（AI への入力、コミット、PR に入る） | 着手（`issueTitle`） | 再試行、再起動後の復旧、回答後の再開には影響しない |
 | `spec:` のパスとスタック | 着手（`specPath`、`stack`） | 同上 |
+| 指示書にする本文（`spec:` の行が無いとき） | `ai:ready` を付けたとき。着手のときにコミットする | 付けてから着手するまでに編集されていたら、着手せずに止める。着手の後は同上 |
 | `blocked by #N` | 着手 | 見ない |
 
 - 着手し直すのは、人が `ai:ready` を付け直したときだけ。そのときは、すべて読み直す
-- `ai:ready` を付けてから着手するまでの書き換えは、そのまま使われる。空きが無ければ、待つ時間は長くなる。**`ai:ready` を付ける人が、内容に責任を持つ**。`spec:` で指せるのはリポジトリ内のファイルだけなので、issue だけでは指示書の中身を変えられない
+- 指示書にする本文を除き、`ai:ready` を付けてから着手するまでの書き換えは、そのまま使われる。空きが無ければ、待つ時間は長くなる。**`ai:ready` を付ける人が、内容に責任を持つ**。`spec:` で指せるのはリポジトリ内のファイルだけなので、書き換えても、リポジトリに無い指示は渡せない
 - run を起こせるのは、`ai:ready` を付けられる人。GitHub では、リポジトリの triage 以上の権限が要る。issue テンプレートの `labels` に `ai:ready` を書くと、権限の無い人の issue にも付くので、書いてはいけない
 
 ### `state.json` を読めないとき
@@ -143,9 +146,9 @@ JSON の破損・スキーマ不一致・読み取り失敗は「state なし」
 
 ## 着手（dispatchReady）
 1. `running` / 再試行待ちにある run、`ai:blocked` 併記の issue は除外。GitHub の一覧は反映が数秒遅れるので（実測で 3〜6 秒）、`getIssue` で取り直し、閉じているか `ai:ready` がもう無ければ着手しない。取得に失敗した issue は次の tick でやり直す
-2. 事前点検（規則だけ。下記「事前点検の範囲」）: spec 行・stack が無い、または spec パスが不正（上記）なら `needs_human` の停止。`blocked by #N` が open か、取得できなければスキップ（ラベルは ready のまま。ほかの issue の着手は続ける）
+2. 事前点検（規則だけ。下記「事前点検の範囲」）: stack が無い、`spec:` の行かパスが不正（上記）、`spec:` の行が無く本文も空、のどれかなら `needs_human` の停止。`blocked by #N` が open か、取得できなければスキップ（ラベルは ready のまま。ほかの issue の着手は続ける）。本文を指示書にするなら、続けて `ai:ready` の後に編集されていないかを確かめる
 3. `GitOps.prepareWorkspace`: clone → fetch → 作業ブランチをリモートから再利用 or base から作って push
-4. 既存 state があれば（= 人が付け直した。読めない場合は 3 の前に needs-human）`syncBranch` で人の push を取り込み、`retries`・`round`・`loopStart` を 0 に戻して **resume**。無ければ `branch_created` を記録して **new**。未解決の停止があれば `restarted` で閉じる
+4. 既存 state があれば（= 人が付け直した。読めない場合は 3 の前に needs-human）`syncBranch` で人の push を取り込み、`retries`・`round`・`loopStart` を 0 に戻して **resume**。無ければ `branch_created` を記録して **new**。本文を指示書にするなら、ここでコミットして push する。未解決の停止があれば `restarted` で閉じる
 5. `prepareRun` で state を用意し、1 回で保存する。続けて `launch` がラベルを `ai:running` にし、`RunRequest` を組み立てて `ProcessRunner.start`。ラベルの更新に失敗しても起動する
 
 ### 事前点検の範囲
@@ -154,7 +157,7 @@ JSON の破損・スキーマ不一致・読み取り失敗は「state なし」
 ```mermaid
 flowchart LR
   R(["ai:ready"]) --> P{"事前点検<br/>（規則）"}
-  P -- "spec 行・stack が無い<br/>spec パスが不正" --> H(["needs_human の停止"])
+  P -- "stack が無い<br/>spec の行かパスが不正<br/>本文が空" --> H(["needs_human の停止"])
   P -- "依存する issue が open<br/>または取得できない" --> W(["着手せずに待つ"])
   P -- OK --> S["sandbox を起動<br/>コンテナの準備、既存のテストの確認"]
   S --> A{"spec_analysis<br/>（AI）"}
@@ -164,7 +167,7 @@ flowchart LR
 
 | 例 | 見つけるところ |
 |---|---|
-| 本文に `spec:` の行が無い | 事前点検 |
+| 本文が空、または `spec:` の後が空 | 事前点検 |
 | `spec: ../other/spec.md` | 事前点検 |
 | `spec:` のファイルがリポジトリに無い、空 | sandbox の起動直後（`SPEC_INVALID`） |
 | 「大きいファイルは拒否する」とあるが、上限が書かれていない | `spec_analysis` |
@@ -268,7 +271,7 @@ flowchart TD
 | 承認待ちのまま issue を閉じて 14 日たった | 停止を `issue_closed` で閉じ、`ai:blocked` を外してから消す |
 | `abort` した、または PR のレビュー待ち（issue は open） | 残す |
 | 閉じて 10 日で開き直し、また閉じた | 閉じ直した時刻から 14 日残す |
-| `spec:` 行が無くて着手前に止まった（`state.json` が無い） | 閉じて 14 日たったら消す |
+| `spec:` の行の誤りなどで着手前に止まった（`state.json` が無い） | 閉じて 14 日たったら消す |
 
 - 閉じた時刻は GitHub の `closed_at` を使う。取得できなければ消さない
 - 開いている issue は、今閉じても保持期間の分は残る。それまでは確かめ直さず、API の呼び出しを増やさない（再起動すると 1 回ずつ確かめ直す）

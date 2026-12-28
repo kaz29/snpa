@@ -118,7 +118,7 @@ describe("e2e: 停止と回答（stops / replies / receipts）", { concurrency: 
 
   it("着手処理中の停止は abort のみ。同じ理由では停止もコメントも増えない", T, async () => {
     const s = setup();
-    s.tracker.add({ number: 4, title: "[ok]", body: "説明だけ", labels: ["ai:ready"] });
+    s.tracker.add({ number: 4, title: "[ok]", body: "spec: ", labels: ["ai:ready"] });
     s.tracker.failNext("setLabels", 2); // 1 回目の停止と、その後のやり直しが失敗する
     await s.orch.tick();
     await s.orch.tick();
@@ -148,7 +148,7 @@ describe("e2e: 停止と回答（stops / replies / receipts）", { concurrency: 
 
   it("着手処理中の停止は、直して ai:ready を付け直すと restarted で閉じて始まる", T, async () => {
     const s = setup();
-    s.tracker.add({ number: 5, title: "[ok]", body: "説明だけ", labels: ["ai:ready"] });
+    s.tracker.add({ number: 5, title: "[ok]", body: "spec: ", labels: ["ai:ready"] });
     await settle(s.orch);
     s.tracker.issues.get("5")!.body = body;
     s.tracker.humanLabels("5", "ai:ready");
@@ -411,7 +411,7 @@ describe("e2e: 停止と回答（stops / replies / receipts）", { concurrency: 
   it("閉じた issue の停止は、回答が無くても再起動後の最初の tick で閉じる（state が無い停止も含む）", T, async () => {
     const s = setup();
     await stopped(s, 28, "loop");
-    s.tracker.add({ number: 29, title: "[ok]", body: "説明だけ", labels: ["ai:ready"] });
+    s.tracker.add({ number: 29, title: "[ok]", body: "spec: ", labels: ["ai:ready"] });
     await settle(s.orch);
     for (const id of ["28", "29"]) s.tracker.issues.get(id)!.state = "closed";
     await settle(s.orch);
@@ -575,7 +575,7 @@ describe("e2e: 停止と回答（stops / replies / receipts）", { concurrency: 
 
   it("着手処理中の停止を書いた直後に落ちても、再起動後にラベルを反映し、停止を増やさない", T, async () => {
     const s = setup();
-    s.tracker.add({ number: 47, title: "[ok]", body: "説明だけ", labels: ["ai:ready"] });
+    s.tracker.add({ number: 47, title: "[ok]", body: "spec: ", labels: ["ai:ready"] });
     s.tracker.failNext("setLabels", 1);
     await s.orch.tick();
     assert.deepEqual(s.tracker.labelsOf("47"), ["ai:ready"]);
@@ -588,7 +588,7 @@ describe("e2e: 停止と回答（stops / replies / receipts）", { concurrency: 
     const s = setup();
     await stopped(s, 48, "loop");
     writeStop(dirOf(s, 48), { runId: "issue-48", createdAt: new Date().toISOString(), kind: "failed", message: "2 件目", allowedActions: ["resume", "abort"] });
-    s.tracker.add({ number: 49, title: "[ok]", body: "説明だけ", labels: ["ai:ready"] });
+    s.tracker.add({ number: 49, title: "[ok]", body: "spec: ", labels: ["ai:ready"] });
     await settle(s.orch);
     const id = reply(s, 49, { action: "abort" });
     writeReceipt(dirOf(s, 49), { replyId: id, stopId: "001", processedAt: new Date().toISOString(), result: "accepted" });

@@ -51,7 +51,9 @@ snpa start --check config.json   # 起動せずに、設定と前提を点検す
 snpa start config.json
 ```
 
-issue の本文に `spec: <指示書のパス>` の行を書き、`ai:ready` ラベルを付けると着手する。
+issue の本文に指示を書き、`ai:ready` ラベルを付けると着手する。本文は、指示書 `docs/specs/issue-<番号>.md` として PR に入る。`ai:ready` の後に本文を直したら、付け直す。
+
+リポジトリにある指示書を使うなら、本文に `spec: <指示書のパス>` の行を書く。
 
 ### 止まった run に回答する
 質問や失敗で止まると、issue に `ai:blocked` などのラベルが付く。`snpa start` を動かしているマシンで回答する。`./runs` は、設定の `runsRoot` と同じ場所。

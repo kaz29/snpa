@@ -1,4 +1,4 @@
-import type { Comment, Issue, Tracker } from "../orchestrator/ports.js";
+import type { Comment, Issue, IssueBody, Tracker } from "../orchestrator/ports.js";
 
 interface GhIssue {
   number: number;
@@ -42,13 +42,16 @@ const RATE_LIMIT_MAX_MS = 60 * 60_000;
 /** GitHub Issues を Tracker として使うアダプタ（REST API）。 */
 export class GitHubTracker implements Tracker {
   private readonly base: string;
+  private readonly graphqlUrl: string;
   private readonly f: typeof fetch;
   private readonly now: () => number;
   /** rate limit のため、この時刻までは要求を送らない。送り続けると、制限が延びることがある */
   private limitedUntil = 0;
 
   constructor(private readonly o: GitHubOptions) {
-    this.base = `${(o.apiBase ?? "https://api.github.com").replace(/\/$/, "")}/repos/${o.owner}/${o.repo}`;
+    const api = (o.apiBase ?? "https://api.github.com").replace(/\/$/, "");
+    this.base = `${api}/repos/${o.owner}/${o.repo}`;
+    this.graphqlUrl = `${api.replace(/\/v3$/, "")}/graphql`; // GHES では、REST が /api/v3、GraphQL が /api/graphql
     this.f = o.fetch ?? fetch;
     this.now = o.now ?? Date.now;
   }
@@ -99,6 +102,37 @@ export class GitHubTracker implements Tracker {
       if (url && new URL(url).origin !== new URL(this.base).origin) throw new Error(`GitHub GET ${path} -> 想定外のページURL: ${url}`);
     }
     return out;
+  }
+
+  /** GraphQL は、失敗しても 200 で返し、errors に理由を入れる */
+  private async graphql<T>(selection: string, variables: Record<string, unknown> = {}, params = ""): Promise<T> {
+    const { owner, repo } = this.o;
+    const query = `query($owner:String!,$repo:String!${params}){repository(owner:$owner,name:$repo){${selection}}}`;
+    const res = await this.send("POST", this.graphqlUrl, { query, variables: { owner, repo, ...variables } });
+    const text = await res.text();
+    if (!res.ok) throw new Error(`GitHub GraphQL -> ${res.status} ${text}`);
+    const json = JSON.parse(text) as { data?: { repository?: T | null }; errors?: { message: string }[] };
+    if (json.errors?.length) throw new Error(`GitHub GraphQL -> ${json.errors.map((e) => e.message).join("; ")}`);
+    if (!json.data?.repository) throw new Error("GitHub GraphQL -> リポジトリを読めません");
+    return json.data.repository;
+  }
+
+  /** GraphQL を使えるか試す。使えなければ例外。 */
+  async readGraphql(): Promise<void> {
+    await this.graphql("id");
+  }
+
+  /** 本文の編集時刻は REST では取れない。時刻だけを別に読むと、間に編集されたことに気づけないので、まとめて読む。 */
+  async readBody(id: string, label: string): Promise<IssueBody> {
+    type Labeled = { createdAt: string; label: { name: string } | null };
+    const { issue } = await this.graphql<{ issue: { body: string; lastEditedAt: string | null; timelineItems: { nodes: Labeled[] } } | null }>(
+      "issue(number:$number){body lastEditedAt timelineItems(last:100,itemTypes:[LABELED_EVENT]){nodes{... on LabeledEvent{createdAt label{name}}}}}",
+      { number: Number(id) },
+      ",$number:Int!",
+    );
+    if (!issue) throw new Error(`GitHub GraphQL -> issue #${id} を読めません`);
+    const labeled = issue.timelineItems.nodes.filter((e) => e.label?.name === label).at(-1);
+    return { body: issue.body, editedAt: issue.lastEditedAt, labeledAt: labeled?.createdAt ?? null };
   }
 
   private toIssue(i: GhIssue): Issue {

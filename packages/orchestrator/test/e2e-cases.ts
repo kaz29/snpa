@@ -194,12 +194,36 @@ export const defineE2e = (target: E2eTarget) => describe(`orchestrator e2e（実
     assert.deepEqual(s.tracker.labelsOf("10"), ["ai:review"]);
   });
 
-  test("spec指定が無いissueは needs-human に回す", async (setup) => {
+  test("spec: の行が無い issue は、本文を指示書としてコミットして実装する（#154）", async (setup) => {
     const s = setup();
-    s.tracker.add({ number: 9, title: "[ok]", body: "説明だけ", labels: ["ai:ready"] });
+    s.tracker.add({ number: 9, title: "[ok]", body: "上限は 50 件。\r\n<!-- 記入の説明 -->\r\n", labels: ["ai:ready"] });
     await settle(s.orch);
-    assert.deepEqual(s.tracker.labelsOf("9"), ["ai:needs-human"]);
-    assert.match(lastStop(s, 9).message, /spec:/);
+    assert.deepEqual(s.tracker.labelsOf("9"), ["ai:review"]);
+    assert.equal(requestOf(s, 9).specPath, "docs/specs/issue-9.md");
+    assert.equal(s.remoteFile("ai/issue-9", "docs/specs/issue-9.md"), "上限は 50 件。\n");
+    assert.match(s.remoteFile("ai/issue-9", "impl/9.txt"), /implemented/);
+    assert.throws(() => s.remoteFile("main", "docs/specs/issue-9.md"));
+  });
+
+  test("本文を指示書にした run も、質問への回答を追記して再開する（#154）", async (setup) => {
+    const s = setup();
+    s.tracker.add({ number: 8, title: "[blocked]", body: "検索を作る。", labels: ["ai:ready"] });
+    await settle(s.orch);
+    assert.deepEqual(s.tracker.labelsOf("8"), ["ai:blocked"]);
+    reply(s, 8);
+    await settle(s.orch);
+    assert.deepEqual(s.tracker.labelsOf("8"), ["ai:review"]);
+    assert.match(s.remoteFile("ai/issue-8", "docs/specs/issue-8.md"), /^検索を作る。\n\n\n## 確定事項（Issue #8 /);
+  });
+
+  test("本文が空か、spec: の行を読めない issue は needs-human に回す", async (setup) => {
+    const s = setup();
+    s.tracker.add({ number: 5, title: "[ok]", body: "<!-- 記入の説明 -->\n", labels: ["ai:ready"] });
+    s.tracker.add({ number: 6, title: "[ok]", body: "説明\nspec: docs/spec/x y.md\n", labels: ["ai:ready"] });
+    await settle(s.orch);
+    for (const n of [5, 6]) assert.deepEqual(s.tracker.labelsOf(String(n)), ["ai:needs-human"]);
+    assert.match(lastStop(s, 5).message, /本文が空/);
+    assert.match(lastStop(s, 6).message, /spec:/);
   });
 
   test("spec がリポジトリの外を指す issue は needs-human に回し、外のファイルに触れない（K9）", async (setup) => {
@@ -252,7 +276,7 @@ export const defineE2e = (target: E2eTarget) => describe(`orchestrator e2e（実
     const s = setup();
     s.tracker.add({ number: 14, title: "[loop]", body, labels: ["ai:ready"] });
     s.tracker.add({ number: 15, title: "[ok]", body, labels: ["ai:ready"] });
-    s.tracker.add({ number: 16, title: "[ok]", body: "spec なし", labels: ["ai:ready"] });
+    s.tracker.add({ number: 16, title: "[ok]", body: "spec:", labels: ["ai:ready"] });
     for (const id of ["14", "15", "16"]) s.tracker.freezeInList(id);
     await settle(s.orch);
     await settle(s.orch);

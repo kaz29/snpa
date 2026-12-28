@@ -102,20 +102,20 @@ export class ImplLoop {
         continue;
       }
       await this.o.onImplemented();
-      const review = await ctx.phase("review", () => this.review(loop, loop === 1 && !hadImpl && tests.checks.every((c) => c.ok)));
+      const review = await ctx.phase("review", () => this.review(loop, loop === 1 && !hadImpl && tests.passed));
       if (review.blockers.length > 0) return blocked(review.blockers);
       if (review.approved) return { state: "approved", review: this.previous! };
     }
     return { state: "loop_exceeded" };
   }
 
-  private async testImpl(loop: number): Promise<{ blockers: Blocker[]; checks: Check[] }> {
+  private async testImpl(loop: number): Promise<{ blockers: Blocker[]; passed: boolean; checks: Check[] }> {
     const { summary, blockers } = await this.ask("test_impl", ImplResult, { loop, ...this.commands(), previousFindings: this.previous?.findings });
-    await this.stage();
+    const reverted = await this.stage();
     // 実装の前なので、失敗するのが普通。合否は問わない
     const checks = blockers.length > 0 ? [] : await this.check(loop, ["test"]);
     await this.commit(loop, "test_impl", summary);
-    return { blockers, checks };
+    return { blockers, passed: checks.every((c) => c.ok), checks: [...reverted, ...checks] };
   }
 
   private async prodImpl(loop: number, before: Check[]): Promise<{ blockers: Blocker[]; checks: Check[] }> {
@@ -128,9 +128,9 @@ export class ImplLoop {
       const result = await this.ask("prod_impl", ImplResult, { loop, ...this.commands(), previousFindings: this.previous?.findings, checks });
       summaries.push(result.summary.trim());
       blockers = result.blockers;
-      await this.stage();
+      const reverted = await this.stage();
       if (blockers.length > 0) break;
-      checks = await this.check(loop, stack.lint ? ["test", "lint"] : ["test"]);
+      checks = [...reverted, ...(await this.check(loop, stack.lint ? ["test", "lint"] : ["test"]))];
       if (checks.every((c) => c.ok)) break;
     }
     if (blockers.length === 0 && checks.some((c) => !c.ok)) summaries.push("（テストか lint が通らないままのコミット）");
@@ -184,8 +184,8 @@ export class ImplLoop {
       suggestion: "失敗の原因を調べて直す",
     };
     // 前の指摘は、直ったかをまだ確かめていないので残す
-    const rest = (this.previous?.findings ?? []).filter((f) => f.file !== "");
-    this.keep({ loop, summary, findings: [finding, ...rest] });
+    const { findings = [], checksFailed } = this.previous ?? {};
+    this.keep({ loop, summary, findings: [finding, ...(checksFailed ? findings.slice(1) : findings)], checksFailed: true });
     ctx.update({ lastReview: toReview(summary, [finding]) });
   }
 
@@ -213,11 +213,16 @@ export class ImplLoop {
     });
   }
 
-  /** 残ったプロセスを止めてから、今の内容をコミットの対象にする。 */
-  private async stage(): Promise<void> {
+  /** 残ったプロセスを止めてから、今の内容をコミットの対象にする。使えない設定を戻したら、AI に直させるための失敗を返す。 */
+  private async stage(): Promise<Check[]> {
     await this.o.sandbox.restart();
     const reverted = await this.o.tree.stage(this.o.protect);
     if (reverted.length > 0) this.o.warn(`変えられないファイル（指示書か CI の定義）を元に戻しました: ${reverted.join(", ")}`);
+    const filters = await this.o.tree.revertFilters();
+    if (filters.length === 0) return [];
+    this.o.warn(`filter を使う .gitattributes を元に戻しました: ${filters.join(", ")}`);
+    const output = `次のファイルへの変更は、元に戻しました: ${filters.join(", ")}\nこのリポジトリでは、Git LFS などの filter を使えません。filter を使わない方法にしてください`;
+    return [{ command: ".gitattributes の確認", ok: false, exitCode: null, note: "filter は使えません", output }];
   }
 
   /** stage した内容でコマンドを実行する。コマンドが作ったものや書き換えは捨てる。 */

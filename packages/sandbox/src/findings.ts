@@ -18,7 +18,13 @@ export const Finding = z.object({
 export type Finding = z.infer<typeof Finding>;
 
 /** 最新の指摘。次のループと、再開した run に渡す */
-export const Findings = z.object({ loop: z.number().int(), summary: z.string(), findings: z.array(Finding) });
+export const Findings = z.object({
+  loop: z.number().int(),
+  summary: z.string(),
+  findings: z.array(Finding),
+  /** 先頭の指摘が、レビューではなく CLI が書いた「テストか lint が通らない」の記録か */
+  checksFailed: z.boolean().optional(),
+});
 export type Findings = z.infer<typeof Findings>;
 
 /** 承認された HEAD と、そのレビュー。push や PR の作成に失敗した後、実装をやり直さずに続けるために残す */

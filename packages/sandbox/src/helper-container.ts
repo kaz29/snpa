@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { dockerOk } from "./docker.js";
 import { RunFailure } from "./flow.js";
 import { ensureImage } from "./image.js";
+import { HELPER_LIMITS, limitArgs } from "./limits.js";
 
 /** 中継と出口を動かすイメージ。スタックのイメージには Node.js があるとは限らず、中身も信用しない */
 export const HELPER_IMAGE = "node:22.24.0-alpine";
@@ -43,7 +44,7 @@ export async function startHelper(opts: Helper): Promise<() => void> {
   // 途中で docker コマンドだけを止めると、後からコンテナができて残るので、signal は渡さない
   await dockerOk(`${what}コンテナの作成`, [
     "create", "-i", "--init", "--name", name, "--network", EXTERNAL, ...opts.labels,
-    "--user", "65534:65534", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+    "--user", "65534:65534", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", ...limitArgs(HELPER_LIMITS),
     "--entrypoint", "node", HELPER_IMAGE, "--input-type=module", "-e", opts.source,
   ]);
   await dockerOk(`${what}コンテナのネットワークへの接続`, ["network", "connect", "--alias", opts.alias, network, name]);

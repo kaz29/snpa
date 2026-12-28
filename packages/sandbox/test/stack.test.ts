@@ -32,6 +32,9 @@ const cliIn = (home: string, ...args: string[]) => {
 const EMPTY_HOME = mkdtempSync(join(tmpdir(), "home-"));
 const cli = (...args: string[]) => cliIn(EMPTY_HOME, ...args);
 
+/** サービスの上限の既定値 */
+const SERVICE = { memory: "2g", pids: 512 };
+
 describe("loadStack", () => {
   it("同梱のスタックはすべて正しい", () => {
     const sources = listStacks(BUNDLED_STACKS_DIR);
@@ -47,7 +50,7 @@ describe("loadStack", () => {
     assert.deepEqual(loadStack(dir, "a"), {
       ok: true,
       source: { name: "a", dir: join(dir, "a"), origin: "user", overrides: false },
-      stack: { image: "node:22", test: "pnpm test", setup: [], depDirs: [], lockfiles: [], allowHosts: [], env: {}, services: {}, prompts: {}, reviewPoints: [] },
+      stack: { image: "node:22", test: "pnpm test", setup: [], depDirs: [], lockfiles: [], allowHosts: [], env: {}, limits: { memory: "4g", pids: 2048 }, services: {}, prompts: {}, reviewPoints: [] },
       files: {},
       origins: { image: "own", test: "own" },
     });
@@ -78,6 +81,10 @@ describe("loadStack", () => {
     ["extends なしでサービスが null", `${MINIMAL}services: { db: null }\n`, /^services\.db: /],
     ...["DB", "1db", "my_db", "a.b", "db-", "x".repeat(64)].map((n) => [`サービス名が ${n}`, `${MINIMAL}services: { ${n}: { image: x, ready: x } }\n`, /^services\..+: サービス名は/] as const),
     ...["localhost", "claude-proxy", "egress-proxy"].map((n) => [`サービス名が ${n}`, `${MINIMAL}services: { ${n}: { image: x, ready: x } }\n`, /^services\..+: この名前は CLI が使う/] as const),
+    ...["4", "4gb", "0g", "1.5g", "-1g", "32m", "4 g"].map((m) => [`limits.memory が ${m}`, `${MINIMAL}limits: { memory: "${m}" }\n`, /^limits\.memory: /] as const),
+    ...["0", "-1", "1.5", "10", '"many"'].map((n) => [`limits.pids が ${n}`, `${MINIMAL}limits: { pids: ${n} }\n`, /^limits\.pids: /] as const),
+    ["limits の知らない項目", `${MINIMAL}limits: { cpus: 2 }\n`, /^limits: .*cpus/],
+    ["サービスの limits", `${MINIMAL}services: { db: { image: x, ready: x, limits: { memory: 1 } } }\n`, /^services\.db\.limits\.memory: /],
     ["参照先のファイルが無い", `${MINIMAL}prompts: { review: r.md }\nconventions: c.md\n`, /prompts\.review: ファイルがありません.*\nconventions: ファイルがありません/],
   ] as const) {
     it(`不正: ${name}`, () => assert.match(errorsOf(stacks({ a: yaml })), expected));
@@ -86,7 +93,18 @@ describe("loadStack", () => {
   it("services: env は省略でき、名前は 63 文字まで使える", () => {
     const long = "x".repeat(63);
     const r = loadStack(stacks({ a: `${MINIMAL}services:\n  my-db2: { image: "mysql:8.4", ready: ping, env: { MYSQL_USER: test } }\n  ${long}: { image: x, ready: x }\n` }), "a");
-    assert.deepEqual(r.ok && r.stack.services, { "my-db2": { image: "mysql:8.4", ready: "ping", env: { MYSQL_USER: "test" } }, [long]: { image: "x", ready: "x", env: {} } });
+    assert.deepEqual(r.ok && r.stack.services, { "my-db2": { image: "mysql:8.4", ready: "ping", env: { MYSQL_USER: "test" }, limits: SERVICE }, [long]: { image: "x", ready: "x", env: {}, limits: SERVICE } });
+  });
+
+  it("limits: 省略した値は既定値になる", () => {
+    const limits = (yaml: string) => {
+      const r = loadStack(stacks({ a: MINIMAL + yaml }), "a");
+      assert.ok(r.ok);
+      return r.stack;
+    };
+    assert.deepEqual(limits("").limits, { memory: "4g", pids: 2048 });
+    assert.deepEqual(limits("limits: { memory: 12G }\n").limits, { memory: "12g", pids: 2048 });
+    assert.deepEqual(limits("services: { db: { image: x, ready: x, limits: { pids: 1000 } } }\n").services.db!.limits, { memory: "2g", pids: 1000 });
   });
 
   it("ディレクトリの外のファイルを、シンボリックリンクでも参照させない", () => {
@@ -178,9 +196,17 @@ describe("継承（extends）", () => {
     assert.deepEqual(stack.prompts, {});
   });
 
+  it("limits はキー単位で上書きし、null で既定値に戻る", () => {
+    const r = load(stacks({ a: "extends: node-pnpm\nlimits: { memory: 8g }\n" }));
+    assert.deepEqual(r.stack, { ...base, limits: { memory: "8g", pids: 2048 } });
+    const shown = formatStack(r).split("\n");
+    for (const line of ["limits:", "  memory: 8g # 利用者", "  pids: 2048 # 既定値"]) assert.ok(shown.includes(line), `${line}\n---\n${shown.join("\n")}`);
+    assert.deepEqual(load(stacks({ a: "extends: node-pnpm\nlimits: { memory: null, pids: 4096 }\n" })).stack.limits, { memory: "4g", pids: 4096 });
+  });
+
   it("services を足せる", () => {
     const r = load(stacks({ a: "extends: node-pnpm\nservices: { db: { image: x, ready: y } }\n" }));
-    assert.deepEqual(r.stack, { ...base, services: { db: { image: "x", ready: "y", env: {} } } });
+    assert.deepEqual(r.stack, { ...base, services: { db: { image: "x", ready: "y", env: {}, limits: SERVICE } } });
     assert.equal(r.origins["services.db"], "own");
   });
 
@@ -194,7 +220,7 @@ describe("継承（extends）", () => {
     };
     const r = resolveStack(source, { services: { db: { image: "postgres:16", ready: "p" }, redis: null } }, inherited);
     assert.ok(r.ok);
-    assert.deepEqual(r.stack.services, { db: { image: "postgres:16", ready: "p", env: {} }, mail: { image: "mail", ready: "m", env: {} } });
+    assert.deepEqual(r.stack.services, { db: { image: "postgres:16", ready: "p", env: {}, limits: SERVICE }, mail: { image: "mail", ready: "m", env: {}, limits: SERVICE } });
     assert.deepEqual([r.origins["services.db"], r.origins["services.redis"], r.origins["services.mail"]], ["own", "removed", "base"]);
     const shown = formatStack(r);
     assert.deepEqual(parse(shown), r.stack);

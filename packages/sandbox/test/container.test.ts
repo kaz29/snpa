@@ -294,6 +294,32 @@ describe("Sandbox（実際の Docker）", { skip: noDocker }, () => {
     });
   }
 
+  it("メモリとプロセス数に上限を付け、達したら失敗の説明に書く", async () => {
+    const p = prepare({ limits: { memory: "64m", pids: 64 } });
+    const s = await p.start();
+    try {
+      const limits = (name: string) => sh("docker", ["inspect", "--format", "{{.HostConfig.Memory}} {{.HostConfig.MemorySwap}} {{.HostConfig.PidsLimit}}", name]);
+      const mb = 1024 * 1024;
+      assert.equal(limits(s.name), `${64 * mb} ${64 * mb} 64`, "swap は使わせない");
+      for (const kind of ["proxy", "egress"]) assert.equal(limits(`snpa-${kind}-${p.key}`), `${256 * mb} ${256 * mb} 128`);
+
+      const eat = "tail -c 200000000 /dev/zero | tail -c 200000000 > /dev/null";
+      const oom = await s.exec(`set -o pipefail; ${eat}`);
+      assert.notEqual(oom.code, 0);
+      assert.match(oom.tail, /作業用コンテナがメモリの上限（64m）に達し.*limits\.memory/);
+      const fork = await s.exec("for i in $(seq 100); do sleep 5 > /dev/null 2>&1 & done; wait");
+      const raw = spawnSync("docker", ["exec", s.name, "/bin/cat", "/sys/fs/cgroup/pids.events"], { encoding: "utf8" });
+      assert.notEqual(fork.code, 0);
+      assert.match(fork.tail, /作業用コンテナがプロセス数の上限（64）に達し.*limits\.pids/, `${fork.tail}\n回数の読み取り: ${raw.status} ${raw.stdout}${raw.stderr}`);
+      await s.restart();
+      assert.doesNotMatch((await s.exec("echo ふつうの失敗; exit 1")).tail, /上限/, "前のコマンドで達したことは書かない");
+      const claude = await s.execFile(["/bin/sh", "-c", `set -o pipefail; ${eat}`], { input: "" });
+      assert.match(claude.tail, /メモリの上限/);
+    } finally {
+      await s.remove();
+    }
+  });
+
   it("setup が失敗したらコンテナを消し、次回やり直す", async () => {
     const p = prepare({ setup: ["echo boom; exit 3"] });
     for (let i = 0; i < 2; i++) {

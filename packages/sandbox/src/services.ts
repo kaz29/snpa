@@ -2,6 +2,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { docker, dockerOk } from "./docker.js";
 import { RunFailure } from "./flow.js";
 import { ensureImage } from "./image.js";
+import { limitArgs, memoryMessage } from "./limits.js";
 import type { Stack } from "./stack.js";
 
 /* テストに必要な DB など（docs/services.md） */
@@ -91,13 +92,13 @@ export class Services {
     return `snpa-svc-${this.o.key}-${name}`;
   }
 
-  private async startOne(name: string, { image, ready, env }: Service, signal: AbortSignal): Promise<void> {
+  private async startOne(name: string, { image, ready, env, limits }: Service, signal: AbortSignal): Promise<void> {
     const { network, labels, readyTimeoutMs = READY_TIMEOUT_MS } = this.o;
     const container = this.container(name);
     // 途中で docker コマンドだけを止めると、後からコンテナができて残るので、signal は渡さない
     await dockerOk(`サービス ${name} の起動`, [
       "run", "-d", "--name", container, "--network", network, "--network-alias", name, ...labels,
-      "--cap-drop", "ALL", ...CAPS.flatMap((c) => ["--cap-add", c]), "--security-opt", "no-new-privileges",
+      "--cap-drop", "ALL", ...CAPS.flatMap((c) => ["--cap-add", c]), "--security-opt", "no-new-privileges", ...limitArgs(limits),
       ...Object.entries(env).flatMap(([k, v]) => ["-e", `${k}=${v}`]),
       image,
     ]);
@@ -125,6 +126,8 @@ export class Services {
 
   private async failure(name: string, why: string): Promise<RunFailure> {
     const logs = await docker(["logs", "--tail", "20", this.container(name)], { signal: this.o.signal });
+    const oom = await docker(["inspect", "--format", "{{.State.OOMKilled}}", this.container(name)], { signal: this.o.signal });
+    if (oom.stdout === "true") why += `\n${memoryMessage(`サービス ${name} `, this.o.services[name]!.limits, `services.${name}.limits`)}`;
     return new RunFailure("SERVICE_FAILED", `サービス ${name}: ${why}\nログの末尾:\n${logs.tail}`, true);
   }
 }

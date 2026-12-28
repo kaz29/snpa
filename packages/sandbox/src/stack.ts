@@ -7,6 +7,7 @@ import { z } from "zod";
 import { AUTH_ENV } from "./auth.js";
 import { EGRESS_ALIAS, egressEnv } from "./egress.js";
 import { RunFailure } from "./flow.js";
+import { SERVICE_LIMITS, WORK_LIMITS, type Limits } from "./limits.js";
 import { PROXY_ALIAS } from "./proxy.js";
 
 /** 同梱のスタック（このリポジトリの stacks/）。対象リポジトリに置くと、コンテナ内の AI が自分の実行条件を書き換えられる */
@@ -38,6 +39,14 @@ const ServiceName = z
   .regex(/^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$/, "サービス名は、英小文字で始まり、英小文字、数字、`-` だけの 63 文字以内にしてください（末尾の `-` は不可）")
   .refine((n) => !["localhost", PROXY_ALIAS, EGRESS_ALIAS].includes(n), "この名前は CLI が使うので指定できません");
 
+/** コンテナの上限。小さすぎると何も動かないので、下限を付ける */
+const limitFields = {
+  memory: Text.toLowerCase().refine((m) => /^[1-9]\d*[mg]$/.test(m) && (m.endsWith("g") || Number.parseInt(m, 10) >= 64), "`8g` や `512m` のように、整数と単位（m か g）で、64m 以上にしてください"),
+  pids: z.number().int().min(64),
+};
+const limitsWith = ({ memory, pids }: Limits) =>
+  z.strictObject({ memory: limitFields.memory.default(memory), pids: limitFields.pids.default(pids) }).prefault({});
+
 /** テストに必要な DB など（docs/services.md）。継承では丸ごと置き換えるので、既定値を付けてよい */
 const Service = z.strictObject({
   image: Text,
@@ -45,6 +54,7 @@ const Service = z.strictObject({
   ready: Text,
   /** サービスのコンテナに渡す環境変数。使い捨ての値だけを書く */
   env: z.record(EnvName, z.string()).default({}),
+  limits: limitsWith(SERVICE_LIMITS),
 });
 
 /** stack.yaml の項目。既定値はここに付けない。付けると、継承するときに、省略した項目が継承元の値を消す */
@@ -63,6 +73,8 @@ const fields = {
   allowHosts: z.array(Host),
   /** コンテナ全体に渡す環境変数。秘密情報は書かない */
   env: z.record(EnvName, z.string()),
+  /** 作業用コンテナが使えるメモリとプロセス数の上限 */
+  limits: z.strictObject(limitFields).partial(),
   /** テストに必要な DB など。キーがホスト名になる */
   services: z.record(ServiceName, Service),
   /** フェーズごとのプロンプト（書いたスタックのディレクトリからの相対パス）。省略したフェーズは標準のものを使う */
@@ -81,6 +93,7 @@ export const Stack = z.strictObject({
   lockfiles: fields.lockfiles.default([]),
   allowHosts: fields.allowHosts.default([]),
   env: fields.env.default({}),
+  limits: limitsWith(WORK_LIMITS),
   services: fields.services.default({}),
   prompts: fields.prompts.default({}),
   conventions: fields.conventions.optional(),
@@ -94,6 +107,7 @@ const DerivedStack = z
     ...fields,
     lint: fields.lint.nullable(),
     env: z.record(EnvName, z.string().nullable()),
+    limits: z.strictObject({ memory: limitFields.memory.nullable(), pids: limitFields.pids.nullable() }).partial(),
     services: z.record(ServiceName, Service.nullable()),
     prompts: z.strictObject({
       spec_analysis: InnerPath.nullable(), test_impl: InnerPath.nullable(), prod_impl: InnerPath.nullable(), review: InnerPath.nullable(),
@@ -125,7 +139,7 @@ export interface LoadedStack {
   source: StackSource;
   /** 参照するファイルの絶対パス。継承すると、読む場所が項目ごとに違う */
   files: Partial<Record<FileKey, string>>;
-  /** 書かれていた項目が、どちらの定義のものか。`env`、`services`、`prompts` はキーごと（`env.CI`）。removed は null で外したもの。無ければ既定値 */
+  /** 書かれていた項目が、どちらの定義のものか。`env`、`limits`、`services`、`prompts` はキーごと（`env.CI`）。removed は null で外したもの。無ければ既定値 */
   origins: Record<string, "own" | "base" | "removed">;
 }
 
@@ -238,7 +252,7 @@ const issuesOf = (error: z.ZodError) => error.issues.map((i) => {
   return `${i.path.join(".") || "(全体)"}: ${message}`;
 });
 /** キー単位で上書きする項目。ほかは項目ごと置き換える。サービスの中までは重ねない（MySQL を PostgreSQL に替えたときに `MYSQL_…` が残る） */
-const isKeyed = (key: string) => key === "env" || key === "services" || key === "prompts";
+const isKeyed = (key: string) => key === "env" || key === "limits" || key === "services" || key === "prompts";
 
 /** 継承元に重ね、既定値を入れて検証し、参照しているファイルを確かめる（export はテスト用） */
 export function resolveStack(source: StackSource, own: unknown, base: Record<string, unknown> = {}): StackResult {

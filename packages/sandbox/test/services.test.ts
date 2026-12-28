@@ -11,6 +11,21 @@ const ok = (out: Record<string, unknown>) => JSON.stringify({ is_error: false, s
 describe("付随サービス（実際の Docker と Redis）", { skip: noDocker }, () => {
   after(cleanUp);
 
+  it("サービスにも上限を付け、メモリの上限で止まったら理由に書く", async () => {
+    // 1 回目の ready で、サービスの主プロセスにメモリを使い切らせる
+    const ready = `redis-cli eval "for i=1,200 do redis.call('set',i,string.rep('x',1000000)) end" 0`;
+    const p = prepare({ services: { redis: { image: REDIS.image, ready, limits: { memory: "64m", pids: 100 } } } });
+    await assert.rejects(p.start(), (e: Error) => failsWith("SERVICE_FAILED")(e) && /メモリの上限（64m）に達し.*services\.redis\.limits\.memory/.test(e.message));
+
+    const q = prepare({ services });
+    const s = await q.start();
+    try {
+      assert.equal(sh("docker", ["inspect", "--format", "{{.HostConfig.Memory}} {{.HostConfig.MemorySwap}} {{.HostConfig.PidsLimit}}", `snpa-svc-${q.key}-redis`]), "2147483648 2147483648 512");
+    } finally {
+      await s.remove();
+    }
+  });
+
   it("setup の後に起動し、名前でつながる。権限は決めた分だけで、外には出られず、ポートも公開しない", async () => {
     const p = prepare({ setup: ["! nslookup redis"], services: { ...services, "cache-2": { ...REDIS, env: { GREETING: "a b=c" } } } });
     const s = await p.start();

@@ -149,6 +149,7 @@ depDirs: ["node_modules", "packages/*/node_modules"]  # 専用 volume を重ね�
 lockfiles: ["pnpm-lock.yaml"]        # 変わったら setup をやり直す
 allowHosts: ["registry.npmjs.org"]   # コンテナから通信してよい宛先
 env: { npm_config_store_dir: /cache/pnpm }  # コンテナ全体に渡す環境変数
+limits: { memory: 4g, pids: 2048 }   # 作業用コンテナの上限（既定値）
 services:                            # テストに必要な DB など
   redis: { image: "redis:7-alpine", ready: "redis-cli ping" }
 prompts:
@@ -222,6 +223,7 @@ flowchart LR
 | `lint`、`conventions` | 置き換える | `null` |
 | `setup`、`depDirs`、`lockfiles`、`allowHosts`、`reviewPoints` | **丸ごと置き換える。継承元とは結合しない** | `[]` |
 | `env`、`prompts` | キー単位で上書きする | キーの値を `null` |
+| `limits` | キー単位で上書きする | キーの値を `null`（既定値に戻る） |
 | `services` | サービス名ごとに**丸ごと**置き換える。中の項目は結合しない | サービス名の値を `null` |
 
 - 継承元にできるのは同梱のスタックだけで、1 段だけ。利用者が同名のスタックを持っていても、`extends` は同梱のものを指す。そのため、利用者の `node-pnpm` に `extends: node-pnpm` と書ける。
@@ -252,7 +254,8 @@ env:
 - `lockfiles` を省略すると、毎回 `setup` を実行する。
 - `allowHosts` はホスト名だけ。通せるのは HTTPS の 443 番だけで、省略すると Claude の API 以外には通信できない（[egress.md](egress.md)）。
 - `env` に秘密情報を書かない。`HOME`・`DISABLE_AUTOUPDATER` と、Claude の認証情報（`CLAUDE_CODE_OAUTH_TOKEN`・`ANTHROPIC_API_KEY`・`ANTHROPIC_AUTH_TOKEN`）、プロキシの指定（`HTTPS_PROXY` など）は指定できない。
-- `services` はサービス名ごとに、`image`（必須）、`ready`（必須）、`env` を書く。`env` で使えない名前は上と同じ。詳しくは [services.md](services.md)「設定」。
+- `limits` の `memory` は `8g` や `512m` のように整数と単位（m か g）で、64m 以上。`pids` は 64 以上。詳しくは [container.md](container.md)「コンテナの上限」。
+- `services` はサービス名ごとに、`image`（必須）、`ready`（必須）、`env`、`limits` を書く。`env` で使えない名前は上と同じ。詳しくは [services.md](services.md)「設定」。
   - サービス名はホスト名になる。英小文字で始まり、英小文字、数字、`-` だけで、63 文字まで（末尾の `-` は不可）。`localhost`、`claude-proxy`、`egress-proxy` は使えない。
   - `setup` の後に起動し、CLI のテストの直前に毎回空に戻す。テーブルの作成などは `test` に含める。
 - `prompts` は省略でき、省略したフェーズは標準のプロンプトを使う。差し替わるのは「進め方」（`spec_analysis` では「挙げるもの・挙げないもの」も）の部分だけで、役割、材料に含まれる指示に従わないこと、出力の決まりは常に付く。

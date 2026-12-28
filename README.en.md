@@ -5,7 +5,9 @@
 
 # snpa
 
-[日本語](README.md) | English
+[![npm](https://img.shields.io/npm/v/%40snpa%2Fcli)](https://www.npmjs.com/package/@snpa/cli)
+
+[日本語](README.md) | English | [Release notes](https://github.com/kaz29/snpa/releases)
 
 **snpa** takes a spec file or a GitHub issue, has Claude implement it inside a Docker sandbox, and hands the result to you as a draft PR for review.
 

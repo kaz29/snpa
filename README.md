@@ -5,7 +5,9 @@
 
 # snpa
 
-日本語 | [English](README.en.md)
+[![npm](https://img.shields.io/npm/v/%40snpa%2Fcli)](https://www.npmjs.com/package/@snpa/cli)
+
+日本語 | [English](README.en.md) | [変更履歴](https://github.com/kaz29/snpa/releases)
 
 **snpa**（スナパ）は、指示書や GitHub Issues をもとに、Docker サンドボックスの中の Claude に実装させ、Draft PR にして人のレビューへ引き渡すツールです。
 

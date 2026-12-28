@@ -8,7 +8,7 @@ export GITHUB_TOKEN=...
 snpa start --check <config.json>   # 起動せずに、設定と前提を点検する
 snpa start <config.json>
 ```
-`snpa` は [packages/cli](../cli) のコマンド（`npm install -g snpa` で入る。公開前）。リポジトリの中では `node packages/cli/bin/snpa.mjs` で動く。設定の相対パスは、起動した場所から見る。トークンに必要な権限と、点検の内容は [docs/orchestrator.md](../../docs/orchestrator.md)「起動」。
+`snpa` は [packages/cli](../cli) のコマンド（`npm install -g @snpa/cli` で入る。公開前）。リポジトリの中では `node packages/cli/bin/snpa.mjs` で動く。設定の相対パスは、起動した場所から見る。トークンに必要な権限と、点検の内容は [docs/orchestrator.md](../../docs/orchestrator.md)「起動」。
 
 ## Issue の書き方
 - 本文に `spec: <指示書のパス>` の行

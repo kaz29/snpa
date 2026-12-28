@@ -22,7 +22,7 @@ try {
   }
   const prefix = join(dir, "global");
   run("npm", ["install", "--global", "--prefix", prefix, "--no-audit", "--no-fund", tgz], dir);
-  const entry = join(prefix, "lib/node_modules/snpa/dist/snpa.mjs");
+  const entry = join(prefix, "lib/node_modules/@snpa/cli/dist/snpa.mjs");
   code = spawnSync(command, args, { stdio: "inherit", env: { ...process.env, SNPA_CLI: entry } }).status ?? 1;
 } finally {
   rmSync(dir, { recursive: true, force: true });

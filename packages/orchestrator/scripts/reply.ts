@@ -4,7 +4,7 @@
  */
 import { userInfo } from "node:os";
 import { parseArgs } from "node:util";
-import { Reply, SCHEMA_VERSION, readReceipts, readReplies, readStops, writeReply, type StopEntry } from "@snpa/common";
+import { Reply, SCHEMA_VERSION, plainText, readReceipts, readReplies, readStops, writeReply, type StopEntry } from "@snpa/common";
 import { checkReply } from "../src/orchestrator/replies.js";
 import { listRunIds, runDir } from "../src/orchestrator/state.js";
 
@@ -20,8 +20,16 @@ resume のオプション:
 共通:
   --by <名前>                 回答者（既定: OS のユーザー名）`;
 
+/**
+ * 端末への出力は、エラーも含めてすべてここを通す（console を直接使わない）。
+ * 停止の内容や却下の理由だけでなく、記録を読めないときのエラーにも、AI の書いた文が入るため。
+ */
+function print(text: string, to: "log" | "error" = "log"): void {
+  console[to](plainText(text));
+}
+
 function fail(message: string): never {
-  console.error(message);
+  print(message, "error");
   process.exit(1);
 }
 
@@ -38,32 +46,32 @@ function show(runsRoot: string): void {
     const entry = openStop(dir);
     if (!entry) continue;
     found = true;
-    console.log(`== ${runId} / 停止 ${entry.stopId}`);
+    print(`== ${runId} / 停止 ${entry.stopId}`);
     if (!entry.stop.ok) {
-      console.log(`停止の記録を読めません: ${entry.stop.error}\n`);
+      print(`停止の記録を読めません: ${entry.stop.error}\n`);
       continue;
     }
     const { value: stop } = entry.stop;
-    console.log(`種類: ${stop.kind}（使える回答: ${stop.allowedActions.join(" / ")}）\n${stop.message}`);
+    print(`種類: ${stop.kind}（使える回答: ${stop.allowedActions.join(" / ")}）\n${stop.message}`);
     const proposals = new Map((entry.draft?.ok ? entry.draft.value.proposals : []).map((p) => [p.blockerId, p]));
     for (const b of stop.blockers) {
       const p = proposals.get(b.id);
-      console.log(`\n[${b.id}] ${b.question}`);
-      if (b.evidence) console.log(`  根拠: ${b.evidence}`);
-      if (b.impact) console.log(`  影響: ${b.impact}`);
-      for (const o of b.options) console.log(`  選択肢: ${o.label} — ${o.description}`);
-      if (p) console.log(`  回答案（推測を含みます）: ${p.answer || "（なし）"}${p.rationale ? `\n  理由: ${p.rationale}` : ""}`);
+      print(`\n[${b.id}] ${b.question}`);
+      if (b.evidence) print(`  根拠: ${b.evidence}`);
+      if (b.impact) print(`  影響: ${b.impact}`);
+      for (const o of b.options) print(`  選択肢: ${o.label} — ${o.description}`);
+      if (p) print(`  回答案（推測を含みます）: ${p.answer || "（なし）"}${p.rationale ? `\n  理由: ${p.rationale}` : ""}`);
     }
     // この停止への（停止を特定できないものも含む）最新の回答の状態
     const latest = readReplies(dir).filter((r) => r.stopId === entry.stopId || r.stopId === null).at(-1);
     if (latest) {
       const receipt = readReceipts(dir).find((r) => r.replyId === latest.replyId)?.receipt;
       const state = !receipt ? "未処理" : !receipt.ok ? "処理済み" : receipt.value.result === "rejected" ? `却下: ${receipt.value.reason}` : "適用済み";
-      console.log(`\n回答 ${latest.replyId}: ${state}`);
+      print(`\n回答 ${latest.replyId}: ${state}`);
     }
-    console.log("");
+    print("");
   }
-  if (!found) console.log("未解決の停止はありません");
+  if (!found) print("未解決の停止はありません");
 }
 
 let args;
@@ -84,7 +92,7 @@ try {
 const { values, positionals } = args;
 const [runsRoot, runId, action, ...extra] = positionals;
 if (values.help) {
-  console.log(USAGE);
+  print(USAGE);
   process.exit(0);
 }
 if (!runsRoot || extra.length) fail(USAGE);
@@ -126,4 +134,4 @@ if (!parsed.success) fail(`回答の形式が不正です: ${parsed.error.issues
 const problem = checkReply(entry.stop.value, parsed.data);
 if (problem) fail(problem);
 const { replyId } = writeReply(dir, input);
-console.log(`${runId}/replies/${replyId}.json を書きました（${action}）。次のポーリングで処理されます`);
+print(`${runId}/replies/${replyId}.json を書きました（${action}）。次のポーリングで処理されます`);

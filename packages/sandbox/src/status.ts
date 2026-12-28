@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { parseEventsJsonl, readStatus, type Blocker, type Phase, type RunEvent, type RunState, type Status } from "@snpa/common";
+import { parseEventsJsonl, plainText, readStatus, type Blocker, type Phase, type RunEvent, type RunState, type Status } from "@snpa/common";
 
 /* status.json の人向けの表示（docs/human-cli.md） */
 
@@ -47,10 +47,6 @@ const STATE: Record<RunState, string> = {
   blocked: "不明点があり、止まっています",
   cancelled: "中断されました",
 };
-
-/** 端末の表示を操作する制御文字と、文字の並びを入れ替える文字を取り除く。AI の書いた文が入るため。 */
-const plain = (text: string) =>
-  text.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, "");
 
 const indent = (text: string, width: number) => text.trim().replaceAll("\n", `\n${" ".repeat(width)}`);
 const pad2 = (n: number) => String(n).padStart(2, "0");
@@ -104,7 +100,7 @@ export function formatReport({ status: s, warnings }: RunReport, now = Date.now(
     lines.push("", `警告（${warnings.length} 件${hidden > 0 ? `。新しい ${MAX_WARNINGS} 件だけを表示` : ""}）`);
     lines.push(...warnings.slice(-MAX_WARNINGS).map((w) => `  - ${indent(w, 4)}`));
   }
-  return plain(lines.join("\n"));
+  return plainText(lines.join("\n"));
 }
 
 /** 実行中の表示。出さないイベントは null */
@@ -112,7 +108,7 @@ export function formatEvent(e: RunEvent): string | null {
   const text = eventText(e);
   if (text === null) return null;
   const d = new Date(e.ts);
-  return plain(`${[d.getHours(), d.getMinutes(), d.getSeconds()].map(pad2).join(":")}  ${indent(text, 10)}`);
+  return plainText(`${[d.getHours(), d.getMinutes(), d.getSeconds()].map(pad2).join(":")}  ${indent(text, 10)}`);
 }
 
 function eventText(e: RunEvent): string | null {
@@ -140,7 +136,7 @@ export function nextSteps({ state, branch, error }: Status, { specPath, outputDi
     failed: [error?.retryable ? `続きから動かすには、${again}` : `エラーの原因を直してから、${again}`, log],
     cancelled: [`続きから動かすには、${again}`],
   };
-  return plain(["次にすること", ...steps[state].map((s) => `  ${s}`)].join("\n"));
+  return plainText(["次にすること", ...steps[state].map((s) => `  ${s}`)].join("\n"));
 }
 
 export const shellQuote = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`);

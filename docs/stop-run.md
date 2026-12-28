@@ -3,7 +3,7 @@
 人が GitHub の操作だけで、実行中の run を 1 件だけ止める仕組みの設計（#130、D40）。
 停止と回答の仕組みは [human-loop.md](human-loop.md)、tick の処理順は [orchestrator.md](orchestrator.md)。
 
-> **状態**: 実装済み（`orchestrator.ts` の `stopRequested` / `stopByHuman`）。偽の GitHub で確認した。本物の GitHub では試していない。
+> **状態**: 実装済み（`orchestrator.ts` の `stopRequested` / `stopByHuman`）。2026-12-28 に、公開した版（`@snpa/cli` 0.1.0）と本物の GitHub・Claude で、`ai:running` を外すと 21 秒でその run だけが止まり（ポーリングは 5 秒間隔）、`resume` で Draft PR まで進むことを確認した。`ai:needs-human` を付ける場合と、issue を閉じる場合は、偽の GitHub だけで確認した。
 
 ## 要点
 1. 止めたいときは、**`ai:running` を外す**、**`ai:needs-human` を付ける**、**issue を閉じる**のどれかをする

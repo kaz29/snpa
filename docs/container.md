@@ -77,6 +77,8 @@ flowchart TD
 
 ハッシュは、`lockfiles` の内容・`setup`・`env`・イメージ・`depDirs` の展開結果から作り、`out/setup-hash` に置く。`lockfiles` を書かなければ毎回 `setup` を実行する。
 
+専用 volume（依存と `HOME`）が 1 つでも無ければ、**作る前に** `out/setup-hash` を消す。volume を `snpa clean` で消しても手で消しても、空の volume に前の記録が使われることは無い。作り直してから `setup` が終わるまでの間に失敗や強制終了があっても、次の起動で `setup` を実行する。共通キャッシュだけを作り直したときは、依存は残っているので消さない。
+
 具体例:
 
 | 場面 | 起きること |

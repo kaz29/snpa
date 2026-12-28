@@ -270,6 +270,30 @@ describe("Sandbox（実際の Docker）", { skip: noDocker }, () => {
     await fourth.remove();
   });
 
+  for (const [how, removeVolumes] of [
+    [" clean で", async (p: ReturnType<typeof prepare>) => void (await cleanRun(p.req.outputDir))],
+    ["手で", async (p: ReturnType<typeof prepare>) => void sh("docker", ["volume", "rm", ...ids(p.key, "volume")])],
+  ] as const) {
+    it(`専用 volume を${how}消し、作り直した直後に失敗しても、次の起動で setup を省かない`, async () => {
+      const p = prepare({ setup: ["echo run >> /cache/setups", "touch node_modules/installed"] });
+      await (await p.start()).remove();
+      await removeVolumes(p);
+      // 同名のネットワークを先に作り、volume を作った後、setup の前で失敗させる
+      const network = `snpa-net-${p.key}`;
+      sh("docker", ["network", "create", network]);
+      try {
+        await assert.rejects(p.start(), /ネットワークの作成/);
+      } finally {
+        sh("docker", ["network", "rm", network]);
+      }
+      assert.equal(ids(p.key, "volume").length, 2, "volume は作り直されている");
+      const s = await p.start();
+      assert.equal((await s.exec("test -e node_modules/installed")).code, 0, "依存が入っている");
+      assert.equal((await s.exec("wc -l < /cache/setups")).tail.trim(), "2");
+      await s.remove();
+    });
+  }
+
   it("setup が失敗したらコンテナを消し、次回やり直す", async () => {
     const p = prepare({ setup: ["echo boom; exit 3"] });
     for (let i = 0; i < 2; i++) {

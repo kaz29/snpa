@@ -223,6 +223,31 @@ describe("WorkTree", () => {
     assert.equal(existsSync(mark), false, "設定にある差分用のコマンドを実行しない");
   });
 
+  it("題名の中の issue の番号も、参照と見なされない形にする。末尾の番号はそのまま", async () => {
+    const r = await repo();
+    const tree = await r.open();
+    r.write("new.txt", "n");
+    await tree.stage([]);
+    await tree.commitStaged({ ...info, issue: { id: "12", title: "Fix #7 の続き" } });
+    assert.equal(r.git("log", "-1", "--format=%s"), "test: Fix # 7 の続き (#12)");
+  });
+
+  it("filter を使う .gitattributes への変更だけを戻し、次の起動で扱えるままにする", async () => {
+    const r = await repo({ ".gitattributes": "* text=auto\n" });
+    const tree = await r.open();
+    r.write(".gitattributes", "* text=auto\n*.png filter=lfs\n");
+    r.write("img/.gitattributes", "*.jpg filter=x\n");
+    r.write("docs/.gitattributes", "# filter=no\n*.md text\n");
+    r.write("new.txt", "n");
+    await tree.stage([]);
+    assert.deepEqual((await tree.revertFilters()).sort(), [".gitattributes", "img/.gitattributes"]);
+    assert.deepEqual([r.read(".gitattributes"), existsSync(join(r.dir, "img/.gitattributes"))], ["* text=auto\n", false]);
+    assert.deepEqual(await tree.revertFilters(), []);
+    await tree.commitStaged(info);
+    assert.equal(r.git("show", "--name-status", "--format=", "HEAD"), "A\tdocs/.gitattributes\nA\tnew.txt");
+    await r.open();
+  });
+
   it("submodule と filter を使うリポジトリは扱わない", async () => {
     const lfs = await repo({ "img/.gitattributes": "# filter=no\n*.png filter=lfs diff=lfs merge=lfs -text\n" });
     await assert.rejects(lfs.open(), failsWith("REPO_UNSUPPORTED", /img\/\.gitattributes/));

@@ -93,6 +93,7 @@ packages/
   common/
     src/schema.ts            契約（zod）とヘルパ
     src/io.ts                readStatus / writeStatusAtomic / JsonlEventWriter
+    src/terminal.ts          端末に出す文から制御文字を取り除く（sandbox の表示と reply.ts で使う）
     jsonschema/              生成された JSON Schema（他言語実装向け）
     fixtures/                契約のサンプル（テストで検証）
   orchestrator/

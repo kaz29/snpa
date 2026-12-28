@@ -1,13 +1,18 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { it } from "node:test";
-import { readReplies, writeDraft, writeStop } from "@snpa/common";
+import { readReplies, writeDraft, writeReceipt, writeReply, writeStop } from "@snpa/common";
 import { TSX } from "./helpers.js";
 
 const SCRIPT = resolve(import.meta.dirname, "../scripts/reply.ts");
+
+/** 画面の消去、色、端末の題名、行頭への復帰、C1 の CSI、双方向制御文字を混ぜた文 */
+const evil = (name: string) => `\x1b[2J\x1b[31m${name}\x1b[0m\r\x1b]0;題名\x07\u009b1m\u061c\u200e\u200f\u202e\u2066\n${name}の次の行`;
+/** タブと改行を除く制御文字と、双方向制御文字 */
+const CONTROL = /[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
 
 it("scripts/reply.ts: 停止を表示し、検証してから回答を書く", () => {
   const root = mkdtempSync(join(tmpdir(), "reply-"));
@@ -36,4 +41,41 @@ it("scripts/reply.ts: 停止を表示し、検証してから回答を書く", (
   assert.match(run().out, /回答 001: 未処理/);
   assert.equal(run("issue-1", "abort", "--by", "kaz29").code, 0);
   assert.equal(readReplies(dir).length, 2);
+});
+
+it("scripts/reply.ts: 停止の内容にある制御文字を端末に出さない", () => {
+  const root = mkdtempSync(join(tmpdir(), "reply-"));
+  const createdAt = new Date().toISOString();
+  const run = (...a: string[]) => spawnSync(TSX, [SCRIPT, root, ...a], { encoding: "utf8" });
+
+  const dir = join(root, "issue-1");
+  writeStop(dir, {
+    runId: "issue-1",
+    createdAt,
+    kind: "blocked",
+    message: evil("停止の説明"),
+    allowedActions: ["resume", "abort"],
+    blockers: [{ id: "b1", kind: "other", question: evil("質問"), evidence: evil("根拠"), impact: evil("影響"), options: [{ label: evil("選択肢"), description: evil("選択肢の説明") }] }],
+  });
+  writeDraft(dir, { stopId: "001", createdAt, proposals: [{ blockerId: "b1", answer: evil("回答案"), rationale: evil("理由") }] });
+  const { replyId } = writeReply(dir, { runId: "issue-1", createdAt, stopId: "001", action: "abort", repliedBy: "kaz29" });
+  writeReceipt(dir, { replyId, stopId: "001", processedAt: createdAt, result: "rejected", reason: evil("却下の理由") });
+
+  // JSON として読めないときのエラーには、ファイルの中身の一部が入る
+  const broken = join(root, "issue-2", "stops");
+  mkdirSync(broken, { recursive: true });
+  writeFileSync(join(broken, "001.json"), evil("壊れた停止"));
+
+  const shown = run();
+  assert.equal(shown.status, 0, shown.stderr);
+  assert.doesNotMatch(shown.stdout, CONTROL);
+  for (const name of ["停止の説明", "質問", "根拠", "影響", "選択肢", "選択肢の説明", "回答案", "理由", "却下の理由"]) {
+    assert.ok(shown.stdout.includes(`\n${name}の次の行`), `${name}の文と改行は残す`);
+  }
+  assert.match(shown.stdout, /停止の記録を読めません: /);
+
+  const unreadable = run("issue-2", "abort");
+  assert.equal(unreadable.status, 1);
+  assert.match(unreadable.stderr, /停止 001 の記録を読めません: /);
+  assert.doesNotMatch(unreadable.stderr, CONTROL);
 });

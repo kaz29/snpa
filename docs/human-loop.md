@@ -11,7 +11,7 @@ run が止まったときの質問・回答案・回答を、issue ではなく�
 ## 実装状況
 この文書のとおり実装済み。偽 sandbox を使い、github.com の試験用リポジトリで停止 → 回答 → 再開を確認した（#37）。本物の sandbox との組み合わせと GHES（#89）は未確認。
 
-`factory` コマンドができるまでは `packages/orchestrator/scripts/reply.ts` で回答する（[README](../packages/orchestrator/README.md)）。
+`factory` コマンドができるまでは `packages/orchestrator/scripts/reply.ts` で回答する（[README](../packages/orchestrator/README.md)）。AI の書いた文を表示するので、エラーも含めて、端末の表示を操作する制御文字と双方向制御文字は取り除く。
 
 ## 前提
 - 回答するのは、`runs/` のあるマシンに入れる人だけとする。GitHub 上（スマホアプリなど）からの回答・承認はできない。

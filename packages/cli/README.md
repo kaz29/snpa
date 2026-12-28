@@ -6,9 +6,17 @@ GitHub Issues を起点に、Docker サンドボックスの中の Claude に実
 - `snpa start`: 常駐し、`ai:ready` ラベルの付いた issue ごとに `snpa run` を動かす。質問や失敗で止まったら、人の回答を待つ
 
 ## 必要なもの
-- macOS か Linux、Node.js 22 以上、git、Docker
+- macOS か Linux、Node.js 22 以上、git、Docker 28 以上
 - Claude の認証: 環境変数 `CLAUDE_CODE_OAUTH_TOKEN`（`claude setup-token` で作る）か `ANTHROPIC_API_KEY`
-- GitHub の認証: 環境変数 `GITHUB_TOKEN`。clone と push には、手元の git の認証を使う
+- GitHub の認証: 環境変数 `GITHUB_TOKEN`。gh を使っているなら `export GITHUB_TOKEN=$(gh auth token)` で設定できる。clone と push には、手元の git の認証を使う
+
+`GITHUB_TOKEN` に fine-grained PAT を使うなら、対象のリポジトリに次の権限を付ける。
+
+| 権限 | レベル |
+|---|---|
+| Issues | Read and write |
+| Pull requests | Read and write |
+| Contents | Read-only（同じ PAT を git の push にも使うなら Read and write） |
 
 ## インストール
 ```bash
@@ -43,12 +51,28 @@ snpa start --check config.json   # 起動せずに、設定と前提を点検す
 snpa start config.json
 ```
 
-issue の本文に `spec: <指示書のパス>` の行を書き、`ai:ready` ラベルを付けると着手する。止まった run には `snpa reply ./runs` で回答する。
+issue の本文に `spec: <指示書のパス>` の行を書き、`ai:ready` ラベルを付けると着手する。
 
-常駐させるときは、`snpa doctor` が示す `node` と CLI の絶対パスで起動する（Volta などの shim を挟むと、終了の合図が届かない）。更新は、止めてから行う。
+### 止まった run に回答する
+質問や失敗で止まると、issue に `ai:blocked` などのラベルが付く。`snpa start` を動かしているマシンで回答する。`./runs` は、設定の `runsRoot` と同じ場所。
+
+```bash
+snpa reply ./runs                               # 止まっている run と、質問、AI の回答案を表示する
+snpa reply ./runs issue-12 resume --use-draft   # 回答案のまま再開する
+snpa reply ./runs issue-12 resume --answer b1="最大 50 件" --instructions "変更は小さく"
+snpa reply ./runs issue-12 abort                # 中止する
+```
+
+`b1` は、表示された質問の番号。質問への回答は、指示書に追記されて PR に入る。
+
+### 実行中の run を 1 件だけ止める
+issue から `ai:running` を外すか、`ai:needs-human` を付ける。1 分ほどで止まり、`resume` で続けられる。やめるなら issue を閉じる。
+
+### 常駐させる
+`snpa doctor` が示す `node` と CLI の絶対パスで起動する（Volta などの shim を挟むと、終了の合図が届かない）。更新は、止めてから行う。
 
 ## 詳しい説明
-[設計ドキュメント](https://github.com/kaz29/snpa/tree/main/docs)（スタックの定義、設定項目、トークンに必要な権限など）
+[設計ドキュメント](https://github.com/kaz29/snpa/tree/main/docs)（スタックの定義、設定項目、残るリスクなど）
 
 ## ライセンス
 MIT

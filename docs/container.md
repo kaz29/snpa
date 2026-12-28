@@ -309,7 +309,7 @@ flowchart LR
 | `ROOT_USER` | しない | CLI を root で動かしている |
 | `DOCKER_UNAVAILABLE` / `DOCKER_FAILED` | する | Docker の操作に失敗した（イメージの取得・作成と、その時間切れを含む） |
 | `DOCKER_UNSUPPORTED` | しない | Docker が 28.0 より古く、外への通信を制限できない |
-| `PROXY_FAILED` | する | 中継用か出口コンテナが起動しない |
+| `PROXY_FAILED` | する | 中継用か出口コンテナが起動しないか、実行中に止まった。実行中のコマンドは打ち切る |
 | `SETUP_FAILED` | する | `setup` のコマンドが失敗したか、30 分以内に終わらなかった |
 | `SERVICE_FAILED` | する | サービスが起動しないか、CLI のテストの間に落ちた（[services.md](services.md)「失敗したとき」） |
 

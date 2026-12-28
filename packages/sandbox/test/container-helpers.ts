@@ -49,8 +49,9 @@ export function clone(origin?: string) {
 export const failsWith = (code: string) => (e: unknown) => (e as { code?: string }).code === code;
 
 const hasDocker = spawnSync("docker", ["version"], { stdio: "ignore" }).status === 0;
-// CI で気づかないうちに省かれないよう、CI では Docker が無ければ失敗させる
-export const noDocker = !hasDocker && !process.env.CI ? "Docker がありません" : false;
+// CI で気づかないうちに省かれないよう、CI では Docker が無ければ失敗させる。
+// snpa のコンテナの中のように、CI が設定されていて Docker を使えない場所では、SNPA_TEST_NO_DOCKER=1 で省く
+export const noDocker = process.env.SNPA_TEST_NO_DOCKER === "1" ? "SNPA_TEST_NO_DOCKER=1 です" : !hasDocker && !process.env.CI ? "Docker がありません" : false;
 
 /** 後で消す run を登録する */
 export function track(outputDir: string, workdir: string): string {

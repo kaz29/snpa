@@ -31,6 +31,7 @@ GITHUB_TOKEN=... snpa start --check <config.json>
 
 | 項目 | 確かめること | NG にしないもの・確かめないこと |
 |---|---|---|
+| 起動のしかた | Volta などの shim を経由していない（`packages/common/src/shim.ts`）。経由していれば、代わりに使うコマンドを示す。経由していなければ項目を出さない | 常に注意に留める。`ps` が使えないなどで見分けられなければ、何も出さない |
 | GitHub の issue | `GITHUB_TOKEN` で `labels.ready` の付いた issue の一覧を読める | 書き込みの権限（変更せずに確かめる方法が無い） |
 | GitHub の PR | `GITHUB_TOKEN` で `baseBranch` と PR の一覧を読める | 書き込みの権限。公開リポジトリは権限が無くても読めるので、不足を見つけられない |
 | ラベル | `labels.*` がリポジトリにある。`labels.ready` が無い、または大文字と小文字が違えば NG（GitHub は区別しないが、オーケストレーターは区別する） | `labels.ready` 以外が無いときは注意。付けるときに GitHub が作る |
@@ -41,6 +42,7 @@ GITHUB_TOKEN=... snpa start --check <config.json>
 | proposer.command | `--check` を付けて実行すると 0 で終わる | AI の認証 |
 
 - clone と push には、`GITHUB_TOKEN` ではなく、このマシンの git の認証（credential helper や SSH）を使う。パスワードなどの入力は求めず、失敗させる（点検中も run の途中も同じ。「git の時間の上限」）
+- `snpa start` も、shim を経由していれば、常駐を始める前に同じ注意を warn のログに 1 回出し、そのまま動く。shim の PID に SIGTERM を送っても、本体には届かない
 - run は clone の中で sandbox CLI を動かすので、`sandbox.cli` の相対パスは見つからない。点検では `runsRoot` に作った一時ディレクトリで動かし、これを見つける
 
 ## Issue の書き方（人の入力）

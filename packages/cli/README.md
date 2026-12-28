@@ -72,7 +72,7 @@ issue から `ai:running` を外すか、`ai:needs-human` を付ける。1 分�
 `snpa report ./runs` で、run の結果、時間、止まった理由などを集計する。指示書や質問などの文章は出ない。
 
 ### 常駐させる
-`snpa doctor` が示す `node` と CLI の絶対パスで起動する（Volta などの shim を挟むと、終了の合図が届かない）。更新は、止めてから行う。
+`snpa doctor` が示す `node` と CLI の絶対パスで起動する（Volta などの shim を挟むと、終了の合図が届かない）。shim 経由なら、`snpa start --check` でも注意が出る。更新は、止めてから行う。
 
 ## 詳しい説明
 [設計ドキュメント](https://github.com/kaz29/snpa/tree/main/docs)（スタックの定義、設定項目、残るリスクなど）

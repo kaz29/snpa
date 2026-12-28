@@ -28,7 +28,7 @@
 
 人が使う `snpa` コマンドは `packages/cli` にあり（`npm install -g @snpa/cli` で入る）、この CLI とオーケストレーター（`snpa start` / `reply` / `propose`）を束ねる（D41）。下のコマンドは、引数をそのまま `src/cli.ts` の `main` に渡す。
 
-オーケストレーターの `sandbox.cli` は、`snpa start` で起動するなら書かなくてよい。動いている `snpa` 自身を、`node` の実体と絶対パスで起動する。別の CLI を使うときは絶対パスで書く。Volta の shim の `node` を挟むと SIGTERM が届かず、CLI が残る。`node` と CLI の絶対パスは `snpa doctor` で分かる。
+オーケストレーターの `sandbox.cli` は、`snpa start` で起動するなら書かなくてよい。動いている `snpa` 自身を、`node` の実体と絶対パスで起動する。別の CLI を使うときは絶対パスで書く。Volta の shim の `node` を挟むと SIGTERM が届かず、CLI が残る。`node` と CLI の絶対パスは `snpa doctor` で分かる。`snpa start` 自身を shim 経由で起動したときも同じで、`snpa start --check` と起動時のログが、代わりに使うコマンドを示す。
 
 ## コマンド
 

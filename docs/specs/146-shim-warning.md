@@ -42,3 +42,12 @@ Volta などの shim は、本物の node を子として起動する。shim の
 ## 対象外
 - shim を経由しても合図が届くようにすること、shim 経由の起動を断ること
 - sandbox の CLI（`snpa run`）の動作
+
+
+## 確定事項（Issue #146 / 承認: kaz29）
+
+### doctor-warning-sandbox-cli: `snpa doctor` の shim の注意を、指示書の共通の文（止めても本体が残る。代わりに `<node> <入口> start <config.json>` を使う）に置き換えると、今の「`sandbox.cli` に本物の node の絶対パスを書く」という案内が消えます。設定の `sandbox.cli` に shim の `node` を書いていて、`start --check` の中の doctor がそれを検出する場合は、何を表示しますか？
+
+3 つの注意は、合図（SIGTERM）が届かず本体が残ることと、代わりに使うコマンド（`<node の絶対パス> <入口の絶対パス> start <config.json>`）を、同じ内容で示す。`snpa doctor` の注意にだけ、「設定の `sandbox.cli` に node を書いている場合は、そこにも同じ node と入口の絶対パスを使う。`sandbox.cli` は省略もできる」という案内を足す。
+
+`sandbox.cli` に shim の `node` を書いていて、`snpa start --check` の中の doctor がそれを検出した場合は、この案内を含む doctor の注意を点検の結果に表示する。`start` を本物の node で起動していても表示し、終了コードは変えない。「動作」6 の「本物の node から直接起動したとき」は、`snpa start` と、`sandbox.cli` で起動する CLI の両方が shim を経由しない場合を指す。

@@ -1,9 +1,10 @@
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
+import { launchedByShim, shimNote } from "@snpa/common";
 import { z } from "zod";
 import { CommandProposer } from "./adapters/command-proposer.js";
 import { GitHubTracker } from "./adapters/github.js";
-import { diagnose, formatChecks } from "./check.js";
+import { diagnose, formatChecks, type Check } from "./check.js";
 import { Config } from "./orchestrator/config.js";
 import { GitOps } from "./orchestrator/git.js";
 import { Orchestrator } from "./orchestrator/orchestrator.js";
@@ -63,8 +64,11 @@ export async function start(argv: string[], { self }: { self?: string[] } = {}):
     return 2;
   }
   const config = parsed.data;
+  // 代わりのコマンドを示せるのは、snpa コマンドから呼ばれたときだけ
+  const note = self && launchedByShim() ? shimNote(self[1]!) : undefined;
   if (check) {
-    const checks = await diagnose({ config, token });
+    const shim: Check[] = note ? [{ level: "warn", name: "起動のしかた", detail: note }] : [];
+    const checks = [...shim, ...(await diagnose({ config, token }))];
     console.log(formatChecks(checks));
     return checks.some((c) => c.level === "ng") ? 1 : 0;
   }
@@ -79,6 +83,7 @@ export async function start(argv: string[], { self }: { self?: string[] } = {}):
 
   const log: Logger = (level, message, meta) =>
     console.log(JSON.stringify({ ts: new Date().toISOString(), level, message, ...meta }));
+  if (note) log("warn", note);
 
   const orchestrator = new Orchestrator({
     config,

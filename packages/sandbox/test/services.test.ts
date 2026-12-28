@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -24,6 +25,14 @@ describe("付随サービス（実際の Docker と Redis）", { skip: noDocker 
     } finally {
       await s.remove();
     }
+  });
+
+  it("強制終了されたのに Docker がメモリ不足と記録していなければ、上限に達した可能性として書く", async () => {
+    const p = prepare({ services: { redis: { ...REDIS, ready: "false" } } });
+    const container = `snpa-svc-${p.key}-redis`;
+    const failed = assert.rejects(p.start(), (e: Error) => failsWith("SERVICE_FAILED")(e) && /終了コード 137[^]*メモリの上限（2g）に達した可能性.*services\.redis\.limits\.memory/.test(e.message));
+    while (spawnSync("docker", ["kill", container], { stdio: "ignore" }).status !== 0) await new Promise((r) => setTimeout(r, 100));
+    await failed;
   });
 
   it("setup の後に起動し、名前でつながる。権限は決めた分だけで、外には出られず、ポートも公開しない", async () => {

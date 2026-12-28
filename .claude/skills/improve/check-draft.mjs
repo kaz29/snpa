@@ -57,7 +57,8 @@ let draft, own, runs;
 try {
   draft = read(draftPath);
   const files = lsFiles(ROOT);
-  own = squash(files.filter((f) => /\.(ts|mjs|md|yaml|json)$/.test(f) && existsSync(join(ROOT, f))).map((f) => read(join(ROOT, f))).join("\0"));
+  // テストには、案件を模した文があるので含めない
+  own = squash(files.filter((f) => /\.(ts|mjs|md|yaml|json)$/.test(f) && !f.includes("/test/") && existsSync(join(ROOT, f))).map((f) => read(join(ROOT, f))).join("\0"));
   const ownFiles = new Set(files.map((f) => basename(f)));
   runs = readdirSync(runsRoot).filter((n) => existsSync(join(runsRoot, n, "out", "request.json")));
   if (!runs.length) stop(`run の記録がありません: ${runsRoot}`);

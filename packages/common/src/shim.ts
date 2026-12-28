@@ -29,6 +29,9 @@ export function launchedByShim(): boolean {
   }
 }
 
+/** シェルにそのまま貼れる形にする。要らなければ囲まない */
+const shellPath = (path: string) => (/[^\w@%+=:,./-]/.test(path) ? `'${path.replaceAll("'", `'\\''`)}'` : path);
+
 /** shim 経由のときの注意。entry は、この CLI の入口 */
 export const shimNote = (entry: string): string =>
-  `Volta などの shim を経由して起動しています。終了の合図（SIGTERM）が届かず、止めても本体が残ります。代わりに次のコマンドで起動してください: ${process.execPath} ${realpathSync(entry)} start <config.json>`;
+  `Volta などの shim を経由して起動しています。終了の合図（SIGTERM）が届かず、止めても本体が残ります。代わりに次のコマンドで起動してください: ${shellPath(process.execPath)} ${shellPath(realpathSync(entry))} start <config.json>`;

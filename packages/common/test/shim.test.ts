@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it } from "node:test";
-import { isShim } from "../src/index.js";
+import { isShim, shimNote } from "../src/index.js";
 
 /*
  * isShim(親のコマンドライン, 自分のコマンドライン, process.argv0, process.argv.slice(2))
@@ -73,4 +77,12 @@ describe("shim の見分け方", () => {
   it("自分のコマンドラインが argv0 で始まらなければ、判断しない", () => {
     judge("node /x/snpa.mjs start c.json", "/other/node", ["start", "c.json"], [["node /x/snpa.mjs start c.json", false], ["snpa start c.json", false]]);
   });
+});
+
+it("注意に出すコマンドは、パスに空白や引用符があっても、そのまま実行できる", () => {
+  const entry = join(realpathSync(mkdtempSync(join(tmpdir(), "it's a "))), "snpa.mjs");
+  writeFileSync(entry, "console.log(process.argv.slice(2).join())");
+  const command = /起動してください: (.*) <config\.json>$/.exec(shimNote(entry))![1]!;
+  assert.equal(execFileSync("/bin/sh", ["-c", `${command} c.json`], { encoding: "utf8" }), "start,c.json\n");
+  assert.doesNotMatch(shimNote(process.execPath), /'/, "要らなければ囲まない");
 });

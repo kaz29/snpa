@@ -1,0 +1,49 @@
+import { docker } from "./docker.js";
+
+/* コンテナが使えるメモリとプロセス数の上限（docs/container.md「コンテナの上限」） */
+
+export interface Limits {
+  /** docker の書き方（`4g`、`512m`） */
+  memory: string;
+  /** プロセスとスレッドの合計 */
+  pids: number;
+}
+
+export const WORK_LIMITS: Limits = { memory: "4g", pids: 2048 };
+/** 付随サービスの 1 つごと */
+export const SERVICE_LIMITS: Limits = { memory: "2g", pids: 512 };
+/** 中継と出口。CLI の決まったプログラムだけが動くので、設定では変えられない */
+export const HELPER_LIMITS: Limits = { memory: "256m", pids: 128 };
+
+/** docker の引数。swap を許すと、上限に達しても遅いまま動き続けるので、使わせない */
+export const limitArgs = ({ memory, pids }: Limits) => ["--memory", memory, "--memory-swap", memory, "--pids-limit", String(pids)];
+
+/** 上限に達したことの説明。what は「作業用コンテナ」など、key は stack.yaml の項目 */
+export const memoryMessage = (what: string, { memory }: Limits, key: string) =>
+  `${what}がメモリの上限（${memory}）に達し、プロセスが止められました（必要なら、stack.yaml の ${key}.memory で上げてください）`;
+const pidsMessage = (what: string, { pids }: Limits, key: string) =>
+  `${what}がプロセス数の上限（${pids}）に達し、新しいプロセスを作れませんでした（必要なら、stack.yaml の ${key}.pids で上げてください）`;
+
+/** コンテナを起動してから、上限に達した回数 */
+export interface LimitHits {
+  memory: number;
+  pids: number;
+}
+
+/** 読めなければ null（cgroup v1 の Docker や、プロセス数を使い切っているとき）。説明を足すためだけに使うので、失敗にはしない。 */
+export async function readLimitHits(container: string, signal: AbortSignal): Promise<LimitHits | null> {
+  // 絶対パスで起動する。名前だけだと、AI が HOME に置いた偽物が動きうる
+  const r = await docker(["exec", container, "/bin/cat", "/sys/fs/cgroup/memory.events", "/sys/fs/cgroup/pids.events"], { signal, timeoutMs: 10_000 });
+  const memory = /^oom_kill (\d+)$/m.exec(r.stdout);
+  const pids = [...r.stdout.matchAll(/^max (\d+)$/gm)].at(-1); // memory.events にも max があるので、後のほうを見る
+  return r.code === 0 && memory && pids ? { memory: Number(memory[1]), pids: Number(pids[1]) } : null;
+}
+
+/** before と after の間に上限に達していれば、その説明 */
+export function limitMessages(before: LimitHits | null, after: LimitHits | null, what: string, limits: Limits, key: string): string[] {
+  if (!before || !after) return [];
+  return [
+    ...(after.memory > before.memory ? [memoryMessage(what, limits, key)] : []),
+    ...(after.pids > before.pids ? [pidsMessage(what, limits, key)] : []),
+  ];
+}

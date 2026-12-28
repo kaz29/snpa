@@ -8,6 +8,7 @@ import { docker, dockerOk, isSupportedDocker, MIN_DOCKER, seconds, type DockerRe
 import { EGRESS_DEFAULTS, egressEnv, startEgress } from "./egress.js";
 import { RunFailure } from "./flow.js";
 import { prepareClaudeImage, type PrepareImage } from "./image.js";
+import { limitArgs, limitMessages, readLimitHits } from "./limits.js";
 import { startProxy } from "./proxy.js";
 import { Services } from "./services.js";
 import type { Stack } from "./stack.js";
@@ -174,6 +175,7 @@ export class Sandbox {
         dockerOk("コンテナの起動", [
           "run", "-d", "--init", "--name", sandbox.name, "--network", network, ...sandbox.labels("container"),
           "--user", `${uid}:${gid}`, "--workdir", WORK, "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+          ...limitArgs(stack.limits),
           ...mounts.flatMap((m) => ["--mount", mountArg(m)]),
           ...envArgs(env),
           "--entrypoint", SLEEP, image, "infinity",
@@ -202,7 +204,8 @@ export class Sandbox {
   async exec(command: string, { env, ...limits }: ExecOptions = {}): Promise<ExecResult> {
     this.services.touch();
     this.recentlyDenied.clear();
-    const r = await docker(["exec", ...envArgs(env), this.name, SHELL, "-c", command], { signal: this.opts.signal, onLine: this.opts.onLine, ...limits });
+    const r = await this.explainLimits(() =>
+      docker(["exec", ...envArgs(env), this.name, SHELL, "-c", command], { signal: this.opts.signal, onLine: this.opts.onLine, ...limits }));
     if (r.code === 0 && !r.timedOut) return r;
     await sleep(200); // 断った記録は別のコンテナから届くので、少し待つ
     return this.recentlyDenied.size === 0 ? r : { ...r, tail: `${r.tail}\n${deniedMessage([...this.recentlyDenied])}` };
@@ -219,7 +222,18 @@ export class Sandbox {
   /** シェルを通さずにコマンドを実行し、標準出力の全体も返す。出力は onLine に流さない。 */
   async execFile(argv: string[], opts: ExecFileOptions): Promise<DockerResult> {
     this.services.touch();
-    return docker(["exec", "-i", ...envArgs(opts.env), this.name, ...argv], { signal: opts.signal ?? this.opts.signal, input: opts.input });
+    return this.explainLimits(() =>
+      docker(["exec", "-i", ...envArgs(opts.env), this.name, ...argv], { signal: opts.signal ?? this.opts.signal, input: opts.input }));
+  }
+
+  /** 失敗したコマンドの間に上限に達していれば、出力の末尾に説明を足す。無いと、`Killed` や `Cannot fork` だけでは原因が分からない */
+  private async explainLimits(run: () => Promise<DockerResult>): Promise<DockerResult> {
+    const { signal, stack } = this.opts;
+    const before = await readLimitHits(this.name, signal);
+    const r = await run();
+    if (r.code === 0 && !r.timedOut) return r;
+    const messages = limitMessages(before, await readLimitHits(this.name, signal), "作業用コンテナ", stack.limits, "limits");
+    return messages.length ? { ...r, tail: [r.tail, ...messages].join("\n") } : r;
   }
 
   /** サービスを空の状態に戻す。合否を決めるテストの直前に呼ぶ（D38） */

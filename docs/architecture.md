@@ -100,6 +100,7 @@ packages/
   orchestrator/
     src/start.ts             `snpa start`（設定の読み込み・ポーリングループ・シグナル処理）
     src/reply.ts             `snpa reply`（停止の表示と回答の書き込み）
+    src/report.ts            `snpa report`（run の記録の集計）
     src/propose.ts           `snpa propose`（下の proposer/ を選ぶ）
     src/orchestrator/        本体（orchestrator / runner / git / state / replies / proposal / config / ports / events）
     src/adapters/            GitHubTracker（REST）、CommandProposer

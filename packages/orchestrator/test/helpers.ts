@@ -8,7 +8,7 @@ import { Config } from "../src/orchestrator/config.js";
 import { GitOps } from "../src/orchestrator/git.js";
 import { Orchestrator } from "../src/orchestrator/orchestrator.js";
 import { ProcessRunner } from "../src/orchestrator/runner.js";
-import { loadState } from "../src/orchestrator/state.js";
+import { loadState, saveState } from "../src/orchestrator/state.js";
 import { FakeProposer, FakeTracker } from "./fakes.js";
 
 /* e2e の共通処理（実 git・実プロセス・偽 sandbox） */
@@ -111,6 +111,17 @@ export const clock = () => {
 export const dirOf = (s: Setup, n: number) => join(s.config.runsRoot, `issue-${n}`);
 export const stateOf = (s: Setup, n: number) => loadState(s.config.runsRoot, `issue-${n}`)!;
 export const requestOf = (s: Setup, n: number) => RunRequest.parse(JSON.parse(readFileSync(join(dirOf(s, n), "out", "request.json"), "utf8")));
+/** 偽の sandbox と Claude の挙動は題名で決まる。題名は着手したときのもので固定されるので、途中で変えるときは state も書き換える */
+export function switchScenario(s: Setup, n: number, title: string): void {
+  s.tracker.issues.get(String(n))!.title = title;
+  let state;
+  try {
+    state = loadState(s.config.runsRoot, `issue-${n}`);
+  } catch {
+    return; // 読めない state を扱うテスト。人が直した後の着手で、題名も読み直される
+  }
+  if (state) saveState(s.config.runsRoot, { ...state, issueTitle: title });
+}
 /** sandbox を起動した回数 */
 export const attemptsOf = (s: Setup, n: number) =>
   parseEventsJsonl(readFileSync(join(dirOf(s, n), "out", "events.jsonl"), "utf8")).events.filter((e) => e.type === "run_started").length;

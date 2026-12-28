@@ -4,14 +4,15 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import { readStatus, writeClosed } from "@snpa/common";
 import { saveState } from "../src/orchestrator/state.js";
-import { T, attemptsOf, body, clock, closings, dirOf, lastStop, reply, requestOf, settle, setup, sleep, stateOf, type Setup } from "./helpers.js";
+import { T, attemptsOf, body, clock, closings, dirOf, lastStop, reply, requestOf, settle, setup, sleep, stateOf, switchScenario, type Setup } from "./helpers.js";
 
 /** 実行中に落ちた想定にする。直前の停止は、仕切り直しで解決済みにする */
 function crashedWhileRunning(s: Setup, n: number) {
   const { stopId } = lastStop(s, n);
   writeClosed(dirOf(s, n), { stopId, closedAt: new Date().toISOString(), reason: "restarted" });
   saveState(s.config.runsRoot, { ...stateOf(s, n), status: "running", lastClosed: { stopId, reason: "restarted" } });
-  Object.assign(s.tracker.issues.get(String(n))!, { title: "[ok]", labels: ["ai:running"] });
+  switchScenario(s, n, "[ok]");
+  s.tracker.issues.get(String(n))!.labels = ["ai:running"];
 }
 
 describe("e2e: 失敗と再起動からの復旧", () => {
@@ -29,11 +30,41 @@ describe("e2e: 失敗と再起動からの復旧", () => {
     assert.deepEqual(s.tracker.labelsOf(id), ["ai:needs-human"]);
     assert.equal(s.tracker.comments.get(id)!.length, comments);
 
-    s.tracker.issues.get(id)!.title = "[ok]"; // 人が対応した想定
+    switchScenario(s, n, "[ok]"); // 人が対応した想定
     s.tracker.humanLabels(id, "ai:ready");
     await settle(orch2);
     assert.deepEqual(s.tracker.labelsOf(id), ["ai:review"]);
   }
+
+  it("着手した後に題名を書き換えられても、着手したときの題名で再開する（#115）", T, async () => {
+    const s = setup();
+    s.tracker.add({ number: 90, title: "[flaky] 元の題名", body, labels: ["ai:ready"] });
+    await s.orch.tick();
+    s.tracker.issues.get("90")!.title = "[fatal] 書き換えた題名";
+    await settle(s.orch);
+    assert.equal(attemptsOf(s, 90), 2, "1 回目は失敗し、再試行で成功する");
+    assert.equal(requestOf(s, 90).issue.title, "[flaky] 元の題名");
+    assert.deepEqual(s.tracker.labelsOf("90"), ["ai:review"]);
+
+    s.tracker.issues.get("90")!.title = "[ok] 新しい題名";
+    s.tracker.humanLabels("90", "ai:ready");
+    await settle(s.orch);
+    assert.equal(requestOf(s, 90).issue.title, "[ok] 新しい題名", "人が ready を付け直したら読み直す");
+  });
+
+  it("題名の無い以前の版の state は、次の起動の題名で固定する（#115）", T, async () => {
+    const s = setup();
+    s.tracker.add({ number: 91, title: "[ok]", body, labels: ["ai:ready"] });
+    await settle(s.orch);
+    const { issueTitle: _, ...old } = stateOf(s, 91);
+    saveState(s.config.runsRoot, { ...old, status: "running" });
+    s.tracker.issues.get("91")!.title = "[ok] 今の題名";
+    const orch2 = s.make();
+    orch2.recover();
+    await settle(orch2);
+    assert.equal(requestOf(s, 91).issue.title, "[ok] 今の題名");
+    assert.equal(stateOf(s, 91).issueTitle, "[ok] 今の題名");
+  });
 
   it("cancelled で needs-human にした run は再起動しても再開しない（K3）", T, async () => {
     const s = setup();
@@ -305,7 +336,7 @@ describe("e2e: 失敗と再起動からの復旧", () => {
     assert.equal(commentCount(s, n), comments, "再起動しても同じコメントを付けない");
 
     writeFileSync(statePath(s, n), f.original); // 人が修復した想定
-    s.tracker.issues.get(id)!.title = "[ok]";
+    switchScenario(s, n, "[ok]");
     s.tracker.humanLabels(id, "ai:ready");
     await settle(orch);
     assert.deepEqual(s.tracker.labelsOf(id), ["ai:review"]);

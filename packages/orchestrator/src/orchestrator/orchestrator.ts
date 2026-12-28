@@ -474,13 +474,13 @@ export class Orchestrator {
         });
         if (existing) await this.d.git.syncBranch(workDir(this.cfg.runsRoot, runId), branch);
         state = existing
-          ? { ...existing, specPath, stack, retries: 0, round: 0, instructions: undefined } // 人が再度 ready にした = 仕切り直し
+          ? { ...existing, issueTitle: issue.title, specPath, stack, retries: 0, round: 0, instructions: undefined } // 人が再度 ready にした = 仕切り直し
           : RunStateFile.parse({
-              runId, issueId: issue.id, issueNumber: issue.number, branch, baseSha, specPath, stack, status: "running",
+              runId, issueId: issue.id, issueNumber: issue.number, issueTitle: issue.title, branch, baseSha, specPath, stack, status: "running",
             });
         const last = readStops(this.dir(runId)).at(-1);
         if (last && !last.closed) state.lastClosed = { stopId: last.stopId, reason: "restarted" };
-        this.prepareRun(state, "restart");
+        this.prepareRun(state, issue, "restart");
         saveState(this.cfg.runsRoot, state);
         if (!existing) this.emit(runId, { type: "branch_created", branch, baseSha });
       } catch (e) {
@@ -497,7 +497,7 @@ export class Orchestrator {
    * - restart: 新規・仕切り直し。ループを最初から数える
    * - continue: ブロッカーへの回答・自動再試行・再起動復旧。前回のループ番号を引き継ぐ
    */
-  private prepareRun(state: RunStateFile, start: "restart" | "continue"): void {
+  private prepareRun(state: RunStateFile, issue: Issue, start: "restart" | "continue"): void {
     const out = outDir(this.cfg.runsRoot, state.runId);
     if (start === "continue") {
       // status.json は起動のたびに退避するので、あれば直前の attempt のもの。書かずに落ちたなら state の値のまま
@@ -507,6 +507,7 @@ export class Orchestrator {
       retireStatus(out);
       state.loopStart = 0;
     }
+    state.issueTitle ??= issue.title;
     state.status = "running";
     state.needsClean = true;
     state.pendingLabel = { label: this.cfg.labels.running, since: this.now().toISOString() };
@@ -530,7 +531,7 @@ export class Orchestrator {
           schemaVersion: SCHEMA_VERSION,
           runId,
           mode,
-          issue: { id: issue.id, title: issue.title, url: issue.url },
+          issue: { id: issue.id, title: state.issueTitle ?? issue.title, url: issue.url },
           specPath: state.specPath,
           stack: state.stack,
           maxLoops: this.cfg.maxLoops,
@@ -707,7 +708,7 @@ export class Orchestrator {
         return;
       }
       await this.d.git.syncBranch(workDir(this.cfg.runsRoot, runId), state.branch);
-      this.prepareRun(state, "continue");
+      this.prepareRun(state, issue, "continue");
       saveState(this.cfg.runsRoot, state);
     } catch (e) {
       await this.startFailed({ id: state.issueId }, state, e as Error);
@@ -1032,7 +1033,7 @@ export class Orchestrator {
       next.retries = 0;
       next.round = 0;
     }
-    this.prepareRun(next, blocked ? "continue" : "restart");
+    this.prepareRun(next, issue, blocked ? "continue" : "restart");
     saveState(this.cfg.runsRoot, next); // 確定点
     if (this.settleClosed(next) && displaced) this.rejectReply(runId, displaced);
     this.emit(runId, { type: "reply_accepted", replyId, stopId: stop.stopId, action: "resume", repliedBy: reply.repliedBy });

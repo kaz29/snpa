@@ -63,6 +63,8 @@ snpa reply ./runs issue-12 resume --answer b1="最大 50 件" --instructions "�
 snpa reply ./runs issue-12 abort                # 中止する
 ```
 
+`snpa report ./runs` で、run の結果、時間、止まった理由などを集計する。指示書や質問などの文章は出ない。
+
 `b1` は、表示された質問の番号。質問への回答は、指示書に追記されて PR に入る。
 
 ### 実行中の run を 1 件だけ止める

@@ -106,6 +106,8 @@ const envArgs = (env: Record<string, string> = {}) => Object.entries(env).flatMa
 export class Sandbox {
   private stopProxy?: () => void;
   private stopEgress?: () => void;
+  /** 中継か出口が落ちたら、理由（RunFailure）を付けて中断する。落ちたままだと、Claude やテストが長く待った末に、別の失敗に見える */
+  private readonly down = new AbortController();
   /** 今までに断った宛先と、実行中のコマンドの間に断った宛先 */
   private readonly denied = new Set<string>();
   private readonly recentlyDenied = new Set<string>();
@@ -161,7 +163,7 @@ export class Sandbox {
     ];
     const env = { ...EGRESS_DEFAULTS, ...stack.env, ...egressEnv(Object.keys(stack.services)), HOME, DISABLE_AUTOUPDATER: "1" };
     const { network } = sandbox;
-    const helper = { network, signal, onLine: opts.onLine };
+    const helper = { network, signal, onLine: opts.onLine, onDown: (e: RunFailure) => sandbox.down.abort(e) };
     try {
       signal.throwIfAborted();
       await dockerOk("ネットワークの作成", ["network", "create", ...ISOLATED, ...sandbox.labels("network"), network]);
@@ -204,8 +206,8 @@ export class Sandbox {
   async exec(command: string, { env, ...limits }: ExecOptions = {}): Promise<ExecResult> {
     this.services.touch();
     this.recentlyDenied.clear();
-    const r = await this.explainLimits(() =>
-      docker(["exec", ...envArgs(env), this.name, SHELL, "-c", command], { signal: this.opts.signal, onLine: this.opts.onLine, ...limits }));
+    const r = await this.runCommand(this.opts.signal, (signal) =>
+      docker(["exec", ...envArgs(env), this.name, SHELL, "-c", command], { signal, onLine: this.opts.onLine, ...limits }));
     if (r.code === 0 && !r.timedOut) return r;
     await sleep(200); // 断った記録は別のコンテナから届くので、少し待つ
     return this.recentlyDenied.size === 0 ? r : { ...r, tail: `${r.tail}\n${deniedMessage([...this.recentlyDenied])}` };
@@ -222,8 +224,23 @@ export class Sandbox {
   /** シェルを通さずにコマンドを実行し、標準出力の全体も返す。出力は onLine に流さない。 */
   async execFile(argv: string[], opts: ExecFileOptions): Promise<DockerResult> {
     this.services.touch();
-    return this.explainLimits(() =>
-      docker(["exec", "-i", ...envArgs(opts.env), this.name, ...argv], { signal: opts.signal ?? this.opts.signal, input: opts.input }));
+    return this.runCommand(opts.signal ?? this.opts.signal, (signal) =>
+      docker(["exec", "-i", ...envArgs(opts.env), this.name, ...argv], { signal, input: opts.input }));
+  }
+
+  /** 作業用コンテナでコマンドを実行する。中継か出口が落ちていれば、コマンドの結果によらず、その失敗にする。 */
+  private async runCommand(signal: AbortSignal, run: (signal: AbortSignal) => Promise<DockerResult>): Promise<DockerResult> {
+    const down = this.down.signal;
+    signal.throwIfAborted();
+    down.throwIfAborted();
+    try {
+      const r = await this.explainLimits(() => run(AbortSignal.any([signal, down])));
+      if (r.code !== 0) down.throwIfAborted();
+      return r;
+    } catch (e) {
+      if (!signal.aborted) down.throwIfAborted();
+      throw e;
+    }
   }
 
   /** 失敗したコマンドの間に上限に達していれば、出力の末尾に説明を足す。無いと、`Killed` や `Cannot fork` だけでは原因が分からない */

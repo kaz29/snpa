@@ -44,6 +44,31 @@ describe("設定: repo.baseBranch（K1）", () => {
   });
 });
 
+describe("設定: RunRequest に渡す項目の検証（#113）", () => {
+  const parse = ({ repo, ...over }: Record<string, unknown> = {}) =>
+    Config.safeParse({ repo: { owner: "o", name: "r", cloneUrl: "/r.git", ...(repo as object) }, runsRoot: "runs", sandbox: { cli: ["x"] }, ...over });
+  const badPaths = (over: Record<string, unknown>) => parse(over).error?.issues.map((i) => i.path.join(".")) ?? [];
+
+  it("省略時の値は変わらず、契約の範囲に収まる値は受け付ける", () => {
+    const { data } = parse();
+    assert.deepEqual([data?.maxLoops, data?.repo.apiBase, data?.defaultStack], [5, "https://api.github.com", undefined]);
+    for (const maxLoops of [1, 50]) assert.equal(parse({ maxLoops }).data?.maxLoops, maxLoops);
+    assert.equal(parse({ repo: { apiBase: "https://ghe.example.com/api/v3" } }).data?.repo.apiBase, "https://ghe.example.com/api/v3");
+  });
+  for (const [path, over] of [
+    ["maxLoops", { maxLoops: 60 }],
+    ["maxLoops", { maxLoops: 51 }],
+    ["maxLoops", { maxLoops: 0 }],
+    ["repo.apiBase", { repo: { apiBase: "api.github.com" } }],
+    ["repo.apiBase", { repo: { apiBase: "" } }],
+    ["repo.owner", { repo: { owner: "" } }],
+    ["repo.name", { repo: { name: "" } }],
+    ["defaultStack", { defaultStack: "" }],
+  ] as const) {
+    it(`契約に合わない値は拒否する: ${JSON.stringify(over)}`, () => assert.deepEqual(badPaths(over), [path]));
+  }
+});
+
 describe("設定: approvers の廃止", () => {
   const base = { repo: { owner: "o", name: "r", cloneUrl: "/r.git" }, runsRoot: "runs", sandbox: { cli: ["x"] } };
   it("残っていれば、理由を示してエラーにする", () => {

@@ -59,6 +59,7 @@ export GITHUB_TOKEN=$(gh auth token)
 ```bash
 snpa doctor --stack node-pnpm
 snpa run --spec docs/spec/paging.md --stack node-pnpm
+snpa run --issue 12 --stack node-pnpm   # issue の本文を指示書にする
 ```
 
 - 同梱のスタックは `node-pnpm`、`node-npm`、`php-composer` です。実行するテストや lint のコマンドは `snpa stacks show node-pnpm` で確かめられ、自分のスタックも作れます

@@ -186,7 +186,7 @@ async function project(over: Record<string, unknown> = {}) {
   const server = createServer((req, res) => {
     requests++;
     const labels = Object.values(Labels.parse({})).map((name) => ({ name }));
-    res.setHeader("Content-Type", "application/json").end(JSON.stringify(req.url!.includes("/labels") ? labels : []));
+    res.setHeader("Content-Type", "application/json").end(JSON.stringify(req.url === "/graphql" ? { data: { repository: { id: "x" } } } : req.url!.includes("/labels") ? labels : []));
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   const cli = join(dir, "sandbox.mjs");

@@ -6,6 +6,7 @@ export class FakeTracker implements Tracker {
   issues = new Map<string, Issue>();
   comments = new Map<string, Comment[]>(); // issueId -> comments
   private nextCommentId = 1;
+  private editTimes = new Map<string, string>(); // issueId -> 本文を最後に編集した時刻
   private labelTimes = new Map<string, string>(); // `${issueId} ${label}` -> 最後に付いた時刻
 
   constructor(private readonly now: () => Date = () => new Date()) {}
@@ -13,7 +14,7 @@ export class FakeTracker implements Tracker {
   private failures = new Map<string, number>(); // メソッド名 -> 残りの失敗回数
 
   /** 次の count 回の呼び出しを失敗させる（API の一時的な障害の再現） */
-  failNext(method: "listByLabel" | "getIssue" | "labeledAt" | "setLabels" | "addComment", count: number) {
+  failNext(method: "listByLabel" | "getIssue" | "readBody" | "labeledAt" | "setLabels" | "addComment", count: number) {
     this.failures.set(method, count);
   }
   private maybeFail(method: string) {
@@ -45,6 +46,11 @@ export class FakeTracker implements Tracker {
   async labeledAt(id: string, label: string) {
     this.maybeFail("labeledAt");
     return this.labelTimes.get(`${id} ${label}`) ?? null;
+  }
+
+  async readBody(id: string, label: string) {
+    this.maybeFail("readBody");
+    return { body: this.issues.get(id)!.body, editedAt: this.editTimes.get(id) ?? null, labeledAt: this.labelTimes.get(`${id} ${label}`) ?? null };
   }
 
   /** listByLabel が返し続ける古い内容（GitHub の一覧の反映の遅れの再現） */
@@ -88,6 +94,10 @@ export class FakeTracker implements Tracker {
   }
   reopen(id: string) {
     Object.assign(this.issues.get(id)!, { state: "open", closedAt: null });
+  }
+  humanEdits(id: string, body: string) {
+    this.issues.get(id)!.body = body;
+    this.editTimes.set(id, this.now().toISOString());
   }
   humanLabels(id: string, label: string) {
     const i = this.issues.get(id)!;

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import { GitHubTracker, nextLink } from "../src/adapters/github.js";
 import { Config } from "../src/orchestrator/config.js";
-import { isSafeSpecPath, parseDependencies, parseSpecPath, resolveSpecFile } from "../src/orchestrator/orchestrator.js";
+import { isSafeSpecPath, parseDependencies, resolveSpecFile } from "../src/orchestrator/orchestrator.js";
 import { renderSpecAddendum } from "../src/orchestrator/proposal.js";
 import { LegacyStateError, assertNoLegacyStates } from "../src/orchestrator/state.js";
 import type { Blocker } from "@snpa/common";
@@ -25,9 +25,7 @@ describe("仕様への追記", () => {
 });
 
 describe("issue本文の解釈", () => {
-  it("spec / 依存", () => {
-    assert.equal(parseSpecPath("説明\nspec: docs/a.md\n"), "docs/a.md");
-    assert.equal(parseSpecPath("なし"), null);
+  it("依存", () => {
     assert.deepEqual(parseDependencies("Blocked by #3\nblocked by #12"), [3, 12]);
     assert.deepEqual(parseDependencies("blocked by #3\nBlocked by #12\nblocked by #3"), [3, 12]); // 重複は除く
   });
@@ -195,6 +193,33 @@ describe("GitHubTracker（fetchをモック）", () => {
     });
     assert.equal(await t.labeledAt("1", "ai:ready"), "2026-12-26T12:00:00.000Z");
     assert.equal(await t.labeledAt("1", "ai:review"), null);
+  });
+
+  it("readBody は、本文、最後の編集、ラベルが最後に付いた時刻を、GraphQL の 1 回の要求で読む", async () => {
+    const event = (name: string | null, createdAt: string) => ({ createdAt, label: name && { name } });
+    const issue = {
+      body: "本文", lastEditedAt: "2026-12-26T11:00:00Z",
+      timelineItems: { nodes: [event("ai:ready", "2026-12-26T10:00:00Z"), event("ai:ready", "2026-12-26T12:00:00Z"), event(null, "2026-12-26T12:30:00Z"), event("bug", "2026-12-26T13:00:00Z")] },
+    };
+    const before = calls.length;
+    const ok = mk({ "POST /graphql": { data: { repository: { issue } } } });
+    assert.deepEqual(await ok.readBody("7", "ai:ready"), { body: "本文", editedAt: "2026-12-26T11:00:00Z", labeledAt: "2026-12-26T12:00:00Z" });
+    assert.equal(calls.length, before + 1);
+    assert.equal(calls.at(-1)!.url, "https://api.github.com/graphql");
+    assert.deepEqual(JSON.parse(calls.at(-1)!.body!).variables, { owner: "o", repo: "r", number: 7 });
+    assert.equal((await ok.readBody("7", "ai:other")).labeledAt, null);
+  });
+
+  it("readBody は、200 で返る GraphQL のエラーや、形の違う応答を失敗にする", async () => {
+    await assert.rejects(mk({ "POST /graphql": { data: { repository: null }, errors: [{ message: "Resource not accessible" }] } }).readBody("7", "x"), /Resource not accessible/);
+    for (const data of [undefined, { repository: null }, { repository: { issue: null } }]) await assert.rejects(mk({ "POST /graphql": { data } }).readBody("7", "x"), /GraphQL/);
+  });
+
+  it("GraphQL の URL は、GitHub Enterprise Server では /api/graphql", async () => {
+    const urls: string[] = [];
+    const f = (async (url: string) => (urls.push(url), Response.json({ data: { repository: { id: "x" } } }))) as unknown as typeof fetch;
+    await new GitHubTracker({ owner: "o", repo: "r", token: "t", apiBase: "https://ghe.example/api/v3/", fetch: f }).readGraphql();
+    assert.deepEqual(urls, ["https://ghe.example/api/graphql"]);
   });
 
   it("labeledAt は時計の大きなずれを Date ヘッダーで補正し、小さなずれはそのままにする", async () => {

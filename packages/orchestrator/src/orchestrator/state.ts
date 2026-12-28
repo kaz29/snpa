@@ -15,6 +15,8 @@ export const RunStateFile = z.object({
   baseSha: z.string(),
   specPath: z.string(),
   stack: z.string(),
+  /** 指示書としてコミットした issue の本文。付け直しのとき、本文が変わったか、ファイルを人が直したかを見分ける */
+  issueSpec: z.string().optional(),
   status: z.enum(["running", "retry_wait", "waiting_human", "done"]),
   round: z.number().int().default(0), // blocked で止まった回数（往復の回数）。maxProposalRounds を超えたら回答案を作らない
   retries: z.number().int().default(0),

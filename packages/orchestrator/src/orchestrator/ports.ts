@@ -19,6 +19,15 @@ export interface Comment {
   url: string;
 }
 
+/** 本文と、それを人が確かめた後に編集されていないかを見るための時刻。どちらもトラッカーの時計なので、互いに比べられる */
+export interface IssueBody {
+  body: string;
+  /** 本文を最後に編集した時刻。編集されていなければ null */
+  editedAt: string | null;
+  /** ラベルが最後に付いた時刻。付いた記録が無ければ null */
+  labeledAt: string | null;
+}
+
 /** 課題トラッカー（GitHub Issues など）。差し替え可能にするための最小インターフェース。 */
 export interface Tracker {
   listByLabel(label: string): Promise<Issue[]>;
@@ -26,6 +35,8 @@ export interface Tracker {
   addComment(id: string, body: string): Promise<Comment>;
   /** ラベルが最後に付いた時刻（ISO 8601。このマシンの時計に合わせたもの）。付いた記録が無ければ null。 */
   labeledAt(id: string, label: string): Promise<string | null>;
+  /** 今の本文と、最後の編集、ラベルが最後に付いた時刻を、同じ時点の内容として読む。 */
+  readBody(id: string, label: string): Promise<IssueBody>;
   setLabels(id: string, change: { add?: string[]; remove?: string[] }): Promise<void>;
 }
 

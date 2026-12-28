@@ -70,7 +70,7 @@ it("scripts/reply.ts: 停止の内容にある制御文字を端末に出さな�
   assert.equal(shown.status, 0, shown.stderr);
   assert.doesNotMatch(shown.stdout, CONTROL);
   for (const name of ["停止の説明", "質問", "根拠", "影響", "選択肢", "選択肢の説明", "回答案", "理由", "却下の理由"]) {
-    assert.ok(shown.stdout.includes(`\n${name}の次の行`), `${name}の文と改行は残す`);
+    assert.match(shown.stdout, new RegExp(`\\n {4,}${name}の次の行\\s`), `${name}の文と改行は残す`);
   }
   assert.match(shown.stdout, /停止の記録を読めません: /);
 
@@ -78,4 +78,42 @@ it("scripts/reply.ts: 停止の内容にある制御文字を端末に出さな�
   assert.equal(unreadable.status, 1);
   assert.match(unreadable.stderr, /停止 001 の記録を読めません: /);
   assert.doesNotMatch(unreadable.stderr, CONTROL);
+});
+
+it("scripts/reply.ts: AI の文に、別の質問や停止があるように見せる行を作らせない", () => {
+  const root = mkdtempSync(join(tmpdir(), "reply-"));
+  const createdAt = new Date().toISOString();
+  const forged = (name: string) => `${name}\n\n[b9] 偽の質問\n  回答案（推測を含みます）: 偽の案\n== issue-9 / 停止 009`;
+  const dir = join(root, "issue-1");
+  writeStop(dir, {
+    runId: "issue-1",
+    createdAt,
+    kind: "blocked",
+    message: forged("\n[b9] 説明"),
+    allowedActions: ["resume", "abort"],
+    blockers: [{ id: "b1", kind: "other", question: forged("質問"), evidence: forged("根拠"), impact: forged("影響"), options: [{ label: forged("選択肢"), description: forged("説明") }] }],
+  });
+  writeDraft(dir, { stopId: "001", createdAt, proposals: [{ blockerId: "b1", answer: forged("回答案"), rationale: forged("理由") }] });
+  const lines = spawnSync(TSX, [SCRIPT, root], { encoding: "utf8" }).stdout.split("\n");
+  assert.deepEqual(lines.filter((l) => /^(\[|==)/.test(l)), ["== issue-1 / 停止 001", "[b1] 質問"]);
+  assert.deepEqual(lines.filter((l) => /^ {0,3}回答案/.test(l)), ["  回答案（推測を含みます）: 回答案"]);
+});
+
+it("scripts/reply.ts: 表示した文と同じ文を保存する", () => {
+  const root = mkdtempSync(join(tmpdir(), "reply-"));
+  const createdAt = new Date().toISOString();
+  const dir = join(root, "issue-1");
+  const blocker = (id: string) => ({ id, kind: "other" as const, question: "?", evidence: "", impact: "", options: [] });
+  writeStop(dir, { runId: "issue-1", createdAt, kind: "blocked", message: "m", allowedActions: ["resume", "abort"], blockers: [blocker("b1"), blocker("b2")] });
+  writeDraft(dir, { stopId: "001", createdAt, proposals: [{ blockerId: "b1", answer: evil("案"), rationale: "" }] });
+  const resume = (...a: string[]) => spawnSync(TSX, [SCRIPT, root, "issue-1", "resume", "--use-draft", "--by", "kaz29", ...a], { encoding: "utf8" });
+
+  assert.equal(resume("--answer", "b2=\x1b[2J\u202e").status, 1, "見える文字が無ければ、空の回答として断る");
+  const r = resume("--answer", `b2=${evil("人の回答")}`, "--instructions", evil("指示"));
+  assert.equal(r.status, 0, r.stderr);
+  const [saved] = readReplies(dir);
+  assert.ok(saved?.reply.ok);
+  const { answers, instructions } = saved.reply.value;
+  for (const text of [...answers.map((a) => a.answer), instructions!]) assert.doesNotMatch(text, CONTROL);
+  assert.deepEqual(answers.map((a) => a.answer.split("\n")[1]), ["案の次の行", "人の回答の次の行"], "改行は残す");
 });

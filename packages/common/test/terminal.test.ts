@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { plainText } from "../src/index.js";
+import { indentRest, plainText } from "../src/index.js";
 
 describe("plainText", () => {
   it("エスケープシーケンスを取り除く", () => {
@@ -16,8 +16,16 @@ describe("plainText", () => {
   it("双方向制御文字を取り除く", () => {
     assert.equal(plainText("a\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069b"), "ab");
   });
+  it("端末に見えないまま、AI には読める文字を取り除く", () => {
+    const hidden = [..."abc"].map((c) => String.fromCodePoint(0xe0000 + c.charCodeAt(0))).join("");
+    assert.equal(plainText(`a${hidden}\u200b\u2060\u2064\u2028\u2029\ufeffb`), "ab");
+  });
   it("ふつうの文は変えない", () => {
-    const text = "日本語 [b1] 100% — “引用” 👨‍👩‍👧 עברית";
+    const text = "日本語 [b1] 100% — “引用” 👨‍👩‍👧 עברית 葛\u{e0100} می\u200cخواهم";
     assert.equal(plainText(text), text);
   });
+});
+
+it("indentRest: 前後の空白を除き、2 行目以降を字下げする", () => {
+  assert.equal(indentRest("\n1\n[b2] 2\n\n3\n", 4), "1\n    [b2] 2\n    \n    3");
 });

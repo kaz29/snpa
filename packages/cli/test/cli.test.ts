@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, it } from "node:test";
 
-const BIN = resolve(import.meta.dirname, "../bin/snpa.mjs");
+/** SNPA_CLI で、配布物の入口に替えられる（pnpm test:package） */
+const BIN = process.env.SNPA_CLI ?? resolve(import.meta.dirname, "../bin/snpa.mjs");
 const tmp = () => mkdtempSync(join(tmpdir(), "snpa-cli-"));
 /** リポジトリの外から起動する。どこからでも動くことを兼ねて確かめる */
 const snpa = (args: string[], opts: { env?: Record<string, string>; input?: string } = {}) => {

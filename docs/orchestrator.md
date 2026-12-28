@@ -6,7 +6,7 @@
 ```bash
 GITHUB_TOKEN=... snpa start <config.json>
 ```
-`snpa` は `packages/cli` のコマンドで、リポジトリの中では `node packages/cli/bin/snpa.mjs` で動く（D41）。
+`snpa` は `npm install -g snpa` で入るコマンド（公開前）。リポジトリの中では `node packages/cli/bin/snpa.mjs` で動く（D41）。
 
 `start.ts` は config を検証し、依存（`GitHubTracker` / `CommandProposer` / `GitOps` / `ProcessRunner`）を組み立てて `recover()` → `tick()` を `pollIntervalMs` ごとに回す。SIGINT/SIGTERM を受けると新しい sandbox の起動をやめ、動いている sandbox に SIGTERM を送り、すべて終わるまで待って終了する（`killGraceMs` を過ぎたものは SIGKILL。止めた run は次回起動時の `recover()` で再開）。起動の直前でラベルの更新を待っていた run も起動しない（state は `running` で保存済みなので、同じく `recover()` で再開する）。処理中の tick は 3 秒だけ待つ。常駐の仕組み（systemd など）の停止の猶予は `killGraceMs` より長くする。`node` が Volta の shim だと、shim に送った SIGTERM は本体に届かず、本体が動き続ける。`snpa` を Volta で入れたときの `snpa` も shim なので同じ。常駐させるときは、`snpa doctor` が示す `node` と CLI の絶対パスで起動し、本体に直接シグナルを送る。動いている間に `snpa` や `node` を更新すると、次に起動する sandbox が前の場所を見つけられないことがあるので、止めてから更新する。
 

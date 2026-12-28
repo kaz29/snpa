@@ -14,7 +14,7 @@
 - `src/run.ts`（`executeRun`）: 実行の枠。status / events / heartbeat / 終了コードを一手に書く
 - `src/flow.ts`: フローの型。フェーズの実装は `FlowContext`（`phase` / `update` / `emit` / `signal`）だけを通して報告し、結果を返すか `RunFailure` を投げる
 - `src/redact.ts`: 秘密情報の除去
-- `src/stack.ts`: スタック定義のスキーマと読み込み（`stacks list` / `stacks validate` / `stacks show`）
+- `src/stack.ts`: スタック定義のスキーマと読み込み（`stacks list` / `stacks validate` / `stacks show`）。同梱のスタックは、配布物では `snpa.mjs` の隣の `stacks/`、リポジトリの中では直下の `stacks/`
 - `src/doctor.ts`: 前提の点検
 - `src/prepare.ts`: `run --spec` の準備（前提の確認、専用の clone、指示書のコミット、`request.json`）
 - `src/status.ts`: `status.json` と実行中のイベントの人向けの表示と、実行中かどうかの判定
@@ -26,7 +26,7 @@
 - `src/work-tree.ts`: ホスト側の git の操作（書きかけの退避、コミット、指示書の保護）
 - `src/container.ts`: コンテナと volume の操作、`setup`。`src/image.ts`: 派生イメージ。`src/clean.ts`: 片付け。`src/workspace.ts`: clone の検査と `depDirs` の展開。`src/docker.ts`: `docker` コマンドの実行
 
-人が使う `snpa` コマンドは `packages/cli` にあり、この CLI とオーケストレーター（`snpa start` / `reply` / `propose`）を束ねる（D41）。下のコマンドは、引数をそのまま `src/cli.ts` の `main` に渡す。
+人が使う `snpa` コマンドは `packages/cli` にあり（`npm install -g snpa` で入る。公開前）、この CLI とオーケストレーター（`snpa start` / `reply` / `propose`）を束ねる（D41）。下のコマンドは、引数をそのまま `src/cli.ts` の `main` に渡す。
 
 オーケストレーターの `sandbox.cli` は、`snpa start` で起動するなら書かなくてよい。動いている `snpa` 自身を、`node` の実体と絶対パスで起動する。別の CLI を使うときは絶対パスで書く。Volta の shim の `node` を挟むと SIGTERM が届かず、CLI が残る。`node` と CLI の絶対パスは `snpa doctor` で分かる。
 

@@ -25,5 +25,5 @@ snpa（GitHub Issues を起点に、Docker サンドボックス内の Claude �
 
 ## 開発の前提
 - Node.js ≥ 22 + TypeScript、pnpm monorepo。Python は使わない。
-- 変更後は `pnpm typecheck && pnpm test` を通す。sandbox との境界や sandbox CLI を変えたら、`pnpm test:real` も通す（Docker が必要。CI では毎回動く）。同梱のスタックや、イメージと外への通信の扱いを変えたら、`pnpm test:stacks` も通す（外部のレジストリにもつなぐ）。
+- 変更後は `pnpm typecheck && pnpm test` を通す。sandbox との境界や sandbox CLI を変えたら、`pnpm test:real` も通す（Docker が必要。CI では毎回動く）。同梱のスタックや、イメージと外への通信の扱いを変えたら、`pnpm test:stacks` も通す（外部のレジストリにもつなぐ）。`packages/cli` や、実行時に読むファイルを変えたら、`pnpm test:package` も通す（npm のレジストリにつなぐ）。
 - 契約（`packages/common/src/schema.ts`）を変えたら `pnpm gen:jsonschema` で `packages/common/jsonschema/` を再生成し、[contract.md](contract.md) を更新する。

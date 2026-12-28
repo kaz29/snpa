@@ -1,4 +1,4 @@
-import { lstatSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,8 +10,12 @@ import { RunFailure } from "./flow.js";
 import { SERVICE_LIMITS, WORK_LIMITS, type Limits } from "./limits.js";
 import { PROXY_ALIAS } from "./proxy.js";
 
-/** 同梱のスタック（このリポジトリの stacks/）。対象リポジトリに置くと、コンテナ内の AI が自分の実行条件を書き換えられる */
-export const BUNDLED_STACKS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "../../../stacks");
+const here = dirname(fileURLToPath(import.meta.url));
+/**
+ * 同梱のスタック。配布物では snpa.mjs の隣、リポジトリの中では直下の stacks/。
+ * 対象リポジトリに置くと、コンテナ内の AI が自分の実行条件を書き換えられる
+ */
+export const BUNDLED_STACKS_DIR = [resolve(here, "stacks"), resolve(here, "../../../stacks")].find((dir) => existsSync(dir))!;
 
 const Text = z.string().trim().min(1);
 /** 親を指す `..` や、clone 全体を覆う `.` を含まない相対パス */

@@ -84,6 +84,16 @@ describe("WorkTree", () => {
     assert.equal(r.git("show", "--name-status", "--format=", "HEAD"), "A\tother/spec.md");
   });
 
+  it("指示書が深い場所にあっても、途中のフォルダにあるほかのファイルは変えられる", async () => {
+    const r = await repo({ "docs/specs/a/spec.md": "仕様", "docs/guide.md": "g", "docs/specs/other.md": "o", "docs/specs/a/note.md": "n" });
+    const tree = await r.open();
+    const files = await tree.specFiles("docs/specs/a/spec.md");
+    assert.deepEqual(files, ["docs/specs/a/spec.md"]);
+    for (const f of ["docs/specs/a/spec.md", "docs/guide.md", "docs/specs/other.md", "docs/specs/a/note.md"]) r.write(f, "変更");
+    assert.deepEqual(await tree.stage(files), ["docs/specs/a/spec.md"]);
+    assert.deepEqual(["docs/specs/a/spec.md", "docs/guide.md", "docs/specs/other.md", "docs/specs/a/note.md"].map(r.read), ["仕様", "変更", "変更", "変更"]);
+  });
+
   it("CI の定義への追加・変更・削除は戻し、ほかの .github は変えられる", async () => {
     const r = await repo({ ".github/workflows/ci.yml": "ci", ".github/actions/a/action.yml": "a" });
     const tree = await r.open();

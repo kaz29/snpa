@@ -139,7 +139,7 @@ flowchart LR
 - `openFindings` は `must` の件数。`lastReview.summary` には、要約と `must` の一覧を入れる。上限で止まったとき、人がこれを見る
 - 最新の指摘を `out/findings.json` に置き、次のループに渡す。`out` はコンテナから見えないので、AI は書き換えられない。上限で止まって人が再開したとき（`loopStart` = 0）も渡し、`instructions` と食い違えば `instructions` を優先させる
 - 2 回目以降のレビューでは、まず前回の指摘が直ったかを確かめさせる
-- テストか lint が通らないまま修正の回数を使い切ったら、レビューは省き、`lastReview` を「テストが通らない」という `must` 1 件にする。レビューはしていないので `review_result` は出さない。前回の指摘は、直ったかを確かめていないので `findings.json` に残し、次のループにも渡す
+- テストか lint が通らないまま修正の回数を使い切ったら、レビューは省き、`lastReview` を「テストが通らない」という `must` 1 件にする。レビューはしていないので `review_result` は出さない。前回のレビューの指摘は、場所の無いものも含めて、直ったかを確かめていないので `findings.json` に残し、次のループにも渡す
 - 作業ブランチに CLI のコミットが無ければ、`findings.json` は消す。今のコードへの指摘ではないため
 - 差分が 200KB を超えたら、変更ファイルの一覧と途中までを渡し、残りは直接読ませる
 
@@ -165,9 +165,10 @@ flowchart LR
 - **テストの前に `git add` し、その内容だけをコミットする**。テストが作ったファイル（カバレッジなど）や、テストのコードによる書き換えが混ざらない
 - **コンテナを再起動する**: Claude やテストが裏で残したプロセスが、確認とコミットの間にファイルを書き換えないようにする。`node_modules` などの volume は残る
 - **別の `.git` を調べる**: 作業ツリーの中にあると、ホストの git がその設定を読み、仕込まれたコマンドを実行しうる。git を呼ぶ前に、ファイルとして探す（無視されるファイルの中も含む）。submodule のあるリポジトリは対象外になる
-- **git の設定**: `core.hooksPath=/dev/null`、`core.fsmonitor=false`、`commit.gpgSign=false`。ホストの個人設定は読まない（`GIT_CONFIG_GLOBAL=/dev/null`、`GIT_CONFIG_NOSYSTEM=1`）。このため、Git LFS や git-crypt のように `.gitattributes` の `filter` を使うリポジトリは対象外で、見つけたら最初に止める
+- **git の設定**: `core.hooksPath=/dev/null`、`core.fsmonitor=false`、`commit.gpgSign=false`。ホストの個人設定は読まない（`GIT_CONFIG_GLOBAL=/dev/null`、`GIT_CONFIG_NOSYSTEM=1`）。このため、Git LFS や git-crypt のように `.gitattributes` の `filter` を使うリポジトリは対象外で、見つけたら最初に止める。AI が実行中に足したときは、コミットに入ると次の起動から止まるので、そのファイルへの変更を戻し、確認の失敗として AI に別の方法で直させる
 - **指示書は AI に変えさせない**。仕様は人の回答だけで変わる（D7、D8）。変更があれば戻し、警告を残す。戻せるように、指示書はコミット済みでなければ始めない（`SPEC_INVALID`）
 - **コミットする人の名前**: オーケストレーターが、設定の `git.userName` / `userEmail` を `GIT_AUTHOR_*` / `GIT_COMMITTER_*` で CLI に自動で渡す。設定項目は増えない。手で動かすときはホストの git の設定を使い、どちらも無ければ最初に止める
+- 題名と要約の中の `#7` などは、マージしたときに別の issue が閉じないよう、`# 7` のように離す。閉じるのは、PR の本文の `Closes` に書いた issue だけ
 - 変更が無ければコミットしない
 
 コミットの例:
@@ -201,7 +202,7 @@ Snpa-Phase: test_impl
 | エラー | 再試行 | 意味 |
 |---|---|---|
 | `BASELINE_TESTS_FAILED` | しない | 実装を始める前から、テストが通らない |
-| `PROXY_FAILED` | する | 中継を用意できない |
+| `PROXY_FAILED` | する | 中継か出口を用意できないか、実行中に止まった |
 | `SERVICE_FAILED` | する | テストに必要なサービスが起動しないか、テストの間に落ちた（[services.md](services.md)） |
 | `NESTED_GIT` | しない | 作業ツリーの中に別の `.git` がある |
 | `REPO_UNSUPPORTED` | しない | submodule か、Git LFS などの `filter` を使っている |

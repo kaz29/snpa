@@ -183,6 +183,10 @@ flowchart LR
 ### 再試行の起動に失敗したとき（startDueRetries）
 issue の取得、`syncBranch`、起動（`launch`）のどれかに失敗したら、これも 1 回の再試行として `retries` に数え、同じバックオフで `retry_wait` に戻す。`retries` が `maxRetries` に達していれば `needs_human` の停止にする。`recover()` で拾った run と、着手時・回答の適用後の起動も同じ。1 件の失敗で他の run の処理は止めない。
 
+着手時のワークスペースの準備（clone、fetch、作業ブランチの push など）に失敗したら、`ai:ready` のまま、同じ回数と間隔（`maxRetries`、`retryBackoffMs`）でやり直す。使い切ったら `needs_human` の停止にする。回数はメモリにだけ持ち、再起動するか `ai:ready` を外すと 0 に戻る。
+
+GitHub の rate limit に達したら、応答が示す時刻（`retry-after` か `x-ratelimit-reset`。無ければ 1 分後、最長で 1 時間後）まで、オーケストレーターは API の要求を送らない。その間の tick はエラーをログに残して終わり、実行中の sandbox は動き続ける。待った後は次の tick から続く。sandbox が PR を作るときの要求は対象外。
+
 ## 無応答検知（ProcessRunner）
 - `monitorIntervalMs`（既定 1 秒）ごとに `out/status.json` と `out/events.jsonl` の mtime を見て、最終更新から `stallTimeoutMs`（既定 5 分）経過で SIGTERM、`killGraceMs`（既定 10 秒）後に SIGKILL。
 - 起動前に前回の `status.json` を `status.prev.json` へ退避する（前回の最終状態を誤読しないため）。
@@ -220,7 +224,7 @@ sequenceDiagram
 
 | 場面 | 起きること |
 |---|---|
-| 着手時の clone や fetch が、リモートの応答を待ち続ける | 10 分で打ち切り、`ai:needs-human`（「ワークスペースの準備に失敗しました: git clone が 600 秒以内に終わりませんでした」）。作りかけの clone は残さないので、`ai:ready` を付け直せば clone からやり直す |
+| 着手時の clone や fetch が、リモートの応答を待ち続ける | 10 分で打ち切り、やり直さずに`ai:needs-human`（「ワークスペースの準備に失敗しました: git clone が 600 秒以内に終わりませんでした」）。作りかけの clone は残さないので、`ai:ready` を付け直せば clone からやり直す |
 | 再試行の前の fetch が止まる | 起動の失敗として数え、間隔を空けてやり直す（「再試行の起動に失敗したとき」） |
 | 回答を反映する push が止まる | 反映の失敗として、`maxRetries` 回までやり直す（「停止と回答」） |
 | credential helper が無く、git がユーザー名を聞こうとする | 待たずに失敗する（`terminal prompts disabled`）。SSH の鍵のパスフレーズや、接続先の確認も同じ |

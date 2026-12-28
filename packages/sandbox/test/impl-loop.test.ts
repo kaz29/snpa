@@ -237,6 +237,27 @@ describe("実装のループ（偽の Claude と実際の Docker）", { skip: no
     s.clean();
   });
 
+  it("場所の無い指摘も、テストが通らないループをまたいで残す。テストの失敗の記録は溜めない", async () => {
+    const whole: Finding = { ...must, file: "", line: null, problem: "全体の作りを直す" };
+    const failing = [work(write("t/new.sh", "test -e app")), work("true"), work("true"), work("true")];
+    const s = scenario([analysis, work("touch t1"), work("touch a1"), review([whole]), ...failing, ...failing]);
+    await s.go(20, { maxLoops: 3 });
+    const problems = loadFindings(s.req.outputDir)!.findings.map((f) => f.problem.split("\n")[0]);
+    assert.deepEqual(problems, ["テストか lint が通らない", "全体の作りを直す"]);
+    assert.equal(s.input(9).previousFindings.length, 2);
+    s.clean();
+  });
+
+  it("filter を使う .gitattributes はコミットせず、別の方法に直させる", async () => {
+    const filter = "echo '*.png filter=lfs' > .gitattributes";
+    const s = scenario([analysis, work(`touch t1; ${filter}`), work(`touch app; ${filter}`), work("touch app2"), review()]);
+    await s.go(0);
+    for (const n of [3, 4]) assert.match(JSON.stringify(s.input(n).checks), /\.gitattributes[^]*filter/);
+    assert.equal(sh("git", ["log", "--format=%H", "--", ".gitattributes"], s.workdir), "");
+    assert.deepEqual(s.log(), ["test: t (#1)|1", "feat: t (#1)|1"]);
+    s.clean();
+  });
+
   it("始める前からテストが通らないか、終わらなければ、Claude を呼ばずに止める", async () => {
     for (const [base, message] of [["echo 元から; false", /元から/], ["sleep 300", /打ち切り/]] as const) {
       const s = scenario([], { files: { "t/base.sh": base }, commandTimeoutMs: 3_000 });

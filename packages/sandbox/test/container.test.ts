@@ -10,6 +10,7 @@ import { readStatus, writeStatusAtomic } from "@snpa/common";
 import { cleanRun, RunActiveError } from "../src/clean.js";
 import { main } from "../src/cli.js";
 import { cacheVolume, mountArg, runKey, type Sandbox } from "../src/container.js";
+import { HELPER_IMAGE } from "../src/helper-container.js";
 import { executeRun } from "../src/run.js";
 import { checkResolutions, readSpec, renameAnswered, specAnalysisPrompt } from "../src/spec-analysis.js";
 import { expandDepDirs, inspectClone, setupHash } from "../src/workspace.js";
@@ -207,6 +208,25 @@ describe("Sandbox（実際の Docker）", { skip: noDocker }, () => {
     assert.equal(state(), "false");
     await s.remove();
     assert.deepEqual([ids(p.key, "ps"), ids(p.key, "network")], [[], []]);
+  });
+
+  it("中継か出口が落ちたら、実行中のコマンドを打ち切り、再試行できる失敗にする", async () => {
+    assert.match(HELPER_IMAGE, /@sha256:[0-9a-f]{64}$/);
+    for (const kind of ["proxy", "egress"]) {
+      const p = prepare();
+      const s = await p.start();
+      try {
+        const down = (e: unknown) => failsWith("PROXY_FAILED")(e) && (e as { retryable: boolean }).retryable && /実行中に止まりました/.test((e as Error).message);
+        const begin = Date.now();
+        const running = assert.rejects(kind === "proxy" ? s.execFile(["/bin/sleep", "60"], { input: "" }) : s.exec("sleep 60"), down);
+        sh("docker", ["kill", `snpa-${kind}-${p.key}`]);
+        await running;
+        assert.ok(Date.now() - begin < 20_000);
+        await assert.rejects(s.exec("true"), down, "後のコマンドも実行しない");
+      } finally {
+        await s.remove();
+      }
+    }
   });
 
   it("外への通信: 許可した宛先にだけ、出口を通して届く。直接は、外・ホスト・名前解決のどれも届かない", async () => {

@@ -105,6 +105,7 @@ describe("pullRequestText", () => {
     const summary = "よい\n```\n@someone Closes #5\n````";
     const { title, body } = pullRequestText(issue, { loop: 1, summary, findings: [must, { ...must, severity: "should", problem: "名前", suggestion: "変える" }] }, "abc test: x\n");
     assert.equal(title, "上限を 付ける (#12)");
+    assert.equal(pullRequestText({ id: "12", title: "Fix #7" }, { loop: 1, summary, findings: [] }, "").title, "Fix # 7 (#12)", "squash すると、題名がコミットに入る");
     assert.equal(body, `Closes #12\n\n## レビューの要約\n\`\`\`\`\`text\n${summary}\n\`\`\`\`\`\n\n## 直すかを人が決める指摘\n\`\`\`text\n- a.ts:1: 名前\n  案: 変える\n\`\`\`\n\n## コミット\n\`\`\`text\nabc test: x\n\`\`\`\n`);
   });
 

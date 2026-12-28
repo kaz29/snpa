@@ -18,6 +18,7 @@ snpa（GitHub Issues を起点に、Docker サンドボックス内の Claude �
 | [finalize.md](finalize.md) | push と Draft PR の作成、CI の定義の保護 | 実装済み（#18、#23） |
 | [contract-test.md](contract-test.md) | 契約適合テスト。オーケストレーターの e2e を実 CLI で通す | 実装済み（#20） |
 | [human-cli.md](human-cli.md) | 人用コマンド（`run --spec` / `status` / `doctor`） | 実装済み（#19） |
+| [release.md](release.md) | npm への公開の手順。初回の公開と、Trusted Publishing の設定 | 未実施（#106） |
 | [decisions.md](decisions.md) | 決定済みの方針とその理由 | — |
 | [roadmap.md](roadmap.md) | 未決事項・既知の課題・残作業 | 作業の起点 |
 

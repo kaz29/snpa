@@ -9,6 +9,8 @@ export const RunStateFile = z.object({
   runId: z.string(),
   issueId: z.string(),
   issueNumber: z.number().int(),
+  /** 着手したときの issue の題名。後から書き換えられても、起動にはこれを使う。項目の無い以前の版の state では、次の起動で決まる */
+  issueTitle: z.string().optional(),
   branch: z.string(),
   baseSha: z.string(),
   specPath: z.string(),

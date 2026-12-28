@@ -5,14 +5,14 @@ import { describe, it } from "node:test";
 import { readStops, writeReceipt, writeReply, writeStop } from "@snpa/common";
 import type { Orchestrator } from "../src/orchestrator/orchestrator.js";
 import { saveState } from "../src/orchestrator/state.js";
-import { T, attemptsOf, body, clock, closings, dirOf, eventsOf, lastStop, receiptOf, reply, requestOf, settle, setup, sh, sleep, stateOf, type Setup } from "./helpers.js";
+import { T, attemptsOf, body, clock, closings, dirOf, eventsOf, lastStop, receiptOf, reply, requestOf, settle, setup, sh, sleep, stateOf, switchScenario, type Setup } from "./helpers.js";
 
 /** issue を止まるところまで進める */
 async function stopped(s: Setup, n: number, scenario: string) {
   s.tracker.add({ number: n, title: `[${scenario}]`, body, labels: ["ai:ready"] });
   await settle(s.orch);
 }
-const fix = (s: Setup, n: number) => (s.tracker.issues.get(String(n))!.title = "[ok]"); // 原因が直った想定
+const fix = (s: Setup, n: number) => switchScenario(s, n, "[ok]"); // 原因が直った想定
 const count = (text: string, re: RegExp) => [...text.matchAll(re)].length;
 /** 新しいプロセスで起動し直した想定 */
 function restart(s: Setup): Orchestrator {
@@ -256,7 +256,7 @@ describe("e2e: 停止と回答（stops / replies / receipts）", { concurrency: 
   it("再開時のラベルの更新に失敗しても起動し、次の tick で反映する", T, async () => {
     const s = setup();
     await stopped(s, 11, "cancelled");
-    s.tracker.issues.get("11")!.title = "[stall]";
+    switchScenario(s, 11, "[stall]");
     reply(s, 11);
     s.tracker.failNext("setLabels", 1);
     await s.orch.tick();
@@ -272,7 +272,7 @@ describe("e2e: 停止と回答（stops / replies / receipts）", { concurrency: 
   it("ラベルが needs-human のまま再起動しても、回答で再開した run は止めない", T, async () => {
     const s = setup();
     await stopped(s, 12, "cancelled");
-    s.tracker.issues.get("12")!.title = "[stall]";
+    switchScenario(s, 12, "[stall]");
     reply(s, 12);
     s.tracker.failNext("setLabels", 1);
     await s.orch.tick();
@@ -375,7 +375,7 @@ describe("e2e: 停止と回答（stops / replies / receipts）", { concurrency: 
     const s = setup();
     await stopped(s, 19, "cancelled");
     rmSync(join(dirOf(s, 19), "out", "attempt.txt")); // [flaky] は 1 回目だけ失敗する
-    s.tracker.issues.get("19")!.title = "[flaky]";
+    switchScenario(s, 19, "[flaky]");
     reply(s, 19, { instructions: "指示A" });
     await settle(s.orch);
     assert.equal(attemptsOf(s, 19), 3, "最初の停止、[flaky] の失敗、再試行");
@@ -630,7 +630,7 @@ describe("e2e: 停止と回答（stops / replies / receipts）", { concurrency: 
     await s.orch.tick();
     assert.equal(receiptOf(s, 22, resume), null);
     assert.equal(receiptOf(s, 23, abort)!.result, "accepted");
-    s.tracker.issues.get("24")!.title = "[ok]";
+    switchScenario(s, 24, "[ok]");
     await s.orch.shutdown();
     const orch2 = s.make();
     orch2.recover();

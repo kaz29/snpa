@@ -107,7 +107,21 @@ stateDiagram-v2
 | `needsClean` | 起動した後、まだ片付けていない。issue が閉じて `clean` が成功したら `false` に戻す |
 | `pendingLabel` | issue にまだ反映できていない状態ラベル。`label: null` は「すべて外す」 |
 | `pendingComment` | issue にまだ投稿できていない完了のコメント |
+| `issueTitle` | 着手したときの issue の題名（下記「issue の書き換え」） |
 | `branch`, `baseSha`, `specPath`, `stack`, `issueId`, `issueNumber` | |
+
+### issue の書き換え
+issue の作者は、いつでも題名と本文を書き換えられる。起動には、着手したときの内容を使う。
+
+| 内容 | 決まるとき | その後の書き換え |
+|---|---|---|
+| 題名（AI への入力、コミット、PR に入る） | 着手（`issueTitle`） | 再試行、再起動後の復旧、回答後の再開には影響しない |
+| `spec:` のパスとスタック | 着手（`specPath`、`stack`） | 同上 |
+| `blocked by #N` | 着手 | 見ない |
+
+- 着手し直すのは、人が `ai:ready` を付け直したときだけ。そのときは、すべて読み直す
+- `ai:ready` を付けてから着手するまでの書き換えは、そのまま使われる。空きが無ければ、待つ時間は長くなる。**`ai:ready` を付ける人が、内容に責任を持つ**。`spec:` で指せるのはリポジトリ内のファイルだけなので、issue だけでは指示書の中身を変えられない
+- run を起こせるのは、`ai:ready` を付けられる人。GitHub では、リポジトリの triage 以上の権限が要る。issue テンプレートの `labels` に `ai:ready` を書くと、権限の無い人の issue にも付くので、書いてはいけない
 
 ### `state.json` を読めないとき
 JSON の破損・スキーマ不一致・読み取り失敗は「state なし」と区別する（`loadState` が `StateUnreadableError` を投げる）。その run だけを `needs_human` の停止にし（回答は `abort` のみ）、他の run は続ける。壊れたファイルは上書きせずに残し、場所と理由を停止に書く。以下「引き渡す」はこの停止を作ること。

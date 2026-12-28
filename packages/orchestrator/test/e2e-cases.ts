@@ -3,7 +3,7 @@ import { existsSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { readStatus } from "@snpa/common";
 import { describe, it } from "node:test";
-import { attemptsOf, body, closings, dirOf, lastStop, receiptOf, reply, requestOf, settle, sh, sleep, stateOf, type Setup } from "./helpers.js";
+import { attemptsOf, body, closings, dirOf, lastStop, receiptOf, reply, requestOf, settle, sh, sleep, stateOf, switchScenario, type Setup } from "./helpers.js";
 import { assertContract, type E2eTarget } from "./targets.js";
 
 /** 相手（偽 sandbox か実 CLI）によらず成り立つ e2e。相手に固有のことは、それぞれのテストに書く */
@@ -75,7 +75,7 @@ export const defineE2e = (target: E2eTarget) => describe(`orchestrator e2e（実
     await settle(s.orch);
     assert.equal(requestOf(s, 60).mode, "new");
     assert.equal(requestOf(s, 60).loopStart, 0);
-    s.tracker.issues.get("60")!.title = "[ok]";
+    switchScenario(s, 60, "[ok]");
     s.tracker.humanLabels("60", "ai:ready");
     await settle(s.orch);
     assert.deepEqual(s.tracker.labelsOf("60"), ["ai:review"]);
@@ -117,7 +117,7 @@ export const defineE2e = (target: E2eTarget) => describe(`orchestrator e2e（実
     const s = setup();
     s.tracker.add({ number: 64, title: "[loop]", body, labels: ["ai:ready"] });
     await settle(s.orch);
-    s.tracker.issues.get("64")!.title = "[ok]";
+    switchScenario(s, 64, "[ok]");
     s.tracker.humanLabels("64", "ai:ready");
     // ラベル変更で止まったまま落ちた想定（以後この orch は使わない）
     const setLabels = s.tracker.setLabels;
@@ -305,7 +305,7 @@ export const defineE2e = (target: E2eTarget) => describe(`orchestrator e2e（実
     }
     assert.deepEqual(s.tracker.labelsOf("20"), ["ai:running"]); // ラベルは running のまま残る
 
-    issue.title = "[ok]"; // 原因が直った想定
+    switchScenario(s, 20, "[ok]"); // 原因が直った想定
     const orch2 = s.make(); // 新プロセス
     orch2.recover();
     await settle(orch2);

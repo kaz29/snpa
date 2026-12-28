@@ -1,0 +1,67 @@
+name: Release
+
+# 公開の手順と、npm・GitHub 側の設定は docs/release.md
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: テスト
+    uses: ./.github/workflows/ci.yml
+
+  # 依存パッケージのコードが動くのはここまで。公開の権限（id-token）は渡さない
+  pack:
+    name: 配布物を作って確かめる
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: タグと package.json の版が同じか確かめる
+        run: |
+          version="$(node -p 'require("./packages/cli/package.json").version')"
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::タグは $GITHUB_REF_NAME ですが、packages/cli/package.json の版は $version です"
+            exit 1
+          fi
+      - uses: pnpm/action-setup@v6
+      # 公開するものを作るので、ほかの run が書いたキャッシュは使わない
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter snpa pack --pack-destination "$RUNNER_TEMP/package"
+      # 作り直さず、公開する tgz そのものを確かめる
+      - run: SNPA_TGZ="$(ls "$RUNNER_TEMP"/package/*.tgz)" pnpm test:package
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package
+          path: ${{ runner.temp }}/package/*.tgz
+          if-no-files-found: error
+
+  publish:
+    name: npm に公開する
+    needs: [test, pack]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: npm
+    permissions:
+      id-token: write # Trusted Publishing。長期トークンは置かない
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: package
+          path: package
+      # Trusted Publishing には npm 11.5.1 以上が要る。Node 22 に付くのは npm 10 なので 24 にする
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - run: npm publish ./package/*.tgz --access public

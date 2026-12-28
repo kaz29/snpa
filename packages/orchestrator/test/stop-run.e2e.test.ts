@@ -17,7 +17,8 @@ const signals = {
 /** 居座る run を起動し、動き出すまで待つ */
 async function started(title = "[stop]", over: Record<string, unknown> = {}) {
   const c = clock();
-  const s = setup(over, { now: c.now });
+  // 合図の後に結果を書き終える前に SIGKILL されると、重なった結果を確かめられない。猶予は本番の既定値にする
+  const s = setup({ sandbox: { killGraceMs: 10_000 }, ...over }, { now: c.now });
   s.tracker.add({ number: 1, title, body, labels: ["ai:ready"] });
   await s.orch.tick();
   const deadline = Date.now() + 30_000;

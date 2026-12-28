@@ -51,8 +51,10 @@ Install snpa and set your credentials.
 ```bash
 npm install -g @snpa/cli
 
-export CLAUDE_CODE_OAUTH_TOKEN=...    # Create it with `claude setup-token`. For an API key, use ANTHROPIC_API_KEY
-export GITHUB_TOKEN=$(gh auth token)  # If you don't use gh, set a token directly
+# Create it with `claude setup-token`. For an API key, set ANTHROPIC_API_KEY instead
+export CLAUDE_CODE_OAUTH_TOKEN=...
+# If you don't use gh, set a token directly
+export GITHUB_TOKEN=$(gh auth token)
 ```
 
 Inside a clone of the target repository, check the prerequisites and then pass in a spec.

@@ -48,8 +48,10 @@ flowchart LR
 ```bash
 npm install -g @snpa/cli
 
-export CLAUDE_CODE_OAUTH_TOKEN=...    # `claude setup-token` で作る。API キーなら ANTHROPIC_API_KEY
-export GITHUB_TOKEN=$(gh auth token)  # gh を使わないなら、トークンを直接書く
+# `claude setup-token` で作る。API キーなら ANTHROPIC_API_KEY に設定する
+export CLAUDE_CODE_OAUTH_TOKEN=...
+# gh を使わないなら、トークンを直接書く
+export GITHUB_TOKEN=$(gh auth token)
 ```
 
 対象リポジトリの clone の中で、前提を点検してから、指示書を渡します。

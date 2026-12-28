@@ -123,6 +123,12 @@ describe("GitOps: 応答しないリモート", () => {
       return false;
     }
   };
+  /** SIGKILL を送っても、OS が片付けるまでの少しの間は PID が残る。残ったままなら、その PID を返す */
+  const remaining = async (pids: number[]) => {
+    const deadline = Date.now() + 5_000;
+    while (pids.some(alive) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
+    return pids.filter(alive);
+  };
   const hung = (root: string) => fakeSsh(root, "exec sleep 600");
   const quick = new GitOps({ userName: "o", userEmail: "o@o" }, { timeoutMs: 1_000 });
 
@@ -135,7 +141,7 @@ describe("GitOps: 応答しないリモート", () => {
     assert.ok(Date.now() - t0 < 10_000, "ssh の終了を待たずに戻る");
     const pids = seen().map(([pid]) => Number(pid));
     assert.ok(pids.length > 0);
-    assert.deepEqual(pids.filter(alive), []);
+    assert.deepEqual(await remaining(pids), []);
   });
 
   it("clone が止まったままなら、上限で打ち切り、作りかけの clone を残さない", async () => {
@@ -147,7 +153,7 @@ describe("GitOps: 応答しないリモート", () => {
       /git clone が 1 秒以内に終わりませんでした/,
     );
     assert.equal(existsSync(join(workdir, ".git")), false, "残ると、次は clone を省いてしまう");
-    assert.deepEqual(seen().map(([pid]) => Number(pid)).filter(alive), []);
+    assert.deepEqual(await remaining(seen().map(([pid]) => Number(pid))), []);
   });
 
   it("git の途中でプロセスが終わるなら、git と ssh を残さない", async () => {

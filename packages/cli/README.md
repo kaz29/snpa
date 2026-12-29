@@ -93,6 +93,9 @@ snpa reply ./runs issue-12 abort                # 中止する
 
 `b1` は、表示された質問の番号。質問への回答は、指示書に追記されて PR に入る。
 
+### herdr で回答待ちに気づく
+`snpa start` を [herdr](https://herdr.dev/) のペインの中で動かすと、回答待ち（`blocked`）、実行中（`working`）、何も無い（`idle`）を herdr に伝える。件数と runId も添える。設定は要らない。
+
 ### 実行中の run を 1 件だけ止める
 issue から `ai:running` を外すか、`ai:needs-human` を付ける。1 分ほどで止まり、`resume` で続けられる。やめるなら issue を閉じる。
 

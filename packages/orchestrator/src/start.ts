@@ -6,6 +6,7 @@ import { CommandProposer } from "./adapters/command-proposer.js";
 import { GitHubTracker } from "./adapters/github.js";
 import { diagnose, formatChecks, type Check } from "./check.js";
 import { Config } from "./orchestrator/config.js";
+import { reportToHerdr, takeHerdrPane } from "./herdr.js";
 import { GitOps } from "./orchestrator/git.js";
 import { Orchestrator } from "./orchestrator/orchestrator.js";
 import type { Logger } from "./orchestrator/ports.js";
@@ -56,6 +57,8 @@ export function withSelf(raw: unknown, self: string[]): unknown {
 export async function start(argv: string[], { self }: { self?: string[] } = {}): Promise<number> {
   const { check, configPath } = readArgs(argv);
   const token = process.env.GITHUB_TOKEN;
+  // 点検を含め、この後に起動する子プロセスに HERDR_ を渡さないよう、最初に取り除く
+  const herdr = takeHerdrPane(process.env);
 
   const raw = readJson(configPath);
   const parsed = Config.safeParse(self ? withSelf(raw, self) : raw);
@@ -103,6 +106,8 @@ export async function start(argv: string[], { self }: { self?: string[] } = {}):
     return 1;
   }
 
+  const releaseHerdr = herdr ? reportToHerdr(herdr, config.runsRoot, log) : undefined;
+
   let stopping = false;
   let ticking: Promise<void> = Promise.resolve();
   const tick = async () => {
@@ -124,7 +129,7 @@ export async function start(argv: string[], { self }: { self?: string[] } = {}):
     if (stopping) return; // sandbox の終了待ち。killGraceMs を過ぎれば SIGKILL されるので、必ず終わる
     stopping = true;
     // 処理中の tick は 3 秒だけ待つ（途中で終わっても、次の起動で続きから処理する）
-    await Promise.all([orchestrator.shutdown(), Promise.race([ticking, new Promise((r) => setTimeout(r, 3_000))])]);
+    await Promise.all([releaseHerdr?.(), orchestrator.shutdown(), Promise.race([ticking, new Promise((r) => setTimeout(r, 3_000))])]);
     finish(code);
   };
   for (const sig of ["SIGINT", "SIGTERM"] as const) {

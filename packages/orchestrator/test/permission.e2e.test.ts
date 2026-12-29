@@ -67,10 +67,12 @@ async function serve(s: Setup) {
     server.closeAllConnections();
     server.close();
   });
+  // この後にテストの中で作る run の request.json にも、同じ apiBase が残るようにする
+  s.config.repo.apiBase = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const configPath = join(s.root, "config.json");
   const { repo, ...rest } = s.config;
   writeFileSync(configPath, JSON.stringify({
-    ...rest, repo: { ...repo, apiBase: `http://127.0.0.1:${(server.address() as AddressInfo).port}` },
+    ...rest, repo,
     proposer: { command: ["true"] }, pollIntervalMs: 100, sandbox: { ...s.config.sandbox, killGraceMs: 8_000 },
   }));
   const start = () => {
@@ -164,12 +166,13 @@ describe("状態ラベルを変える権限が無い", { concurrency: 4 }, () =>
 
   it("回答による再開では、sandbox を起動せずに終わる。受理した回答は、権限を直して起動し直すと使われる", T, async () => {
     const s = setup();
+    // run の記録と同じ apiBase で起動する（違うと、別のリポジトリの runsRoot になる）
+    const { start } = await serve(s);
     s.tracker.add({ number: 3, title: "[blocked]", body, labels: ["ai:ready"] });
     await settle(s.orch);
     assert.deepEqual(s.tracker.labelsOf("3"), ["ai:blocked"]);
     const replyId = reply(s, 3);
     s.tracker.denyLabels();
-    const { start } = await serve(s);
     for (let i = 0; i < 2; i++) {
       await assertRefused(start);
       assert.equal(attemptsOf(s, 3), 1, "sandbox を起動していない");
@@ -186,6 +189,8 @@ describe("状態ラベルを変える権限が無い", { concurrency: 4 }, () =>
 
   it("自動再試行では、sandbox を起動せずに終わる。権限を直して起動し直すと再試行する", T, async () => {
     const s = setup({ retryBackoffMs: 2_000 });
+    // run の記録と同じ apiBase で起動する（違うと、別のリポジトリの runsRoot になる）
+    const { start } = await serve(s);
     s.tracker.add({ number: 4, title: "[flaky]", body, labels: ["ai:ready"] });
     const deadline = Date.now() + 30_000;
     do {
@@ -194,7 +199,6 @@ describe("状態ラベルを変える権限が無い", { concurrency: 4 }, () =>
       await sleep(40);
     } while (stateOf(s, 4).status !== "retry_wait");
     s.tracker.denyLabels();
-    const { start } = await serve(s);
     for (let i = 0; i < 2; i++) {
       await assertRefused(start);
       assert.equal(attemptsOf(s, 4), 1, "sandbox を起動していない");

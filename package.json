@@ -5,7 +5,7 @@
   "engines": { "node": ">=22" },
   "scripts": {
     "typecheck": "pnpm -r typecheck",
-    "test": "pnpm -r test",
+    "test": "pnpm -r --no-bail test",
     "test:real": "pnpm --filter @snpa/orchestrator test:real",
     "test:stacks": "pnpm --filter @snpa/sandbox test:stacks",
     "test:package": "pnpm --filter @snpa/cli test:package",

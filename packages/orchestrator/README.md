@@ -29,7 +29,7 @@ snpa start <config.json>
 ```bash
 snpa reply ./runs                               # 未解決の停止と回答案を表示
 snpa reply ./runs issue-12 resume --use-draft   # 回答案のまま再開
-snpa reply ./runs issue-12 resume --answer b1="最大50" --instructions "変更は小さく"
+snpa reply ./runs issue-12 resume --answer='b1=最大50' --instructions "変更は小さく"
 snpa reply ./runs issue-12 abort                # 中止
 ```
 

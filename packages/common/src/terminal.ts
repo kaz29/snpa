@@ -10,3 +10,12 @@ export const plainText = (text: string): string => text.replace(/\x1b\[[0-?]*[ -
 
 /** 前後の空白を除き、2 行目以降を字下げする。AI の書いた文に、見出しや別の項目のように見える行を作らせない。 */
 export const indentRest = (text: string, width: number): string => text.trim().replaceAll("\n", `\n${" ".repeat(width)}`);
+
+/** 標準出力が端末か */
+export const isTty = (): boolean => Boolean(process.stdout.isTTY);
+
+/** 端末にだけ色を付ける。NO_COLOR があれば付けない */
+export const useColor = (): boolean => isTty() && process.env.NO_COLOR === undefined;
+
+/** シェルにそのまま貼れる形にする */
+export const shellQuote = (s: string): string => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`);

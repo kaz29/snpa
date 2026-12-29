@@ -2,7 +2,7 @@ import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { EXIT_CODES, RunRequest } from "@snpa/common";
+import { EXIT_CODES, RunRequest, shellQuote, useColor } from "@snpa/common";
 import { cleanRun, RunActiveError } from "./clean.js";
 import { containerFlow } from "./container-flow.js";
 import { diagnose, type Check } from "./doctor.js";
@@ -12,7 +12,7 @@ import { createRedactor, type Redact } from "./redact.js";
 import { followRun } from "./follow.js";
 import { executeRun, type RunOptions } from "./run.js";
 import { describeStackErrors, formatStack, listStacks, loadStack, originLabel } from "./stack.js";
-import { createEventFormatter, formatReport, loadReport, nextSteps, shellQuote, useColor } from "./status.js";
+import { createEventFormatter, formatReport, loadReport, nextSteps } from "./status.js";
 
 export const USAGE = `usage:
   snpa run --spec <path> --stack <name>

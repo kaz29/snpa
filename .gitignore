@@ -8,3 +8,5 @@ runs/
 .claude/worktrees/
 .claude/settings.local.json
 .claude/.cc-writes/
+config.json
+Taskfile.yml

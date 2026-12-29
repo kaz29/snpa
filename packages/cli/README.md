@@ -18,6 +18,8 @@ GitHub Issues を起点に、Docker サンドボックスの中の Claude に実
 | Pull requests | Read and write |
 | Contents | Read-only（同じ PAT を git の push にも使うなら Read and write） |
 
+issue のラベルを変える権限が無いと、`snpa start` は終了コード 1 で終わる。権限と、トークンの対象にリポジトリが入っているかを確かめて、起動し直す。
+
 ## インストール
 ```bash
 npm install -g @snpa/cli

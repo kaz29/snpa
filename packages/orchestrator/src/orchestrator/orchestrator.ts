@@ -25,7 +25,7 @@ import {
 import type { Config } from "./config.js";
 import { OrchestratorEvents } from "./events.js";
 import { GitTimeoutError, type GitOps } from "./git.js";
-import type { Issue, Logger, Proposer, Tracker } from "./ports.js";
+import { TrackerPermissionError, type Issue, type Logger, type Proposer, type Tracker } from "./ports.js";
 import { mergeIssueSpec, renderSpecAddendum } from "./proposal.js";
 import { judgeReplies, type AcceptableReply, type RejectedReply } from "./replies.js";
 import { retireStatus, type RunExit, type RunHandle, type SandboxRunner } from "./runner.js";
@@ -52,6 +52,8 @@ export interface Deps {
   runner: SandboxRunner;
   log?: Logger;
   now?: () => Date;
+  /** 状態ラベルを変える権限が無いと分かったときに 1 回だけ呼ぶ。呼び出し側は shutdown して終える */
+  onPermissionDenied?: () => void;
 }
 
 const runIdFor = (issue: Pick<Issue, "number">) => `issue-${issue.number}`;
@@ -190,6 +192,8 @@ export class Orchestrator {
   private readonly keepUntil = new Map<string, number>();
   /** shutdown が呼ばれた。以後は sandbox を起動しない */
   private stopping = false;
+  /** 状態ラベルの変更が権限の不足で断られた。時間をおいても直らないので、以後は何も進めない */
+  private denied = false;
   private readonly events: OrchestratorEvents;
   private readonly log: Logger;
   private readonly now: () => Date;
@@ -314,16 +318,21 @@ export class Orchestrator {
   async tick(): Promise<number> {
     this.actions = 0;
     for (const runId of [...this.orphans]) if (!this.orphanAlive(runId)) this.orphans.delete(runId);
-    await this.flushLabels();
-    await this.flushComments();
-    await this.stopUnreadableRuns();
-    await this.checkRecoveredStops();
-    await this.drainFinished();
-    await this.stopRequested();
-    await this.startDueRetries();
-    await this.processReplies();
-    await this.dispatchReady();
-    await this.cleanClosed();
+    for (const step of [
+      this.flushLabels,
+      this.flushComments,
+      this.stopUnreadableRuns,
+      this.checkRecoveredStops,
+      this.drainFinished,
+      this.stopRequested,
+      this.startDueRetries,
+      this.processReplies,
+      this.dispatchReady,
+      this.cleanClosed,
+    ]) {
+      if (this.denied) break;
+      await step.call(this);
+    }
     return this.actions;
   }
 
@@ -436,7 +445,7 @@ export class Orchestrator {
     const readyRuns = new Set(ready.map(runIdFor));
     for (const runId of this.prepareRetries.keys()) if (!readyRuns.has(runId)) this.prepareRetries.delete(runId); // 人が ready を外した
     for (const listed of ready) {
-      if (this.running.size >= this.cfg.concurrency) break;
+      if (this.denied || this.running.size >= this.cfg.concurrency) break;
       const runId = runIdFor(listed);
       if (this.running.has(runId) || this.retryQueue.has(runId) || this.orphans.has(runId)) continue;
       if (this.pendingLabels.has(runId)) continue; // 残っていた ready で再開しないよう、ラベルの反映を先に済ませる
@@ -849,7 +858,7 @@ export class Orchestrator {
 
   private async startDueRetries(): Promise<void> {
     for (const [runId, at] of [...this.retryQueue]) {
-      if (this.running.size >= this.cfg.concurrency) return;
+      if (this.denied || this.running.size >= this.cfg.concurrency) return;
       if (at > this.now().getTime() || this.orphans.has(runId)) continue;
       // 1 件の失敗で他の run を止めない。キューから外すのは、起動・終了・停止のいずれかが済んでから
       try {
@@ -954,10 +963,10 @@ export class Orchestrator {
 
     await this.applyLabel(runId);
     if (created) {
-      await this.comment(
-        issue.id,
-        `処理が止まり、人の対応を待っています（種類: \`${s.kind}\`）。\n内容: \`${runId}/stops/${stop!.stopId}.json\`（オーケストレーターの \`runsRoot\` からの相対パス）`,
-      );
+      const body = `処理が止まり、人の対応を待っています（種類: \`${s.kind}\`）。\n内容: \`${runId}/stops/${stop!.stopId}.json\`（オーケストレーターの \`runsRoot\` からの相対パス）`;
+      // 権限が無ければコメントもできないので、起動し直した後に投稿する
+      if (this.denied) this.updateState(runId, (state) => { state.pendingComment = body; });
+      else await this.comment(issue.id, body);
     }
     return stop;
   }
@@ -1017,7 +1026,8 @@ export class Orchestrator {
       ...seen,
       patch: { round },
     });
-    if (stop && !limited) await this.draftAnswers(issue, { ...state, round }, stop);
+    // 終了するときは作らない。起動し直した後に checkRecoveredStops が作る
+    if (stop && !limited && !this.denied) await this.draftAnswers(issue, { ...state, round }, stop);
   }
 
   /** 回答案を作って書く。例外は投げない。 */
@@ -1042,6 +1052,7 @@ export class Orchestrator {
   /** replies/ の未処理の回答を検証し、適用または却下する */
   private async processReplies(): Promise<void> {
     for (const runId of listRunIds(this.cfg.runsRoot)) {
+      if (this.denied) return;
       try {
         await this.processRunReplies(runId);
       } catch (e) {
@@ -1333,16 +1344,36 @@ export class Orchestrator {
   /** 状態ラベルを1つに揃える（他の状態ラベルは外す）。null ならすべて外す */
   private async moveTo(issueId: string, target: string | null): Promise<void> {
     const remove = Object.values(this.cfg.labels).filter((l) => l !== target);
-    await this.d.tracker.setLabels(issueId, { add: target ? [target] : [], remove });
+    try {
+      await this.d.tracker.setLabels(issueId, { add: target ? [target] : [], remove });
+    } catch (e) {
+      if (e instanceof TrackerPermissionError) this.denyPermission(issueId, e);
+      throw e;
+    }
+  }
+
+  private denyPermission(issueId: string, e: Error): void {
+    if (this.denied) return;
+    this.denied = true;
+    this.stopping = true; // ラベルを付けられないまま sandbox を起動しない
+    const { owner, name } = this.cfg.repo;
+    this.log(
+      "error",
+      `状態ラベルを変える権限がないため、終了します。トークンに Issues: Read and write の権限があるか、トークンの対象にリポジトリ ${owner}/${name} が入っているかを確かめ、直した後に snpa start を起動し直してください。`,
+      { issueId, error: e.message },
+    );
+    this.d.onPermissionDenied?.();
   }
 
   /** 反映できていない状態ラベルを反映する。失敗したら false を返し、次の tick（再起動後も含む）でやり直す。 */
   private async applyLabel(runId: string): Promise<boolean> {
     const p = this.pendingLabels.get(runId);
     if (!p) return true;
+    if (this.denied) return false;
     try {
       await this.moveTo(p.issueId, p.label);
     } catch (e) {
+      if (this.denied) return false; // 理由は denyPermission が出した
       this.log("error", "failed to update labels; will try again", { runId, label: p.label, error: (e as Error).message });
       return false;
     }
@@ -1354,6 +1385,7 @@ export class Orchestrator {
   private async flushLabels(): Promise<void> {
     const L = this.cfg.labels;
     for (const [runId, p] of [...this.pendingLabels]) {
+      if (this.denied) return;
       try {
         const issue = await this.d.tracker.getIssue(p.issueId);
         // 実行中と回答待ちは、残っている ready で仕切り直さない（dispatchReady の対象外）
@@ -1368,6 +1400,7 @@ export class Orchestrator {
           }
         }
       } catch (e) {
+        if (this.denied) return;
         this.log("error", "failed to update labels; will try again", { runId, error: (e as Error).message });
         continue;
       }
@@ -1389,7 +1422,7 @@ export class Orchestrator {
    */
   private async postComment(runId: string): Promise<void> {
     const p = this.pendingComments.get(runId);
-    if (!p) return;
+    if (!p || this.denied) return; // 権限が無ければ、起動し直した後に投稿する
     try {
       await this.d.tracker.addComment(p.issueId, p.body);
     } catch (e) {

@@ -1,4 +1,4 @@
-import type { Comment, Issue, IssueBody, Tracker } from "../orchestrator/ports.js";
+import { TrackerPermissionError, type Comment, type Issue, type IssueBody, type Tracker } from "../orchestrator/ports.js";
 
 interface GhIssue {
   number: number;
@@ -77,10 +77,17 @@ export class GitHubTracker implements Tracker {
     return res;
   }
 
+  /** 失敗した応答のエラー。rate limit ではない 403 は、権限の不足として区別する */
+  private async failure(res: Response, what: string): Promise<Error> {
+    const text = await res.text();
+    const denied = res.status === 403 && rateLimitWait(res.headers, res.status, text, this.now()) === null;
+    return new (denied ? TrackerPermissionError : Error)(`GitHub ${what} -> ${res.status} ${text}`);
+  }
+
   private async req<T>(method: string, path: string, body?: unknown, okStatuses: number[] = []): Promise<T | null> {
     const res = await this.send(method, `${this.base}${path}`, body);
     if (okStatuses.includes(res.status)) return null;
-    if (!res.ok) throw new Error(`GitHub ${method} ${path} -> ${res.status} ${await res.text()}`);
+    if (!res.ok) throw await this.failure(res, `${method} ${path}`);
     return res.status === 204 ? null : ((await res.json()) as T);
   }
 
@@ -94,7 +101,7 @@ export class GitHubTracker implements Tracker {
     for (let page = 0; url; page++) {
       if (page >= maxPages) throw new Error(`GitHub GET ${path} -> ${maxPages} ページを超えました`);
       const res = await this.send("GET", url);
-      if (!res.ok) throw new Error(`GitHub GET ${url} -> ${res.status} ${await res.text()}`);
+      if (!res.ok) throw await this.failure(res, `GET ${url}`);
       onResponse?.(res);
       out.push(...((await res.json()) as T[]));
       url = nextLink(res.headers.get("link"));
@@ -109,9 +116,8 @@ export class GitHubTracker implements Tracker {
     const { owner, repo } = this.o;
     const query = `query($owner:String!,$repo:String!${params}){repository(owner:$owner,name:$repo){${selection}}}`;
     const res = await this.send("POST", this.graphqlUrl, { query, variables: { owner, repo, ...variables } });
-    const text = await res.text();
-    if (!res.ok) throw new Error(`GitHub GraphQL -> ${res.status} ${text}`);
-    const json = JSON.parse(text) as { data?: { repository?: T | null }; errors?: { message: string }[] };
+    if (!res.ok) throw await this.failure(res, "GraphQL");
+    const json = JSON.parse(await res.text()) as { data?: { repository?: T | null }; errors?: { message: string }[] };
     if (json.errors?.length) throw new Error(`GitHub GraphQL -> ${json.errors.map((e) => e.message).join("; ")}`);
     if (!json.data?.repository) throw new Error("GitHub GraphQL -> リポジトリを読めません");
     return json.data.repository;

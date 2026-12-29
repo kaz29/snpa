@@ -98,6 +98,7 @@ packages/
     src/io.ts                readStatus / writeStatusAtomic / JsonlEventWriter
     src/shim.ts              Volta などの shim 経由で起動されたかを見分ける（`snpa start` と `snpa doctor` で使う）
     src/issue-spec.ts        issue の本文を指示書にする整形と、`spec:` の行の読み取り（[issue-spec.md](issue-spec.md)）
+    src/alive.ts             heartbeat から、run が実行中かを見分ける（`snpa watch` と sandbox の表示で使う）
     src/terminal.ts          端末に出す文から制御文字を取り除く（sandbox の表示と `snpa reply` で使う）
     jsonschema/              生成された JSON Schema（他言語実装向け）
     fixtures/                契約のサンプル（テストで検証）
@@ -105,6 +106,7 @@ packages/
     src/start.ts             `snpa start`（設定の読み込み・ポーリングループ・シグナル処理）
     src/reply.ts             `snpa reply`（停止の表示と回答の書き込み）
     src/report.ts            `snpa report`（run の記録の集計）
+    src/watch.ts             `snpa watch`（run の記録を見張り、停止や完了を 1 行ずつ出す。読むだけ）
     src/propose.ts           `snpa propose`（下の proposer/ を選ぶ）
     src/orchestrator/        本体（orchestrator / runner / git / state / replies / proposal / config / ports / events）
     src/adapters/            GitHubTracker（REST）、CommandProposer
@@ -127,8 +129,8 @@ packages/
     test/                    unit / 実プロセス / 実際の Docker / stacks（同梱のスタックのサンプル）
   cli/                       人が使う `snpa` コマンド。sandbox と orchestrator を束ねる（D41）。npm に配るパッケージ
     bin/snpa.mjs             リポジトリの中で、ビルドせずに動かす入口
-    src/                     main（コマンドの振り分け）、bin（配布物の入口）
-    scripts/build.ts         配布物（dist/）を作る。snpa.mjs と、実行時に読む *-server.mjs、stacks/（D14）
+    src/                     main（コマンドの振り分け）、bin（配布物の入口）、skill（`snpa skill install` で /snpa-watch を書き出す）
+    scripts/build.ts         配布物（dist/）を作る。snpa.mjs と、実行時に読む *-server.mjs、stacks/（D14）、skills/snpa-watch/SKILL.md（`node packages/cli/bin/snpa.mjs` を `snpa` に置き換えて入れる）
     scripts/with-package.ts  配布物をリポジトリの外に入れ、それを使ってコマンドを動かす（テスト用）
 docs/                        本設計書
 ```

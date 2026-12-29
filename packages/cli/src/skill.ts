@@ -2,11 +2,12 @@
  * snpa-watch のスキルを書き出す（snpa skill install）。
  * 配布物では、build.ts が作った snpa.mjs の隣の版を、リポジトリの中では原本をそのまま使う。
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { plainText } from "@snpa/common";
 
 const USAGE = `usage: snpa skill install [--user] [--force]
   Claude Code のスキル /snpa-watch を、今のディレクトリの .claude/skills/snpa-watch/ に書き出す
@@ -33,7 +34,7 @@ function read(path: string): string | null {
 /** 終了コードを返す。失敗は 1 */
 export function skill(argv: string[]): number {
   const fail = (message: string) => {
-    console.error(message);
+    console.error(plainText(message));
     return 1;
   };
   let args;
@@ -60,8 +61,11 @@ export function skill(argv: string[]): number {
     if (current !== null && !values.force) {
       return fail(`違う内容のファイルがあるので、書きませんでした: ${path}\n上書きするには、--force を付けて実行してください`);
     }
+    // 途中で止まっても壊れた SKILL.md が残らないよう、一時ファイルに書いてから置き換える
     mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, text);
+    const tmp = `${path}.tmp`;
+    writeFileSync(tmp, text);
+    renameSync(tmp, path);
   } catch (e) {
     return fail(`書き出せませんでした: ${path}\n${(e as Error).message}`);
   }

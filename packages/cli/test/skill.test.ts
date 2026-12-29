@@ -95,20 +95,15 @@ describe("snpa skill install", () => {
     assert.ok(!existsSync(join(p.cwd, ".claude")));
     assert.ok(!existsSync(join(p.home, ".claude")));
   });
-});
 
-describe("配布物に入るスキル", { skip: process.env.SNPA_CLI ? "test/package で確かめる" : false }, () => {
-  it("ビルドした snpa が書き出す SKILL.md は snpa を呼び、packages/ が残らない", () => {
-    const cli = resolve(import.meta.dirname, "..");
-    const build = spawnSync(process.execPath, ["--import", import.meta.resolve("tsx"), "scripts/build.ts"], { cwd: cli, encoding: "utf8" });
-    assert.equal(build.status, 0, build.stderr);
-    const p = place(join(cli, "dist/snpa.mjs"));
-    const r = p.snpa("skill", "install");
-    assert.equal(r.code, 0, r.out + r.err);
-    const text = read(p.local);
-    assert.match(text, /^snpa watch '<runsRoot>' 2>&1$/m);
-    assert.match(text, /^snpa reply '<runsRoot>'$/m);
-    assert.match(text, /^snpa reply '<runsRoot>' issue-12 abort$/m);
-    assert.doesNotMatch(text, /packages\/|watch\.mjs|このリポジトリの直下で動かす。/);
+  it("端末に出す文から、制御文字を取り除く（場所の名前に入っていても）", () => {
+    const p = place();
+    const dir = join(tmp(), "dir\x1b[31mred\x1b[0m");
+    mkdirSync(dir);
+    write(join(dir, SKILL), "手で直した内容\n");
+    const r = spawnSync(process.execPath, [BIN, "skill", "install"], { cwd: dir, encoding: "utf8", env: { ...process.env, HOME: p.home }, timeout: 20_000 });
+    assert.notEqual(r.status, 0, r.stdout);
+    assert.match(r.stderr, /--force/);
+    assert.doesNotMatch(r.stderr, /\x1b/);
   });
 });

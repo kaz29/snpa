@@ -66,6 +66,8 @@ DB は持たない。現在の実装では、状態は次の 2 か所だけに�
 
 ```
 <runsRoot>/                    # config.runsRoot（.gitignore 済みの runs/ など）
+  snpa-owner.json              # この runsRoot を使うリポジトリ
+  .snpa-start-<乱数>.json      # 動いている snpa start（終われば消す）
   .trash/                      # 消す途中の run（ふだんは無い）
   issue-<N>/                   # runId = "issue-<N>"。issue が閉じて 14 日たつと消える
     state.json                 # オーケストレーターの run 状態（原子的書き込み）

@@ -96,7 +96,7 @@ PR をレビューする前に、push しただけで動く。レビューでは
 - トークンは、オーケストレーターから引き継ぐ環境変数 `GITHUB_TOKEN` を使う。必要な権限は [orchestrator.md](orchestrator.md)「GitHub のトークン」
 - `github` かトークンが無ければ、Claude を動かす前に止める
 - 題名は `<issue の題名> (#N)`。本文は `Closes #N`、レビューの要約、`should` の指摘（件数と、1 件ごとの番号・場所の見出し、問題、案）。コミットの一覧は、PR の Commits タブと同じなので載せない。issue 番号が無ければ（人用の `run --spec`）、`(#N)` と `Closes #N` を書かない
-- AI が書いた文は Markdown として表示し、働くと困るものは CLI が無効にする（`packages/sandbox/src/markdown.ts`、D50）。インラインコードとコードブロックの中の文字は変えない
+- AI が書いた文は Markdown として表示し、働くと困るものは CLI が無効にする（`packages/sandbox/src/markdown.ts`、D53）。インラインコードとコードブロックの中の文字は変えない
 
 | AI の文にあるもの | 本文での扱い |
 |---|---|

@@ -7,6 +7,7 @@ import { CREDENTIAL_URL } from "@snpa/common";
 import { GitHubTracker } from "./adapters/github.js";
 import type { Config } from "./orchestrator/config.js";
 import { GitOps } from "./orchestrator/git.js";
+import { RunsRootError, checkOwner, runningNote } from "./orchestrator/runs-root.js";
 
 /* 起動前の点検（snpa start --check）。sandbox 側の前提は、sandbox.cli の doctor に任せる */
 
@@ -117,13 +118,24 @@ async function checkRunsRootAndSandbox(config: Config): Promise<Check[]> {
   try {
     if (!statSync(base).isDirectory()) throw new Error(`${base} はディレクトリではありません`);
     dir = mkdtempSync(join(base, ".snpa-check-"));
-    root = ok(name, base === runsRoot ? runsRoot : `${runsRoot}（まだ無いので、最初の run で作ります）`);
+    root = ok(name, base === runsRoot ? runsRoot : `${runsRoot}（まだ無いので、snpa start の起動時に作ります）`);
   } catch (e) {
     root = ng(name, `書き込めません。場所と権限を確かめてください: ${runsRoot}: ${reason(e)}`);
   }
+  if (root.level === "ok") {
+    try {
+      checkOwner(config);
+    } catch (e) {
+      if (!(e instanceof RunsRootError)) throw e;
+      root = ng(name, e.message);
+    }
+  }
+  // 動いている snpa start の設定を点検しただけのこともあるので、NG にはしない
+  const note = runningNote(runsRoot);
+  const running = note === null ? [] : [warn(name, note)];
   const cwd = dir ?? mkdtempSync(join(tmpdir(), "snpa-check-"));
   try {
-    return [root, await checkSandbox(config, cwd)];
+    return [root, ...running, await checkSandbox(config, cwd)];
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }

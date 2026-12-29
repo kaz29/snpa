@@ -22,11 +22,11 @@ jobs:
     timeout-minutes: 5
     steps:
       # HEAD は、PR を main に取り込んだ後の形のマージコミット。タグも要るので、履歴をすべて取る
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: 22
           package-manager-cache: false

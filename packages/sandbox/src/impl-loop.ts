@@ -243,8 +243,11 @@ export class ImplLoop {
         if (name === "test") await sandbox.assertServicesRunning();
         const result = toCheck(command, r, limits.timeoutMs);
         results.push(result);
-        log(`${name}: ${result.ok ? "成功" : `失敗（${result.note ?? `終了コード ${r.code}`}）`}: ${command}`);
-        if (name === "test") ctx.emit({ type: "tests_ran", loop, ok: result.ok });
+        // テストの結果は tests_ran だけで伝える。log も出すと、画面に 2 行出る
+        if (name === "test") {
+          const reason = result.ok ? {} : r.timedOut ? { timedOut: true } : { exitCode: r.code };
+          ctx.emit({ type: "tests_ran", loop, ok: result.ok, command, ...reason });
+        } else log(`${name}: ${result.ok ? "成功" : `失敗（${result.note ?? `終了コード ${r.code}`}）`}: ${command}`);
         if (r.timedOut) await sandbox.restart(); // 残ったプロセスが、次のコマンドの邪魔をしないようにする
       }
     }

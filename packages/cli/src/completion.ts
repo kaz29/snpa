@@ -42,7 +42,7 @@ const COMMANDS: Record<string, Command> = {
       "--request": ["files", "オーケストレーターからの依頼"],
     },
   },
-  status: { about: "run の状態を表示する", args: ["dirs"] },
+  status: { about: "run の状態を表示する", args: ["dirs"], options: { "--follow": ["flag", "出来事を流し続ける"] } },
   stacks: {
     about: "スタック定義を調べる",
     args: [{ list: "一覧を表示する", validate: "検証する", show: "継承後の定義を表示する" }, "stack"],

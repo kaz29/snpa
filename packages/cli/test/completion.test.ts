@@ -88,6 +88,16 @@ describe("補完の候補", () => {
     assert.deepEqual(complete("reply", "~/runs", ""), ["issue-12"]);
   });
 
+  it("init のオプションと値、start の -f を補完できる", () => {
+    assert.ok(complete("").includes("init"));
+    assert.deepEqual(complete("init", "-").filter((c) => c.startsWith("--")).sort(), ["--file", "--stack"]);
+    assert.ok(complete("init", "--stack", "").includes("node-pnpm"));
+    for (const words of [["init", "-f", ""], ["init", "--file", ""], ["start", "-f", ""], ["start", "--check", "-f", ""]]) {
+      assert.deepEqual(complete(...words), [":files"], words.join(" "));
+    }
+    assert.deepEqual(complete("start", "-f", "c.yaml", "").filter((c) => !c.startsWith("-")), []);
+  });
+
   it("ファイルとディレクトリは、シェルの補完に任せる", () => {
     for (const words of [["start", ""], ["start", "--check", ""], ["run", "--spec", ""]]) assert.deepEqual(complete(...words), [":files"], words.join(" "));
     for (const words of [["status", ""], ["reply", ""], ["report", "--json", ""], ["clean", "--output-dir", ""]]) assert.deepEqual(complete(...words), [":dirs"], words.join(" "));

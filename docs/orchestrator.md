@@ -62,6 +62,10 @@ GITHUB_TOKEN=... snpa start --check <config.json>
 | sandbox.cli | `doctor` が通る。`defaultStack` があれば `--stack` で渡し、無ければすべてのスタックを見る | `doctor` の注意は、そのまま注意として表示する |
 | proposer.command | `--check` を付けて実行すると 0 で終わる | AI の認証 |
 
+- `cloneUrl` と `push` は、run の clone と同じく `runsRoot` の下で点検する。`includeIf "gitdir:..."` でディレクトリごとに認証（`core.sshCommand` など）を切り替えていても、同じ設定が選ばれるようにするため
+  - `runsRoot` の下に一時リポジトリを作り、`--git-dir` に指定して動かす。点検の後に消す。cwd は変えないので、相対パスの `cloneUrl` は起動した場所から見る
+  - `runsRoot` がまだ無ければ、存在するいちばん近い親の下に作る（点検は `runsRoot` を作らない）。このときは、`runsRoot` の下だけに効く設定が読まれないので、run と判定が変わりうる
+  - 書き込めなければ `$TMPDIR` に作る（`runsRoot` は NG になる）
 - clone と push には、`GITHUB_TOKEN` ではなく、このマシンの git の認証（credential helper や SSH）を使う。パスワードなどの入力は求めず、失敗させる（点検中も run の途中も同じ。「git の時間の上限」）
 - `snpa start` も、shim を経由していれば、常駐を始める前に同じ注意を warn のログに 1 回出し、そのまま動く。shim の PID に SIGTERM を送っても、本体には届かない
 - run は clone の中で sandbox CLI を動かすので、`sandbox.cli` の相対パスは見つからない。点検では `runsRoot` に作った一時ディレクトリで動かし、これを見つける

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { basename, dirname, join, relative, resolve } from "node:path";
@@ -177,6 +177,9 @@ const assertShowsPid = (output: string, pid: number) => assert.match(output, new
 const alive = (pid: number) => commandLineOf(pid) !== null;
 const sandboxPid = (s: Setup, n: number) => Number(readFileSync(join(dirOf(s, n), "out", "sandbox.pid"), "utf8"));
 
+/** 占有の記録の名前をしたディレクトリを置き、他の snpa start を調べる読み取りを失敗させる */
+const makeUnreadableLock = (s: Setup) => mkdirSync(join(s.config.runsRoot, ".snpa-start-0.json"), { recursive: true });
+
 /** 1 つ目を起動し、sandbox が実行中のまま（gate）になるまで待つ */
 async function startWithRunning(s: Setup, config = writeConfig(s)) {
   s.tracker.add({ number: 1, title: "[gate]", body, labels: ["ai:ready"] });
@@ -281,6 +284,48 @@ describe("同じ runsRoot の 2 つ目の snpa start", { concurrency: 4 }, () =>
       await startAndStop(s, config); // 後に何も残らない
     }
   });
+
+  it("動いているかを確かめられなければ、理由を示して起動せず、何も残さず、記録を変えない", T, async () => {
+    const { s, gh } = await prepare();
+    putRun(s, 1, { owner: "o", repo: NAME, apiBase: gh.apiBase });
+    makeUnreadableLock(s);
+    const names = readdirSync(s.config.runsRoot).sort();
+    const before = files(s.config.runsRoot);
+
+    const out = await run(s, [writeConfig(s)]).refused();
+    assertShowsRoot(s, out);
+    assert.match(out, /確かめられ/);
+    assert.match(out, /EISDIR/, "理由を示す");
+    assert.deepEqual(readdirSync(s.config.runsRoot).sort(), names, "自分の占有の記録を残さない");
+    assert.deepEqual(files(s.config.runsRoot), before);
+    assert.equal(gh.lists, 0, "issue を調べ始めない");
+  });
+
+  for (const [what, prepareRoot, reason] of [
+    ["runsRoot がファイル", (s: Setup) => writeFileSync(s.config.runsRoot, ""), /EEXIST|ENOTDIR|ディレクトリではありません/],
+    ["runsRoot に書き込む権限が無い", (s: Setup) => {
+      mkdirSync(s.config.runsRoot, { recursive: true });
+      chmodSync(s.config.runsRoot, 0o555);
+    }, /EACCES|EPERM/],
+  ] as const) {
+    // root は権限に関係なく書き込める
+    const skip = what.includes("権限") && process.getuid?.() === 0;
+    it(`${what}ときは、別の snpa start の問題とせず、場所と権限を確かめるように示す`, { ...T, skip }, async () => {
+      const { s } = await prepare();
+      rmSync(s.config.runsRoot, { recursive: true, force: true });
+      prepareRoot(s);
+      try {
+        const out = await run(s, [writeConfig(s)]).refused();
+        assertShowsRoot(s, out);
+        assert.match(out, /書き込/);
+        assert.match(out, /権限/);
+        assert.match(out, reason, "理由を示す");
+        assert.doesNotMatch(out, /動いているか/);
+      } finally {
+        chmodSync(s.config.runsRoot, 0o755);
+      }
+    });
+  }
 
   it("runsRoot を分けた 2 つは、同時に動く", T, async () => {
     const { s } = await prepare();
@@ -547,6 +592,19 @@ describe("snpa start --check", { concurrency: 4 }, () => {
     assert.equal(r.code, 1, r.out);
     for (const repo of ["x/one", "y/two"]) assert.ok(ngBlocks(r.out).join("\n").includes(repo), r.out);
     assert.deepEqual(files(s.config.runsRoot), before);
+  });
+
+  it("動いているかを確かめられなくても NG にせず、注意として示し、何も変えない", T, async () => {
+    const { s } = await prepare();
+    makeUnreadableLock(s);
+    const names = readdirSync(s.config.runsRoot).sort();
+    const r = await check(s);
+    assert.equal(r.code, 0, r.out);
+    const warning = r.out.split(/\n(?=OK |注意 |NG |\n)/).find((b) => b.startsWith("注意 ") && /確かめられ/.test(b));
+    assert.ok(warning, r.out);
+    assertShowsRoot(s, warning);
+    assert.match(warning, /EISDIR/, "理由を示す");
+    assert.deepEqual(readdirSync(s.config.runsRoot).sort(), names);
   });
 
   it("同じ runsRoot の snpa start が動いていても、NG にせず、PID を示して注意にとどめる", T, async () => {

@@ -45,7 +45,7 @@ blocked by #165
   回答案のまま再開する
     snpa reply ./runs issue-12 resume --use-draft
   一部だけ自分で答える
-    snpa reply ./runs issue-12 resume --use-draft --answer page-size="<回答>"
+    snpa reply ./runs issue-12 resume --use-draft --answer='page-size=<回答>'
   中止する
     snpa reply ./runs issue-12 abort
 ```

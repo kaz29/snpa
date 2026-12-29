@@ -162,7 +162,8 @@ function addCommands(page: Page, runsRoot: string, { runId, stop: read, draft }:
     page.add(title, { indent: 2 });
     page.command(`snpa reply ${root} ${runId} ${args}`);
   };
-  const answers = (ids: string[]) => ids.map((id) => ` --answer ${id}="<回答>"`).join("");
+  // 単一引用符: 回答の ` や $ をシェルに展開させない。`=` でつなぐ: `-` で始まる ID をオプションと読ませない
+  const answers = (ids: string[]) => ids.map((id) => ` --answer='${id}=<回答>'`).join("");
 
   page.blank();
   page.add("答えるには", { indent: 0 });

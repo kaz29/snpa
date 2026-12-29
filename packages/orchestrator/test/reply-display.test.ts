@@ -268,9 +268,9 @@ describe("reply の一覧: 構成", () => {
 
 describe("reply の一覧: 答えるには", () => {
   /** 案内されたコマンドを、<回答> だけ書き換えてそのまま実行し、書かれた回答を返す */
-  function runCommand(command: string, cwd: string, dir: string) {
+  function runCommand(command: string, cwd: string, dir: string, answer: string) {
     const before = readReplies(dir).length;
-    const r = spawnSync("/bin/sh", ["-c", command.replaceAll("<回答>", "自分の 答え")], {
+    const r = spawnSync("/bin/sh", ["-c", command.replaceAll("<回答>", () => answer)], {
       cwd,
       encoding: "utf8",
       env: cleanEnv({ PATH: `${bin}${delimiter}${process.env.PATH}` }),
@@ -284,17 +284,17 @@ describe("reply の一覧: 答えるには", () => {
   }
 
   /** run を 1 つ作って表示し、案内されたコマンドをすべて実行する */
-  function guided(rootName: string, setup: (root: string) => string) {
+  function guided(rootName: string, setup: (root: string) => string, answer = "自分の 答え") {
     const cwd = tmp();
     const dir = setup(join(cwd, rootName));
     const list = commands(show(rootName, { cwd }));
-    return { list, replies: list.map((c) => runCommand(c, cwd, dir)) };
+    return { list, replies: list.map((c) => runCommand(c, cwd, dir, answer)) };
   }
 
   it("渡した <runsRoot> のまま、貼って使えるコマンドを出す", () => {
     const { list, replies } = guided("runs", (root) => example(root));
     assert.ok(list.includes("snpa reply runs issue-12 resume --use-draft"), list.join("\n"));
-    assert.ok(list.some((c) => /^snpa reply runs issue-12 resume .*--answer page-size="<回答>"|^snpa reply runs issue-12 resume .*--answer sort-order="<回答>"/.test(c)), list.join("\n"));
+    assert.ok(list.some((c) => /^snpa reply runs issue-12 resume .*--answer='(page-size|sort-order)=<回答>'/.test(c)), list.join("\n"));
     assert.ok(list.includes("snpa reply runs issue-12 abort"), list.join("\n"));
     assert.ok(replies.some((r) => r.action === "resume" && r.answers.some((a) => a.answer === "自分の 答え")));
     assert.ok(replies.some((r) => r.action === "abort"));
@@ -307,6 +307,17 @@ describe("reply の一覧: 答えるには", () => {
       assert.equal(replies.length, list.length);
     });
   }
+
+  it("回答に、シェルが展開する記号があっても、書いたとおりに保存する", () => {
+    const answer = '上限は `echo 100` で決め、$HOME と $(id) と "引用" と \\\\ はそのまま';
+    const { replies } = guided("runs", (root) => addStop(root, "issue-1"), answer);
+    assert.deepEqual(replies.filter((r) => r.action === "resume").map((r) => r.answers), [[{ blockerId: "b1", answer }]]);
+  });
+
+  it("質問の ID が - で始まっても、案内したコマンドで回答できる", () => {
+    const { replies } = guided("runs", (root) => addStop(root, "issue-1", { blockers: [blocker("-b1"), blocker("--by")] }));
+    assert.deepEqual(replies.filter((r) => r.action === "resume").map((r) => r.answers.map((a) => a.blockerId)), [["-b1", "--by"]]);
+  });
 
   const partial: [string, { blockerId: string; answer: string }[] | null][] = [
     ["回答案が無い", null],
@@ -323,7 +334,7 @@ describe("reply の一覧: 答えるには", () => {
         return dir;
       });
       assert.ok(!list.some((c) => /resume --use-draft$/.test(c)), list.join("\n"));
-      assert.ok(list.some((c) => / resume .*--answer b[12]="<回答>"/.test(c)), list.join("\n"));
+      assert.ok(list.some((c) => / resume .*--answer='b[12]=<回答>'/.test(c)), list.join("\n"));
       for (const r of replies.filter((r) => r.action === "resume")) assert.deepEqual(r.answers.map((a) => a.blockerId).sort(), ["b1", "b2"]);
     });
   }

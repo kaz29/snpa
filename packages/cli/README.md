@@ -87,11 +87,11 @@ issue の本文に指示を書き、`ai:ready` ラベルを付けると着手す
 ```bash
 snpa reply ./runs                               # 止まっている run と、質問、AI の回答案を表示する
 snpa reply ./runs issue-12 resume --use-draft   # 回答案のまま再開する
-snpa reply ./runs issue-12 resume --answer b1="最大 50 件" --instructions "変更は小さく"
+snpa reply ./runs issue-12 resume --answer='b1=最大 50 件' --instructions "変更は小さく"
 snpa reply ./runs issue-12 abort                # 中止する
 ```
 
-一覧は、run ごとに、質問を区切り線（「質問 1/2」と質問の ID）で分け、質問、選択肢、AI の回答案、影響、根拠の順に出す。最後の「答えるには」のコマンドは、`<回答>` を書き換えてそのまま貼れる。端末でなければ（パイプやファイル）色と折り返しは無く、`NO_COLOR` があれば端末でも色を付けない。
+一覧は、run ごとに、質問を区切り線（「質問 1/2」と質問の ID）で分け、質問、選択肢、AI の回答案、影響、根拠の順に出す。最後の「答えるには」のコマンドは、`<回答>` を書き換えてそのまま貼れる（回答の中の `'` は `'\''` と書く）。端末でなければ（パイプやファイル）色と折り返しは無く、`NO_COLOR` があれば端末でも色を付けない。
 
 `b1` は、表示された質問の ID。質問への回答は、指示書に追記されて PR に入る。
 

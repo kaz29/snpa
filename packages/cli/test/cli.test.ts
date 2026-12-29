@@ -40,6 +40,11 @@ describe("snpa コマンドの振り分け", () => {
     }
   });
 
+  it("status --follow は、使い方と文書に載っている", () => {
+    assert.match(snpa(["--help"]).out, /snpa status.*--follow/);
+    for (const doc of ["../README.md", "../../../docs/human-cli.md"]) assert.match(readFileSync(resolve(import.meta.dirname, doc), "utf8"), /status --follow/, doc);
+  });
+
   it("sandbox のコマンドは、オプションが先でもそのまま渡す", () => {
     const dir = tmp();
     const list = snpa(["--stacks-dir", dir, "stacks", "list"]);

@@ -180,6 +180,8 @@ async function finish(p: ReturnType<typeof launch>) {
 /** 点検がすべて通る設定と、issue の無い GitHub */
 async function project(over: Record<string, unknown> = {}) {
   const dir = tmp();
+  // runsRoot が無いと、点検の cloneUrl と push は注意になる（親の下で確かめるため）
+  mkdirSync(join(dir, "runs"));
   const git = (...args: string[]) => execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   const origin = join(dir, "origin.git");
   const work = join(dir, "work");

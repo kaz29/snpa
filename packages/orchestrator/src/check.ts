@@ -93,14 +93,18 @@ async function checkRemote({ repo, git: ident, runsRoot }: Config): Promise<Chec
   const git = new GitOps(ident);
   // run の clone と同じ認証が選ばれるよう、runsRoot の下の一時リポジトリで点検する
   let gitDir: string;
+  let base: string | undefined;
   try {
-    gitDir = makeTempUnder(runsRoot).dir;
+    const temp = makeTempUnder(runsRoot);
+    gitDir = temp.dir;
+    base = temp.base;
   } catch {
     // runsRoot の NG は、runsRoot の点検が出す
     gitDir = mkdtempSync(join(tmpdir(), "snpa-check-"));
   }
   try {
-    return await checkRepository(git, gitDir, repo);
+    const checks = await checkRepository(git, gitDir, repo);
+    return base === undefined || base === runsRoot ? checks : unsettled(checks, base, runsRoot);
   } finally {
     rmSync(gitDir, { recursive: true, force: true });
   }
@@ -110,6 +114,11 @@ async function checkRepository(git: GitOps, gitDir: string, repo: Config["repo"]
   const [read, push] = ["cloneUrl", "push"];
   try {
     await git.initProbe(gitDir);
+  } catch (e) {
+    // リモートの問題ではないので、cloneUrl の NG にしない
+    return [ng("点検用の一時リポジトリ", `${gitDir} に作れません。このマシンの git が動くか、書き込めるかを確かめてください（cloneUrl と push は確かめていません）: ${reason(e)}`)];
+  }
+  try {
     if (!(await git.remoteHasBranch(gitDir, repo.cloneUrl, repo.baseBranch))) {
       return [ng(read, `ブランチ ${repo.baseBranch} がありません。repo.baseBranch を確かめてください: ${repo.cloneUrl}`)];
     }
@@ -123,6 +132,15 @@ async function checkRepository(git: GitOps, gitDir: string, repo: Config["repo"]
   } catch (e) {
     return [readable, ng(push, `できません。このマシンの git の認証（GITHUB_TOKEN は使いません）に、書き込みの権限があるか確かめてください: ${reason(e)}`)];
   }
+}
+
+/**
+ * runsRoot がまだ無いときは、親の下で確かめた結果になる。run と認証が違うことがあるので、OK は注意に落とす。NG はそのまま。
+ * 直し方（runsRoot を作ってから確かめ直す）も示す。
+ */
+function unsettled(checks: Check[], base: string, runsRoot: string): Check[] {
+  const note = `runsRoot（${runsRoot}）がまだ無いので、${base} の下で確かめました。run と結果が違うことがあります。runsRoot を作ってから、もう一度 --check を実行してください`;
+  return checks.map((c) => ({ ...c, level: c.level === "ok" ? "warn" : c.level, detail: `${c.detail}\n${note}` }));
 }
 
 /** runsRoot の下（まだ無ければ、存在するいちばん近い親の下）に一時ディレクトリを作る。runsRoot は作らない。作れなければ例外 */

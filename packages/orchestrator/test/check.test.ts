@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join, relative, resolve } from "node:path";
@@ -39,6 +39,8 @@ function base(over: Record<string, unknown> = {}, repo: Record<string, unknown> 
     proposer: { command: [process.execPath, "-e", "process.exit(process.argv.includes('--check') ? 0 : 1)", "--"] },
     ...over,
   });
+  // 通常の設定では runsRoot があるものとする。無い場合は、そのテストで別の runsRoot を渡す
+  mkdirSync(config.runsRoot);
   return { ...s, config };
 }
 const run = (config: Config, o: Partial<CheckOptions> = {}) => diagnose({ config, token: TOKEN, fetch: github(), ...o });
@@ -52,7 +54,7 @@ describe("起動前の点検", { concurrency: true }, () => {
     assert.ok(checks.every((c) => c.level === "ok"), formatChecks(checks));
     assert.match(formatChecks(checks), /前提はそろっています$/);
     assert.equal(sh(root, "--git-dir", config.repo.cloneUrl, "for-each-ref", "--format=%(refname)"), "refs/heads/main");
-    assert.ok(!existsSync(config.runsRoot));
+    assert.deepEqual(readdirSync(config.runsRoot), []);
     assert.ok(!readdirSync(root).some((f) => f.startsWith(".snpa-check-")));
   });
 
@@ -194,7 +196,7 @@ describe("起動前の点検", { concurrency: true }, () => {
         assert.equal(r.code, 2, `${key}: ${r.out}${r.err}`);
         assert.match(r.err, new RegExp(`設定が不正です: [\\s\\S]*→ at ${key}$`, "m"));
       }
-      assert.ok(!existsSync(config.runsRoot));
+      assert.deepEqual(readdirSync(config.runsRoot), []);
     } finally {
       server.close();
     }
@@ -233,7 +235,6 @@ const remoteChecks = (checks: Check[]) => [...of(checks, "cloneUrl"), ...of(chec
 describe("起動前の点検: git の設定と一時リポジトリ", () => {
   it("runsRoot の下だけに効く includeIf の認証でも、cloneUrl と push は OK。一時リポジトリは残らない", async () => {
     const { config, root } = base({}, { cloneUrl: ALIAS });
-    mkdirSync(config.runsRoot);
     const { env, tmp } = includeIfGitdir(root, join(root, "remote.git"), config.runsRoot);
     const checks = await withEnv(env, () => run(config));
     assert.ok(checks.every((c) => c.level === "ok"), formatChecks(checks));
@@ -243,21 +244,54 @@ describe("起動前の点検: git の設定と一時リポジトリ", () => {
     assert.equal(sh(root, "--git-dir", join(root, "remote.git"), "for-each-ref", "--format=%(refname)"), "refs/heads/main");
   });
 
-  it("runsRoot が無ければ、いちばん近い親の下で git を点検し、runsRoot も一時ディレクトリも残さない", async () => {
+  it("runsRoot が無ければ、いちばん近い親の下で git を点検し、結果は注意にする。runsRoot も一時ディレクトリも残さない", async () => {
     const s = base({}, { cloneUrl: ALIAS });
     const parent = join(s.root, "parent");
     mkdirSync(parent);
     const config = { ...s.config, runsRoot: join(parent, "missing", "runs") };
     const { env, tmp } = includeIfGitdir(s.root, join(s.root, "remote.git"), parent);
     const checks = await withEnv(env, () => run(config));
-    assert.ok(checks.every((c) => c.level === "ok"), formatChecks(checks));
+    assert.deepEqual(levels(remoteChecks(checks)), ["warn", "warn"], formatChecks(checks));
+    assert.ok(checks.every((c) => c.level !== "ng"), formatChecks(checks));
+    assert.ok(remoteChecks(checks).every((c) => c.detail.includes(parent)), formatChecks(checks));
     assert.deepEqual(readdirSync(parent), []);
+    assert.deepEqual(readdirSync(tmp), []);
+  });
+
+  it("runsRoot が無くても、push が NG なら NG のまま、注記を付ける", async () => {
+    const { config, root } = base();
+    const parent = join(root, "parent");
+    mkdirSync(parent);
+    const missing = { ...config, runsRoot: join(parent, "missing", "runs") };
+    const tmp = join(root, "tmp");
+    mkdirSync(tmp);
+    const global = join(root, "gitconfig");
+    writeFileSync(global, `[url "/nonexistent/"]\n\tpushInsteadOf = ${config.repo.cloneUrl}\n`);
+    const checks = await withEnv({ GIT_CONFIG_GLOBAL: global, TMPDIR: tmp }, () => run(missing));
+    assert.deepEqual(levels(remoteChecks(checks)), ["warn", "ng"], formatChecks(checks));
+    assert.match(of(checks, "push")[0]!.detail, /まだ無い/);
+    assert.deepEqual(readdirSync(parent), []);
+    assert.deepEqual(readdirSync(tmp), []);
+  });
+
+  it("点検用の一時リポジトリを作れなければ、cloneUrl と push は確かめず、理由を NG にする。何も残さない", async () => {
+    const { config, root } = base();
+    const tmp = join(root, "tmp");
+    mkdirSync(tmp);
+    // 読めない設定があると、git init が失敗する
+    const broken = join(root, "broken.gitconfig");
+    writeFileSync(broken, "[core\n");
+    const checks = await withEnv({ GIT_CONFIG_GLOBAL: broken, TMPDIR: tmp }, () => run(config));
+    assert.deepEqual(remoteChecks(checks), [], formatChecks(checks));
+    const [c] = of(checks, "点検用の一時リポジトリ");
+    assert.equal(c?.level, "ng", formatChecks(checks));
+    assert.match(c!.detail, /作れません/);
+    assert.deepEqual(readdirSync(config.runsRoot), []);
     assert.deepEqual(readdirSync(tmp), []);
   });
 
   it("cloneUrl か push が NG でも、一時リポジトリは残らない", async () => {
     const { config, root } = base();
-    mkdirSync(config.runsRoot);
     const tmp = join(root, "tmp");
     mkdirSync(tmp);
     // 読めるが、push はできないリモート
@@ -277,7 +311,6 @@ describe("起動前の点検: git の設定と一時リポジトリ", () => {
 
   it("相対パスの cloneUrl は、起動した場所から見る", async () => {
     const { config, root } = base();
-    mkdirSync(config.runsRoot);
     const cloneUrl = relative(process.cwd(), join(root, "remote.git"));
     const checks = await run({ ...config, repo: { ...config.repo, cloneUrl } });
     assert.deepEqual(levels(remoteChecks(checks)), ["ok", "ok"], formatChecks(checks));

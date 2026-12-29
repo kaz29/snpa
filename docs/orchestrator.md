@@ -56,6 +56,32 @@ GITHUB_TOKEN=... snpa start --check <config.json>
 - `snpa start` も、shim を経由していれば、常駐を始める前に同じ注意を warn のログに 1 回出し、そのまま動く。shim の PID に SIGTERM を送っても、本体には届かない
 - run は clone の中で sandbox CLI を動かすので、`sandbox.cli` の相対パスは見つからない。点検では `runsRoot` に作った一時ディレクトリで動かし、これを見つける
 
+### herdr への状態の報告
+`snpa start` を [herdr](https://herdr.dev/) のペインの中で動かすと、全 run をまとめた 1 つの状態を herdr に伝える（`src/herdr.ts`、D48）。設定は要らない。**本物の herdr では未確認**（コマンドの書式は herdr 0.9.5 の `--help` で確かめ、テストは引数を記録する偽のコマンドで行った）。
+
+上から順に調べ、最初に当てはまったものを伝える。
+
+| 条件 | 状態 | メッセージの例 |
+|---|---|---|
+| 未解決の停止がある run が 1 件以上（`snpa reply <runsRoot>` の一覧と同じ基準） | `blocked` | `回答待ち 2 件: issue-12, issue-15` |
+| `state.json` の `status` が `running` か `retry_wait` の run が 1 件以上 | `working` | `実行中 1 件: issue-18` |
+| どちらも無い | `idle` | なし |
+
+- 環境変数 `HERDR_ENV=1`、`HERDR_BIN_PATH`、`HERDR_PANE_ID` がそろっているときだけ伝える。`--check` と `snpa run` では伝えない
+- `recover` の後に最初の状態を伝える。その後は tick とは別に 1 秒ごとに `runs/` を読み、状態かメッセージが変わったときだけ伝える
+- 終了の合図や権限の不足で終わるときは、状態を取り消す。SIGKILL などで落ちた場合は取り消せない
+
+```sh
+"$HERDR_BIN_PATH" pane report-agent "$HERDR_PANE_ID" --source snpa --agent snpa --state blocked --message "回答待ち 1 件: issue-12" --seq <番号>
+"$HERDR_BIN_PATH" pane release-agent "$HERDR_PANE_ID" --source snpa --agent snpa --seq <番号>
+```
+
+- `--seq` は時刻（ミリ秒）を元にし、再起動をまたいでも増える。herdr は前回以下の番号を無視する
+- コマンドはシェルを通さずに呼び、3 秒で SIGKILL する。失敗しても run と終了は止めない。warn のログは、同じ理由が続く間は 1 回だけ出す。失敗した報告はやり直さず、次に状態かメッセージが変わったときに伝える
+- 送るのは、状態、件数、runId だけ
+- コマンドの環境変数は、`HERDR_*`、`PATH`、`HOME` など、要るものだけを渡す（`GITHUB_TOKEN` や Claude の認証情報は渡らない）
+- `snpa start` は起動の最初に、自分の環境変数から `HERDR_` で始まるものを取り除く。sandbox や proposer の中の `claude` などが、同じペインに別の状態を伝えないようにするため
+
 ## Issue の書き方（人の入力）
 - 本文に `spec: <指示書のパス>` の行（`parseSpecLine`）。無ければ、本文を指示書にする（[issue-spec.md](issue-spec.md)）。パスはリポジトリ内の相対パスに限る。絶対パス、`..` でリポジトリの外に出るもの、`.git` 配下は needs-human（`isSafeSpecPath`）。読み書きの直前にも、シンボリックリンク（リンク切れを含む）経由で外を指していないかを realpath で確認する（`resolveSpecFile`）。外を指していれば提案 AI に渡さず、回答も反映しない（回答を却下する）
 - ラベル `stack:<名前>`（無ければ `config.defaultStack`）
@@ -361,9 +387,10 @@ flowchart TD
   - `test/recovery.e2e.test.ts`: 止めた run が再起動で再開しないこと、完了時のラベルとコメントの伝え直し、終了結果を保存できない場合、再試行の起動失敗、再試行を待つ間の `ai:needs-human` と issue のクローズ、壊れた `state.json`
   - `test/human-loop.e2e.test.ts`: 停止ごとの `resume` / `abort`、不正な回答、適用の途中で落ちた場合、ラベルの更新漏れ、壊れた停止、仕切り直し、`instructions`、反映の失敗の上限、反映済みの回答の訂正、停止の記録の途中で落ちた場合、閉じた issue、`ai:ready` が付いた時刻
   - `test/shutdown.e2e.test.ts`: `main.ts` を別プロセスで動かし、SIGTERM / SIGKILL で止めてすぐ再起動しても sandbox が同時に 2 つ動かないこと。ラベルの更新を待つ間に shutdown されたら起動しないこと。残った sandbox の停止
+- `test/herdr.e2e.test.ts`: `main.ts` を別プロセスで動かし、偽の herdr に伝える状態、呼ばない条件、コマンドの失敗や無応答、環境変数
 - `test/clean.e2e.test.ts` / `test/retention.e2e.test.ts`: 閉じた issue の volume の片付けと、`runs/` の保持期間
 - `test/check.test.ts`: 起動前の点検（モック fetch、偽の sandbox CLI、`main.ts --check` の実プロセス）。`test/start.test.ts`: `snpa` の置き換え
 - `test/replies.test.ts`（回答の検証）、`test/git.test.ts`（反映コミットの検索と後始末、応答しないリモートの打ち切り）、`test/reply-script.test.ts`（`scripts/reply.ts`。制御文字を端末に出さないことも）
 - `test/real/e2e.test.ts`: `e2e.test.ts` と同じ本体を、本物の sandbox CLI で動かす（`pnpm test:real`。Docker が必要。[contract-test.md](contract-test.md)）
-- 偽 CLI は issue タイトルの `[ok|loop|blocked|blocked_empty|cancelled|slow_stop|flaky|crash|fatal|fatal10|stall|hang|loop_blocked|loop_crash]` で挙動を切り替える
+- 偽 CLI は issue タイトルの `[ok|loop|blocked|blocked_empty|cancelled|slow_stop|flaky|crash|fatal|fatal10|stall|hang|loop_blocked|loop_crash|gate|blocked_gate]` で挙動を切り替える
 - `test/proposer.test.ts`: 回答案を作るコマンド（偽の `claude` と `copilot`。出力の検証、異常終了、タイムアウト、トークンを渡さないこと。`copilot` は、子プロセスと一時ディレクトリが残らないことも）

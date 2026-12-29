@@ -111,7 +111,9 @@ export function containerFlow(opts: ContainerFlowOptions): Flow {
         await push();
         const { baseSha, baseBranch, branch, draftPr: draft } = req.git;
         if ((await tree.diffSince(baseSha, 1)).files.length === 0) throw noChanges(`${baseSha}...${branch}`);
-        const text = createRedactor()(pullRequestText(req.issue, review, await tree.commitList(baseSha)));
+        const redact = createRedactor();
+        // 本文にするときに文字を足すので、秘密情報は先に伏せる
+        const text = redact(pullRequestText(req.issue, redact(review)));
         await openPullRequest({ ...text, branch, baseBranch, draft });
         return { state: "succeeded" };
       });

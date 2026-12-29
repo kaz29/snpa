@@ -47,7 +47,7 @@ describe("ensurePullRequest", () => {
     const issue = { id: "1", title: "題名" };
     const early = earlyPullRequestText(issue);
     assert.match(early.body, /^Closes #1\n\n実装中です。[^\n]*\n$/);
-    const final = pullRequestText(issue, { loop: 1, summary: "$& よい", findings: [] }, "abc feat: x");
+    const final = pullRequestText(issue, { loop: 1, summary: "$& よい", findings: [] });
     const first = await ensure("d", [], early);
     const pull = github.pulls("d")[0]!;
     await ensure("d", [], early);
@@ -56,7 +56,7 @@ describe("ensurePullRequest", () => {
     pull.body = `人のメモ\r\n${early.body.replaceAll("\n", "\r\n")}`;
     assert.deepEqual(await ensure("d", [], final), { ...first, created: false });
     assert.deepEqual([pull.title, pull.body], ["人の題名", `人のメモ\r\nCloses #1\r\n\r\n${final.details}\r\n`]);
-    await ensure("d", [], pullRequestText(issue, { loop: 1, summary: "2 回目", findings: [] }, ""));
+    await ensure("d", [], pullRequestText(issue, { loop: 1, summary: "2 回目", findings: [] }));
     assert.doesNotMatch(pull.body, /2 回目/);
 
     pull.body = early.body;
@@ -280,6 +280,22 @@ describe("pullRequestText", () => {
       "<pre>\n開いたまま",
       "文の途中の <!-- と <details>",
     ]) assertInert(text);
+  });
+
+  it("行の区切り方を読み違えやすい形でも、すり抜けられない", () => {
+    for (const text of [
+      // 無効にした見出しや下線は、直前の段落の続きになる
+      "1. 項目\n# - ```\n    - @alice",
+      "- 項目\n---\n    @alice #5",
+      // Markdown の空白は、半角空白とタブだけ
+      "　\n\t@alice #5",
+      "\u000b---\n@alice",
+      // 段落やコードの直後の番号付きリスト
+      "文\n- 2. ~~~\n@alice #5",
+      "    code\n2. ~~~\n@alice #5",
+      "www.e.com/a\\@alice",
+    ]) assertInert(text);
+    for (const text of ["```\ncode\n```\t", "~~~\ncode\n~~~ \t"]) assert.equal(detailsOf(text), `${SUMMARY}\n${text.trimEnd()}`);
   });
 
   it("ファイル名も AI の文として扱う", () => {

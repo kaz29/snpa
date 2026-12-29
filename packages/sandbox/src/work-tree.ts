@@ -228,11 +228,6 @@ export class WorkTree {
     return (await this.git(["rev-parse", "HEAD"])).trim();
   }
 
-  /** base より後のコミットの一覧。取り込んだ他のブランチのコミットは、個別には出さない。 */
-  commitList(base: string): Promise<string> {
-    return this.git(["log", "--reverse", "--first-parent", "--format=%h %s", `${base}..HEAD`]);
-  }
-
   /**
    * HEAD を origin の作業ブランチに push し、push した SHA を返す。push 済みなら sha だけを返す。force は使わない。
    * 作業ツリーを読まないので、認証のためにホストの git の設定を使う。

@@ -13,7 +13,7 @@ snpa は、GitHub Issues を起点に、Docker サンドボックスの中の Cl
 | `packages/orchestrator` | issue をポーリングして sandbox を起動し、停止と回答、再試行を扱う |
 | `packages/cli` | 上の 2 つを 1 つの `snpa` コマンドに束ね、npm に `@snpa/cli` として配る |
 | `stacks/` | 同梱のスタック（言語ごとの実行環境の定義） |
-| `docs/` | 設計書。決定と理由は [docs/decisions.md](docs/decisions.md)（D1〜）、残作業は [docs/roadmap.md](docs/roadmap.md)。`docs/specs/` は、snpa に実装させるときの指示書 |
+| `docs/` | 設計書。決定と理由は [docs/decisions/](docs/decisions/) と [docs/decisions.md](docs/decisions.md)（D1〜D55）、残作業は [docs/roadmap.md](docs/roadmap.md)。`docs/specs/` は、snpa に実装させるときの指示書 |
 
 - **orchestrator と sandbox は、互いのコードを import しない**。つながりは `request.json`、`status.json`、`events.jsonl`、終了コードだけ（[docs/contract.md](docs/contract.md)）。共有するものは `packages/common` に置く
 - Node.js 22 以上、TypeScript、pnpm。Python は使わない
@@ -80,7 +80,7 @@ CI で落ちたら、落ちたテストだけを手元で流して原因を調�
 ## 文書
 - 日本語で、短く、具体的に書く。込み入った設計には、図（mermaid）と具体例を付ける
 - **コードを正とする**。動作を変えたら、同じ PR で文書も直す
-- 設計上の決定をしたら、`docs/decisions.md` に理由を足す
+- 設計上の決定をしたら、`docs/decisions/D<issue 番号>-<英語の名前>.md` に理由を書く。`docs/decisions.md` の表には行を足さない（D195）
 - 確かめたことと、確かめていないことを分けて書く。「未確認」を消すのは、実際に確かめてから
 - 版ごとの変更や公開の状況は、文書に書かない。GitHub の Release に任せる
 

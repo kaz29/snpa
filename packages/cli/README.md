@@ -24,6 +24,16 @@ npm install -g @snpa/cli
 snpa doctor          # Docker や認証などの前提を点検する
 ```
 
+### シェルの補完
+コマンド、オプション、スタック名、回答を待っている run を Tab で補完できる。シェルの設定ファイルに 1 行足し、シェルを開き直す。
+
+```bash
+eval "$(snpa completion zsh)"    # ~/.zshrc の、compinit より後に書く
+eval "$(snpa completion bash)"   # ~/.bashrc に書く
+```
+
+候補は Tab のたびに `snpa` に尋ねるので、`snpa` を更新しても設定し直さなくてよい。
+
 ## 指示書を 1 つ実装させる
 対象リポジトリの clone の中で実行する。作業は専用の clone で行うので、手元のファイルは変わらない。
 

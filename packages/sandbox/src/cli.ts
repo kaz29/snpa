@@ -35,6 +35,8 @@ run --spec の options:
   --github-api <url>      GitHub Enterprise Server の API の URL
   --runs-root <dir>       clone と結果の置き場所（既定: ~/.snpa/runs）`;
 
+export { listStacks };
+
 /** main が受け付けるコマンド */
 export const COMMANDS = ["run", "status", "stacks", "clean", "doctor"];
 

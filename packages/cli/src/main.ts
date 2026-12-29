@@ -9,6 +9,8 @@ const USAGE = `${SANDBOX_USAGE}
   snpa report [--json] <runsRoot>     run の結果、時間、止まった理由などを数える。指示書や質問などの文章は出さない
   snpa propose <claude|copilot>       回答案を作る。設定の proposer.command に書く
 
+  snpa completion <zsh|bash>          シェルの補完のスクリプトを出力する（使い方は snpa completion）
+
   snpa --version                      版を表示する`;
 
 /**
@@ -26,6 +28,10 @@ export async function main(argv: string[], entry: string): Promise<number> {
       return (await import("@snpa/orchestrator/report")).report(args);
     case "propose":
       return (await import("@snpa/orchestrator/propose")).propose(args);
+    case "completion":
+      return (await import("./completion.js")).completion(args);
+    case "__complete": // 補完のスクリプトが呼ぶ
+      return (await import("./completion.js")).complete(args);
     case "--version":
       console.log(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version);
       return 0;

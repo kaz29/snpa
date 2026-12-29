@@ -25,10 +25,12 @@ GITHUB_TOKEN=... snpa start <config.json>
 |---|---|---|
 | Issues | Read and write | issue とラベルの一覧、ラベルの付け外し、付いた時刻、コメント、本文と編集時刻（GraphQL） |
 | Pull requests | Read and write | Draft PR の検索と作成、本文の変更、完了した PR の Draft を外す（GraphQL） |
-| Contents | Read-only | PR の作成。無いと 422 `not all refs are readable` で失敗する |
+| Contents | Read-only（完了した PR の Draft を自動で外すなら Read and write） | PR の作成。無いと 422 `not all refs are readable` で失敗する |
 | Metadata | Read-only | 自動で付く |
 
 - 2026-12-27 に、非公開リポジトリと fine-grained PAT で確認した。Issues と Pull requests だけでは PR を作れず、Contents を足すと作れた
+- 2026-12-29 に、同じ条件で、Draft を外す GraphQL を確認した。Pull requests が Read and write でも、Contents が Read-only だと `FORBIDDEN` で断られ、Read and write に変えると外せた。GitHub の文書には、必要な権限の記載が無い
+- Contents を Read and write にすると、そのトークンで push もできるようになる。付けなければ PR は Draft のまま残るので、人が手で外す
 - clone と push は、`GITHUB_TOKEN` ではなくホストの git の認証を使う。同じ PAT を git の認証にも使うなら、Contents を Read and write にする
 
 ### 状態ラベルを変える権限が無いとき
@@ -249,7 +251,7 @@ flowchart LR
 ```
 
 - まだ外していないことは `pendingReady` に残すので、再起動の後も続ける。通信の失敗、5xx、rate limit、GraphQL の `errors`、PR の状態を読めないときは、次の tick でやり直す
-- 権限の不足（rate limit ではない 403、または `errors` の `type` が `FORBIDDEN` / `INSUFFICIENT_SCOPES`）では、PR と必要な権限（Pull requests: Read and write）をエラーのログに 1 回出してやめる。人が手で外せるので、`snpa start` は終えない
+- 権限の不足（rate limit ではない 403、または `errors` の `type` が `FORBIDDEN` / `INSUFFICIENT_SCOPES`）では、PR と必要な権限（Pull requests と Contents の両方に Read and write）をエラーのログに 1 回出してやめる。人が手で外せるので、`snpa start` は終えない
 - 外せなくても、run の結果、`ai:review`、完了のコメントは変えない
 - 外せないまま、閉じた issue の run が保持期間を過ぎたら、ファイルと一緒にやり直しもやめる（「`runs/` の保持期間」）
 - 外し終わる前に `ai:ready` が付け直されたら、取りやめる。次に完了したときに外す。外した後は、Draft に戻さない

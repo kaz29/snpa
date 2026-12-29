@@ -933,7 +933,7 @@ export class Orchestrator {
     this.unreadableRuns.delete(runId);
     this.replyRetries.delete(runId);
     this.prepareRetries.delete(runId);
-    this.cancelReady(runId);
+    this.pendingReadies.delete(runId);
 
     let stop: Stop | null = null;
     let created = false;
@@ -964,6 +964,7 @@ export class Orchestrator {
       state.status = stop ? "waiting_human" : "done"; // 記録できなければ回答を受け取れない。ai:ready の付け直しだけを待つ
       if (stop) state.currentStopId = stop.stopId;
       state.pendingLabel = pending;
+      state.pendingReady = undefined; // 着手の保存に失敗すると、前の完了の分が state にだけ残っている
       state.instructions = undefined;
     });
     if (created) {
@@ -1448,7 +1449,7 @@ export class Orchestrator {
       const { owner, name } = this.cfg.repo;
       this.log(
         "error",
-        `権限がないため、PR ${owner}/${name}#${p.prNumber} の Draft を外せません。手で「Ready for review」を押してください。次からは外せるように、トークンに Pull requests: Read and write の権限があるかを確かめてください。`,
+        `権限がないため、PR ${owner}/${name}#${p.prNumber} の Draft を外せません。手で「Ready for review」を押してください。自動で外すには、トークンの Pull requests と Contents の両方に Read and write の権限が必要です。`,
         { runId, error },
       );
     }

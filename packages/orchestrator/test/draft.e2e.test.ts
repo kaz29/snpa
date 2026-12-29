@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, rmdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { Orchestrator } from "../src/orchestrator/orchestrator.js";
 import type { LogLevel } from "../src/orchestrator/ports.js";
 import { saveState } from "../src/orchestrator/state.js";
-import { T, attemptsOf, body, dirOf, reply, settle, setup, sleep, stateOf, switchScenario, type Setup } from "./helpers.js";
+import { T, attemptsOf, body, dirOf, lastStop, reply, settle, setup, sleep, stateOf, switchScenario, type Setup } from "./helpers.js";
 
 /* 完了した run の PR の Draft を外す（docs/specs/issue-192.md） */
 
@@ -175,8 +175,7 @@ describe("完了した run の PR の Draft を外す", { concurrency: 4 }, () =
       assert.equal(l.shutdowns(), 0, "snpa start は終えない");
       const errors = l.errors();
       assert.equal(errors.length, 1, JSON.stringify(errors));
-      assert.match(errors[0]!.text, /Pull requests/);
-      assert.match(errors[0]!.text, /Read and write/);
+      assert.match(errors[0]!.text, /Pull requests と Contents の両方に Read and write/);
       assert.match(errors[0]!.text, /1007/, "対象の PR");
     });
   }
@@ -267,6 +266,47 @@ describe("完了した run の PR の Draft を外す", { concurrency: 4 }, () =
     assert.equal(attemptsOf(s, 17), 2);
     assert.equal(callsFor(s, 17).length, before);
     assert.equal(s.tracker.pull(17).draft, true);
+  });
+
+  it("ai:ready を付け直し、着手の記録に失敗して止まったら、前の完了の分は再起動しても外さない", T, async () => {
+    // 着手の保存だけを失敗させ、停止を記録するときには書けるように戻す（一時的なディスクの空き不足の想定）
+    let blocked = "";
+    let nowCalls = 0;
+    const now = () => {
+      // ブランチの同期の後、1 回目は着手の記録、2 回目は停止の記録
+      if (blocked && ++nowCalls === 2) {
+        rmdirSync(blocked);
+        blocked = "";
+      }
+      return new Date();
+    };
+    const s = setup({ maxRetries: 0 }, { now });
+    add(s, 21);
+    await finishWithDraft(s, s.orch, 21);
+    assert.equal(stateOf(s, 21).pendingReady, 21);
+
+    const sync = s.git.syncBranch.bind(s.git);
+    s.git.syncBranch = async (workdir, branch) => {
+      await sync(workdir, branch);
+      const tmp = join(dirOf(s, 21), "state.json.tmp");
+      mkdirSync(tmp);
+      blocked = tmp;
+    };
+    s.tracker.humanLabels("21", "ai:ready");
+    s.tracker.failNext("getIssue", 1); // Draft のやり直しの前に、付け直しに気づけない
+    s.tracker.readyFails = false;
+    const before = callsFor(s, 21).length;
+    await quiet(s.orch);
+    assert.match(lastStop(s, 21).message, /EISDIR/);
+    assert.deepEqual(s.tracker.labelsOf("21"), ["ai:needs-human"]);
+    assert.equal(stateOf(s, 21).status, "waiting_human");
+
+    const orch = s.make();
+    orch.recover();
+    await quiet(orch);
+    assert.equal(attemptsOf(s, 21), 1);
+    assert.equal(callsFor(s, 21).length, before);
+    assert.equal(s.tracker.pull(21).draft, true);
   });
 
   it("空きが無く次の run がまだ始まっていなくても、ai:ready を付け直した分は外さない", T, async () => {

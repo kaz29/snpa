@@ -180,6 +180,9 @@ const sandboxPid = (s: Setup, n: number) => Number(readFileSync(join(dirOf(s, n)
 /** 占有の記録の名前をしたディレクトリを置き、他の snpa start を調べる読み取りを失敗させる */
 const makeUnreadableLock = (s: Setup) => mkdirSync(join(s.config.runsRoot, ".snpa-start-0.json"), { recursive: true });
 
+/** runsRoot に置かれた占有の記録 */
+const lockFiles = (s: Setup) => Object.keys(rootFiles(s)).filter((f) => f.startsWith(".snpa-start-"));
+
 /** 1 つ目を起動し、sandbox が実行中のまま（gate）になるまで待つ */
 async function startWithRunning(s: Setup, config = writeConfig(s)) {
   s.tracker.add({ number: 1, title: "[gate]", body, labels: ["ai:ready"] });
@@ -301,6 +304,37 @@ describe("同じ runsRoot の 2 つ目の snpa start", { concurrency: 4 }, () =>
     assert.equal(gh.lists, 0, "issue を調べ始めない");
   });
 
+  for (const [what, broken] of [
+    ["壊れている", "{ broken"],
+    ["空", ""],
+    ["知らない形", JSON.stringify({ version: 2, holder: { pid: 1 } })],
+  ] as const) {
+    it(`占有の記録が${what}なら、終わったものと決めつけず、記録の場所と消し方を示して起動しない`, T, async () => {
+      const { s } = await prepare();
+      const config = writeConfig(s);
+      const first = await startWithRunning(s, config);
+      const pid = sandboxPid(s, 1);
+      const [lock] = lockFiles(s);
+      assert.ok(lock, "占有の記録がある");
+      writeFileSync(join(s.config.runsRoot, lock), broken);
+      const before = records(s);
+
+      const out = await run(s, [config]).refused();
+      assert.match(out, /確かめられ/);
+      assert.deepEqual(shownFiles(s, out), [lock], `記録の場所を示す:\n${out}`);
+      assert.match(out, /消して/);
+      assert.ok(alive(pid), "1 つ目の sandbox は動き続ける");
+      assert.deepEqual(records(s), before);
+      assert.deepEqual(lockFiles(s), [lock], "壊れた記録を消さず、自分の記録も残さない");
+
+      release(s, 1);
+      await first.kill();
+      // 案内どおりに消せば、起動できる
+      rmSync(join(s.config.runsRoot, lock));
+      await startAndStop(s, config);
+    });
+  }
+
   for (const [what, prepareRoot, reason] of [
     ["runsRoot がファイル", (s: Setup) => writeFileSync(s.config.runsRoot, ""), /EEXIST|ENOTDIR|ディレクトリではありません/],
     ["runsRoot に書き込む権限が無い", (s: Setup) => {
@@ -363,6 +397,8 @@ describe("1 つ目が終わった後の起動し直し", { concurrency: 4 }, () 
       const first = run(s, [config]);
       await first.waitStarted();
       await first.kill();
+      // macOS の ps は起動した時刻を秒までしか出さない。PID が使い回されるまでには秒が変わるので、それに合わせる
+      await sleep(1_050 - (Date.now() % 1_000));
 
       let pid: number;
       if (otherArgs) {
@@ -504,6 +540,24 @@ describe("持ち主の記録が無い、今ある runsRoot", { concurrency: 4 },
     await startAndStop(s, writeConfig(s, { owner: "x", name: "one" }));
   });
 
+  it("以前の名前の run で止まったとき、案内どおりに持ち主の記録を作ると、同じ runsRoot で起動できる", T, async () => {
+    const { s, gh } = await prepare();
+    putRun(s, 1, { owner: "o", repo: "old-name", apiBase: gh.apiBase });
+    putRun(s, 2, { owner: "o", repo: NAME, apiBase: gh.apiBase });
+    const config = writeConfig(s);
+    const out = await run(s, [config]).refused();
+    assert.match(out, /名前変更や移管/);
+    assert.match(out, /すべて/, "別のリポジトリが混ざっているときは使えないことを示す");
+    const path = /\S+snpa-owner\.json/.exec(out)?.[0];
+    const content = /^\s*(\{.*\})\s*$/m.exec(out)?.[1];
+    assert.ok(path && content, `記録の場所と中身を示す:\n${out}`);
+    writeFileSync(path, content);
+    await startAndStop(s, config);
+
+    const readme = readFileSync(resolve(here, "../../cli/README.md"), "utf8");
+    assert.match(readme, /\{"apiBase": .*"owner": .*"name": .*\}/, "README に持ち主の記録の形がある");
+  });
+
   it("複数のリポジトリの記録が混ざっていれば、見つかったリポジトリをすべて示して起動しない", T, async () => {
     const { s, gh } = await prepare();
     putRun(s, 1, { owner: "o", repo: NAME, apiBase: gh.apiBase });
@@ -605,6 +659,28 @@ describe("snpa start --check", { concurrency: 4 }, () => {
     assertShowsRoot(s, warning);
     assert.match(warning, /EISDIR/, "理由を示す");
     assert.deepEqual(readdirSync(s.config.runsRoot).sort(), names);
+  });
+
+  it("占有の記録が壊れていれば、NG にせず、記録の場所を注意として示し、消さない", T, async () => {
+    const { s } = await prepare();
+    mkdirSync(s.config.runsRoot, { recursive: true });
+    const lock = ".snpa-start-0.json";
+    writeFileSync(join(s.config.runsRoot, lock), "{ broken");
+    const r = await check(s);
+    assert.equal(r.code, 0, r.out);
+    const warning = r.out.split(/\n(?=OK |注意 |NG |\n)/).find((b) => b.startsWith("注意 ") && b.includes(lock));
+    assert.ok(warning, r.out);
+    assert.match(warning, /確かめられ/);
+    assert.deepEqual(lockFiles(s), [lock]);
+  });
+
+  it("runsRoot がまだ無ければ、snpa start の起動時に作ることを示す", T, async () => {
+    const { s } = await prepare();
+    rmSync(s.config.runsRoot, { recursive: true, force: true });
+    const r = await check(s);
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /まだ無いので、snpa start の起動時に作ります/);
+    assert.ok(!existsSync(s.config.runsRoot));
   });
 
   it("同じ runsRoot の snpa start が動いていても、NG にせず、PID を示して注意にとどめる", T, async () => {

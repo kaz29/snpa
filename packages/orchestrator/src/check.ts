@@ -118,7 +118,7 @@ async function checkRunsRootAndSandbox(config: Config): Promise<Check[]> {
   try {
     if (!statSync(base).isDirectory()) throw new Error(`${base} はディレクトリではありません`);
     dir = mkdtempSync(join(base, ".snpa-check-"));
-    root = ok(name, base === runsRoot ? runsRoot : `${runsRoot}（まだ無いので、最初の run で作ります）`);
+    root = ok(name, base === runsRoot ? runsRoot : `${runsRoot}（まだ無いので、snpa start の起動時に作ります）`);
   } catch (e) {
     root = ng(name, `書き込めません。場所と権限を確かめてください: ${runsRoot}: ${reason(e)}`);
   }

@@ -98,6 +98,12 @@ snpa start config-web.json    # "runsRoot": "./runs-web"（別の端末で）
 
 リポジトリの名前を変えたり移管したりして、同じ `runsRoot` を使い続けるときは、`snpa start` を止めた状態で、`<runsRoot>/snpa-owner.json` の `apiBase` / `owner` / `name` を新しい値に書き換える。
 
+このファイルがまだ無い `runsRoot`（0.5.0 以前の版で使っていたもの）では、以前の名前の run が残っていると起動しない。残っている run がすべて同じリポジトリのものなら、次の形で新しい値を書いたファイルを作ると、続きから使える。別のリポジトリの run が混ざっているときは作らず、`runsRoot` を分ける。
+
+```json
+{"apiBase": "https://api.github.com", "owner": "<owner>", "name": "<name>"}
+```
+
 ### 止まった run に回答する
 質問や失敗で止まると、issue に `ai:blocked` などのラベルが付く。`snpa start` を動かしているマシンで回答する。`./runs` は、設定の `runsRoot` と同じ場所。
 

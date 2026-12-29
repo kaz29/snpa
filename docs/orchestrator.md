@@ -334,7 +334,7 @@ flowchart TD
 以前の版（コメントでの承認）で処理中だった state（`awaiting_approval` か `pendingEscalation`）が 1 つでもあれば、対象をすべて示して起動時にエラーで終了する（[human-loop.md](human-loop.md)「移行」）。
 
 ## runsRoot の占有と持ち主
-`snpa start` は `recover` より前に次を確かめ、当てはまれば、`runsRoot` の場所、相手、直し方を示して終了コード 1 で終わる（`src/orchestrator/runs-root.ts`、D50）。相手の run、記録、sandbox には触らない。`runsRoot` に書き込めないときは、場所と権限を確かめるように示して終わる。
+`snpa start` は `recover` より前に次を確かめ、当てはまれば、`runsRoot` の場所、相手、直し方を示して終了コード 1 で終わる（`src/orchestrator/runs-root.ts`、D52）。相手の run、記録、sandbox には触らない。`runsRoot` に書き込めないときは、場所と権限を確かめるように示して終わる。
 
 | 順 | 起動しない条件 | `--check` |
 |---|---|---|
@@ -344,7 +344,8 @@ flowchart TD
 **動いているかの見分け方**。起動するときに `<runsRoot>/.snpa-start-<乱数>.json` に PID とプロセスの起動した時刻を書き、終わるときに消す。
 
 - 自分の記録を書いてから他の記録を調べるので、同時に起動しても両方は通らない。両方が止まることはある
-- PID と起動した時刻の両方が合うプロセスがあれば、動いているとする。起動した時刻は、Linux では `/proc` の値と `boot_id`、ほかでは `ps` で調べる。強制終了や電源断で残った記録は、次の起動で消す
+- PID と起動した時刻の両方が合うプロセスがあれば、動いているとする。起動した時刻は、Linux では `/proc` の値と `boot_id`、ほかでは `ps`（秒単位）で調べる。強制終了や電源断で残った記録は、次の起動で消す
+- 記録が壊れているか、知らない形なら、動いているかを確かめられないものとして扱う。消さずに、記録の場所と消し方を示す。記録は丸ごと書いてから名前を付けるので、強制終了では壊れない
 - 同じマシン、同じ PID 名前空間の中でだけ検出する。共有ディスクを複数のマシンやコンテナから使う場合は、検出できない
 
 **持ち主**。`<runsRoot>/snpa-owner.json` に `apiBase` / `owner` / `name` を書く。
@@ -352,7 +353,7 @@ flowchart TD
 - 無ければ起動時に書き、あれば書き換えない。`runsRetentionDays` では消えない。`--check` は読むだけ
 - 3 つがすべて同じなら同じリポジトリ。大文字と小文字、`apiBase` の末尾の `/` は区別しない。`cloneUrl` は比べない
 - 記録が無い `runsRoot` は、各 run の `out/request.json` の `github` で判断する。別のリポジトリの run が 1 件でもあれば起動しない。分からない run は、今の設定のものとみなす。`apiBase` が無ければ `owner` と `name` だけを比べる
-- リポジトリの名前変更や移管の後は、`snpa start` を止めて、人がこのファイルを書き換える
+- リポジトリの名前変更や移管の後は、`snpa start` を止めて、人がこのファイルを書き換える。記録がまだ無く、以前の名前の run で止まったときは、人がこのファイルを作る。名前変更と、別のリポジトリの混在は見分けられないので、自動では作らない
 
 ## 設定（`Config`）
 `request.json` にそのまま渡す項目（`repo.owner` / `repo.name` / `repo.apiBase` / `defaultStack` / `maxLoops`）は、契約（`RunRequest`）の定義で検証する。合わなければ、起動時も `--check` でも 2 で終わる。

@@ -102,7 +102,7 @@ function identityOf(pid: number): string | null {
   }
 }
 
-/** runsRoot を使っている、動いている `snpa start` の PID。removeStale なら、終わったものの記録を消す */
+/** runsRoot を使っている、動いている `snpa start` の PID。確かめられない記録があれば例外。removeStale なら、終わったものの記録を消す */
 function runningPids(runsRoot: string, { own, removeStale = false }: { own?: string; removeStale?: boolean } = {}): number[] {
   if (!existsSync(runsRoot)) return [];
   const pids: number[] = [];
@@ -111,9 +111,14 @@ function runningPids(runsRoot: string, { own, removeStale = false }: { own?: str
     const path = join(runsRoot, name);
     const text = readIfExists(path);
     if (text === null) continue;
-    // 丸ごと書いてから名前を付けるので、形が合わないものは、動いている snpa start の記録ではない
     const lock = Lock.safeParse(parseJson(text));
-    if (lock.success && identityOf(lock.data.pid) === lock.data.process) pids.push(lock.data.pid);
+    // 丸ごと書いてから名前を付けるので、強制終了では壊れない。持ち主が動いているかもしれないので、消さずに人に任せる
+    if (!lock.success) {
+      throw new Error(
+        `占有の記録が壊れているか、知らない形です: ${path}\n同じ runsRoot を使う snpa start が動いていないことを確かめてから、このファイルを消してください`,
+      );
+    }
+    if (identityOf(lock.data.pid) === lock.data.process) pids.push(lock.data.pid);
     else if (removeStale) rmSync(path, { force: true });
   }
   return pids;
@@ -203,6 +208,8 @@ const sameRepo = (a: Repo, b: Repo) =>
   (a.apiBase === undefined || b.apiBase === undefined || normalizeBase(a.apiBase) === normalizeBase(b.apiBase));
 const label = ({ owner, name, apiBase }: Repo) => plainText(`${owner}/${name}${apiBase === undefined ? "" : `（apiBase: ${apiBase}）`}`);
 
+const ownerRecord = ({ apiBase, owner, name }: Config["repo"]) => JSON.stringify({ apiBase, owner, name });
+
 /** 持ち主の記録。無ければ null、読めなければ RunsRootError */
 function readOwner(path: string): Repo | null {
   const broken = (why: string) =>
@@ -264,6 +271,9 @@ export function checkOwner({ runsRoot, repo }: Config): boolean {
         `runsRoot に別のリポジトリの run の記録があります: ${runsRoot}`,
         `見つかったリポジトリ: ${repos.map(label).join("、")}。今の設定は ${label(repo)} です`,
         `設定ごとに runsRoot を分けて、新しい runsRoot を使ってください。残っている記録は移動も削除もしていません`,
+        // 名前変更と、別のリポジトリの混在は見分けられないので、人に確かめてもらう
+        `リポジトリの名前変更や移管の後で、見つかったものがすべて今のリポジトリか、その以前の名前なら、snpa start を止めた状態で、持ち主の記録 ${path} を次の内容で作ると、この runsRoot を使い続けられます`,
+        ownerRecord(repo),
       ].join("\n"),
     );
   }

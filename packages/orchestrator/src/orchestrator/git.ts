@@ -1,7 +1,6 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 /** 1 行 1 コミットで「SHA Reply-Key の値…」を出す git log の書式 */
@@ -117,24 +116,29 @@ export class GitOps {
     return out.length > 0;
   }
 
+  /**
+   * 点検（--check）の git。gitDir は initProbe で作った一時リポジトリで、includeIf "gitdir:..." の設定はこの場所で決まる。
+   * url が相対パスでも clone と同じ場所を指すよう、cwd は変えない
+   */
+  private probe(gitDir: string, ...args: string[]): Promise<string> {
+    return this.git(process.cwd(), ["--git-dir", gitDir, ...args], PROBE_TIMEOUT_MS);
+  }
+
+  /** 点検に使う一時リポジトリを、空のディレクトリ gitDir に作る。消すのは呼び出し側 */
+  async initProbe(gitDir: string): Promise<void> {
+    await this.probe(gitDir, "init", "-q", "--bare");
+  }
+
   /** clone せずに、リモートにブランチがあるか調べる。リモートを読めなければ例外。 */
-  async remoteHasBranch(url: string, branch: string): Promise<boolean> {
-    return (await this.git(process.cwd(), ["ls-remote", "--heads", "--", url, `refs/heads/${branch}`], PROBE_TIMEOUT_MS)).length > 0;
+  async remoteHasBranch(gitDir: string, url: string, branch: string): Promise<boolean> {
+    return (await this.probe(gitDir, "ls-remote", "--heads", "--", url, `refs/heads/${branch}`)).length > 0;
   }
 
   /** 新しいブランチを push できるか、--dry-run で試す（リモートは変わらない）。できなければ例外。 */
-  async tryPush(url: string): Promise<void> {
-    const dir = mkdtempSync(join(tmpdir(), "snpa-push-"));
-    // url が相対パスでも clone と同じ場所を指すよう、cwd は変えない
-    const git = (...args: string[]) => this.git(process.cwd(), ["--git-dir", dir, ...args], PROBE_TIMEOUT_MS);
-    try {
-      await git("init", "-q", "--bare");
-      const tree = await git("hash-object", "-t", "tree", "-w", "/dev/null");
-      const commit = await git("commit-tree", "-m", "check", tree);
-      await git("push", "--dry-run", "--", url, `${commit}:refs/heads/snpa-check-${randomUUID()}`);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+  async tryPush(gitDir: string, url: string): Promise<void> {
+    const tree = await this.probe(gitDir, "hash-object", "-t", "tree", "-w", "/dev/null");
+    const commit = await this.probe(gitDir, "commit-tree", "-m", "check", tree);
+    await this.probe(gitDir, "push", "--dry-run", "--", url, `${commit}:refs/heads/snpa-check-${randomUUID()}`);
   }
 
   /**

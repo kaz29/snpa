@@ -253,6 +253,14 @@ sequenceDiagram
 `runs/` に書ける人は誰でも承認できる。`ai:approved` の付与者で確認する `approvers` は廃止し、設定に残っていれば起動時にエラーにする。アクセス制限はマシンとディレクトリの権限で行う。
 複数人での運用や別のマシンからの回答が必要になったら、この前提から見直す。
 
+## Claude に取り次がせる
+`/snpa-watch <runsRoot>`（`.claude/skills/snpa-watch/`）を使うと、手元の Claude Code が `runs/` を見張り、停止や完了を知らせる。人が会話で返事をすると、Claude が `snpa reply` で渡す。
+
+- 回答の経路と承認の扱いは変わらない。回答を決めるのは人で、Claude は人の返事が無いまま `resume` も `abort` もしない。ただし、これはスキルの指示による決まりで、snpa は誰が決めた回答かを確かめられない
+- 見張りの通知（`watch.mjs`）には、AI の書いた文を載せない。質問は `snpa reply` で読む
+- スマートフォンからは、Claude Code の Remote Control で手元のセッションを操作して返事をする想定
+- 見張りの動作は、偽の記録で確かめた。本物の `snpa start` との組み合わせと、Remote Control からの返事は未確認
+
 ## 移行
 以前の版（コメント + `ai:approved`）で承認待ちの run には `stops/` が無く、`awaiting_approval` は新しいスキーマに合わない。そのまま切り替えると、回答も中止もできず、`resolutions` も失われる。自動変換はせず、次のようにする。
 

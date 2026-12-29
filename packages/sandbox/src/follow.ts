@@ -43,6 +43,19 @@ function progress({ phase, loop, startedAt }: Status, started: { phase: Phase; t
   return `${phase ? PHASE[phase] : "準備"}中（${round}${duration(Date.now() - Date.parse(since))}経過）`;
 }
 
+/** 折り返すと行を消しきれず残骸がたまるので、端末の幅に収める。幅が分からなければ切らない */
+export function fitWidth(text: string, columns: number | undefined): string {
+  if (!columns) return text;
+  let width = 0;
+  let fitted = "";
+  for (const char of text) {
+    width += char <= "\x7f" ? 1 : 2; // スピナーの点字は 1 桁だが、多めに数える分には折り返さない
+    if (width >= columns) break;
+    fitted += char;
+  }
+  return fitted;
+}
+
 /**
  * Ctrl+C まで、直近の起動からの出来事を流し続けて、0 を返す。
  * 始めたときに status.json が読めなければ、理由を例外で返す。
@@ -107,7 +120,7 @@ export async function followRun(dir: string, redact: Redact): Promise<number> {
       }
 
       if (tty && status?.state === "running" && !stale) {
-        process.stdout.write(`${spinning ? "" : "\x1b[?25l"}\r\x1b[2K${SPINNER[tick % SPINNER.length]} ${progress(status, started)}`);
+        process.stdout.write(`${spinning ? "" : "\x1b[?25l"}\r\x1b[2K${fitWidth(`${SPINNER[tick % SPINNER.length]} ${progress(status, started)}`, process.stdout.columns)}`);
         spinning = true;
       } else clearSpinner();
 

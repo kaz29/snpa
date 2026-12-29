@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { writeStatusAtomic, type Status } from "@snpa/common";
+import { fitWidth } from "../src/follow.js";
 import { assertColor, BIN, blocks, COLOR_CODE, CONTROL, killAll, noPty, plain, sleep, start, symbolOf, type Block, type Color } from "./follow-display.js";
 
 const SECRET = "dummy-secret-value-0123456789";
@@ -325,6 +326,21 @@ describe("status --follow: 出来事の表示", () => {
   });
 });
 
+describe("status --follow: スピナーの行の幅", () => {
+  it("端末の幅より 1 桁以上短くなるように切る。全角は 2 桁と数える", () => {
+    assert.equal(fitWidth("abcdef", 6), "abcde");
+    assert.equal(fitWidth("ab実装中", 8), "ab実装");
+    assert.equal(fitWidth("ab実装中", 7), "ab実装");
+    assert.equal(fitWidth("ab実装中", 6), "ab実");
+  });
+
+  it("収まる行と、幅が分からないときは、そのまま出す", () => {
+    assert.equal(fitWidth("ab実装中", 9), "ab実装中");
+    assert.equal(fitWidth("ab実装中", undefined), "ab実装中");
+    assert.equal(fitWidth("ab実装中", 0), "ab実装中");
+  });
+});
+
 describe("status --follow: 端末", { skip: noPty }, () => {
   /** 画面に出たスピナーの行。[スピナー, 経過時間] */
   const frames = (out: string) => [...plain(out).matchAll(/(\S+)[ \t]*実装中（ループ 1\/3、([^）\n]*)経過）/g)].map((m) => [m[1]!, m[2]!] as const);
@@ -344,6 +360,18 @@ describe("status --follow: 端末", { skip: noPty }, () => {
     assert.equal(blocks(f.out()).filter((b) => b.text.includes("途中の記録")).length, 1);
     // 改行して積まずに、同じ行を書き換える
     assert.ok(f.out().split("\n").filter((l) => l.includes("実装中")).length <= 3, f.out());
+  });
+
+  it("幅の狭い端末でも、スピナーの行が折り返さない", async () => {
+    const run = makeRun([started, { ...phaseStarted("finalize"), ts: ago(10 * MINUTE) }], { phase: "finalize" });
+    const f = follow(run.dir, { tty: true, cols: 40 });
+    const rows = (out: string) => plain(out).split("\n").filter((l) => l.includes("push と PR"));
+    // 最後の行は、書いている途中のことがある
+    await f.waitFor((o) => rows(o).filter((l) => l.includes("ループ 1/3")).length >= 5, "スピナー");
+    for (const row of rows(f.out())) {
+      const width = [...row].reduce((n, c) => n + (/[\u3000-\u9fff\uff00-\uff60]/.test(c) ? 2 : 1), 0);
+      assert.ok(width < 40, `${width} 桁: ${row}`);
+    }
   });
 
   it("run が終わったら、スピナーを止める。再開したら、また出す", async () => {

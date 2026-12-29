@@ -28,11 +28,11 @@ const children: ChildProcess[] = [];
 export const killAll = () => children.splice(0).forEach((c) => c.kill("SIGKILL"));
 
 /** node のプロセスを起動する。tty なら疑似端末につなぐ */
-export function start(args: string[], { tty = false, env = {} }: { tty?: boolean; env?: Record<string, string> } = {}): Running {
+export function start(args: string[], { tty = false, cols = 160, env = {} }: { tty?: boolean; cols?: number; env?: Record<string, string> } = {}): Running {
   const full: NodeJS.ProcessEnv = { ...process.env, TERM: "xterm-256color", ...env };
   for (const name of ["NO_COLOR", "FORCE_COLOR", "NODE_DISABLE_COLORS"]) if (!(name in env)) delete full[name];
   const child = tty
-    ? spawn("script", ["-qfec", `stty cols 160 rows 50; exec ${[process.execPath, ...args].map(quote).join(" ")}`, "/dev/null"], { env: { ...full, SHELL: "/bin/sh" } })
+    ? spawn("script", ["-qfec", `stty cols ${cols} rows 50; exec ${[process.execPath, ...args].map(quote).join(" ")}`, "/dev/null"], { env: { ...full, SHELL: "/bin/sh" } })
     : spawn(process.execPath, args, { env: full });
   children.push(child);
   let out = "";

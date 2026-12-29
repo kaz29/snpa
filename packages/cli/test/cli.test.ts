@@ -268,11 +268,12 @@ describe("shim 経由の起動", { concurrency: true }, () => {
 
   it("本物の node から直接起動したときは、start --check、start、doctor のどれも注意を出さない", async () => {
     const p = await project();
+    // 常駐中に点検すると、動いている snpa start の注意が出るので、先に点検する
+    const check = await finish(launch("direct", ["start", "--check", p.path]));
+    assert.equal(check.code, 0, check.out + check.err);
+    assert.deepEqual(notes(check.out), []);
     const run = launch("direct", ["start", p.path]);
     try {
-      const check = await finish(launch("direct", ["start", "--check", p.path]));
-      assert.equal(check.code, 0, check.out + check.err);
-      assert.deepEqual(notes(check.out), []);
       const before = p.requests();
       const deadline = Date.now() + 30_000;
       while (p.requests() < before + 5) {
@@ -295,11 +296,11 @@ describe("shim 経由の起動", { concurrency: true }, () => {
     // git と sh だけがある PATH
     const bin = tmp();
     for (const c of ["git", "sh"]) symlinkSync(execFileSync("/bin/sh", ["-c", `command -v ${c}`], { encoding: "utf8" }).trim(), join(bin, c));
+    const check = await finish(launch("B", ["start", "--check", p.path], { PATH: bin }));
+    assert.equal(check.code, 0, check.out + check.err);
+    assert.deepEqual(notes(check.out), []);
     const run = launch("B", ["start", p.path], { PATH: bin });
     try {
-      const check = await finish(launch("B", ["start", "--check", p.path], { PATH: bin }));
-      assert.equal(check.code, 0, check.out + check.err);
-      assert.deepEqual(notes(check.out), []);
       const before = p.requests();
       const deadline = Date.now() + 30_000;
       while (p.requests() < before + 5) {

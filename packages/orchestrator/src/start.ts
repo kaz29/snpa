@@ -11,6 +11,7 @@ import { GitOps } from "./orchestrator/git.js";
 import { Orchestrator } from "./orchestrator/orchestrator.js";
 import type { Logger } from "./orchestrator/ports.js";
 import { ProcessRunner } from "./orchestrator/runner.js";
+import { RunsRootError, claimOwner, lockRunsRoot } from "./orchestrator/runs-root.js";
 import { LegacyStateError } from "./orchestrator/state.js";
 
 const USAGE = `usage: snpa start [--check] <config.json>   (環境変数 GITHUB_TOKEN が必要)
@@ -84,6 +85,26 @@ export async function start(argv: string[], { self }: { self?: string[] } = {}):
     return 2;
   }
 
+  // 別の snpa start や別のリポジトリの run に触らないよう、recover より前に確かめる
+  let release: (() => void) | undefined;
+  try {
+    release = lockRunsRoot(config.runsRoot);
+    claimOwner(config);
+    return await serve(config, { token, proposer: config.proposer, note, herdr });
+  } catch (e) {
+    if (!(e instanceof RunsRootError)) throw e;
+    console.error(e.message);
+    return 1;
+  } finally {
+    release?.();
+  }
+}
+
+/** 常駐して、issue を処理する。runsRoot を占有している間に呼ぶ */
+async function serve(
+  config: Config,
+  { token, proposer, note, herdr }: { token: string; proposer: NonNullable<Config["proposer"]>; note?: string; herdr: ReturnType<typeof takeHerdrPane> },
+): Promise<number> {
   const log: Logger = (level, message, meta) =>
     console.log(JSON.stringify({ ts: new Date().toISOString(), level, message, ...meta }));
   if (note) log("warn", note);
@@ -91,7 +112,7 @@ export async function start(argv: string[], { self }: { self?: string[] } = {}):
   const orchestrator = new Orchestrator({
     config,
     tracker: new GitHubTracker({ owner: config.repo.owner, repo: config.repo.name, token, apiBase: config.repo.apiBase }),
-    proposer: new CommandProposer({ command: config.proposer.command, timeoutMs: config.proposer.timeoutMs }),
+    proposer: new CommandProposer({ command: proposer.command, timeoutMs: proposer.timeoutMs }),
     git: new GitOps(config.git),
     runner: new ProcessRunner({ ...config.sandbox, git: config.git }),
     log,

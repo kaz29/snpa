@@ -81,6 +81,29 @@ issue の本文に指示を書き、`ai:ready` ラベルを付けると着手す
 
 リポジトリにある指示書を使うなら、本文に `spec: <指示書のパス>` の行を書く。
 
+### 複数のリポジトリを動かす
+1 つの `snpa start` が扱うのは 1 つのリポジトリ。複数のリポジトリは、リポジトリごとに設定ファイルと `runsRoot` を分けて、1 つずつ起動する。
+
+```bash
+snpa start config-app.json    # "runsRoot": "./runs-app"
+snpa start config-web.json    # "runsRoot": "./runs-web"（別の端末で）
+```
+
+同時に動く run の上限 `concurrency` は、それぞれの `snpa start` の上限で、合計の上限は無い。
+
+`runsRoot` の取り違えは、起動時に止める。
+
+- 同じ `runsRoot` を使う `snpa start` が動いていれば、2 つ目は起動しない（同じマシンの中でだけ検出する）。同時に起動すると、両方が止まることがある
+- 一度起動した `runsRoot` は、そのリポジトリのものになる。持ち主は `<runsRoot>/snpa-owner.json` に残り、run の記録がすべて消えても、別のリポジトリ（`repo.apiBase` / `owner` / `name` のどれかが違う）では起動しない
+
+リポジトリの名前を変えたり移管したりして、同じ `runsRoot` を使い続けるときは、`snpa start` を止めた状態で、`<runsRoot>/snpa-owner.json` の `apiBase` / `owner` / `name` を新しい値に書き換える。
+
+このファイルがまだ無い `runsRoot`（0.5.0 以前の版で使っていたもの）では、以前の名前の run が残っていると起動しない。残っている run がすべて同じリポジトリのものなら、次の形で新しい値を書いたファイルを作ると、続きから使える。別のリポジトリの run が混ざっているときは作らず、`runsRoot` を分ける。
+
+```json
+{"apiBase": "https://api.github.com", "owner": "<owner>", "name": "<name>"}
+```
+
 ### 止まった run に回答する
 質問や失敗で止まると、issue に `ai:blocked` などのラベルが付く。`snpa start` を動かしているマシンで回答する。`./runs` は、設定の `runsRoot` と同じ場所。
 

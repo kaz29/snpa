@@ -22,7 +22,7 @@ flowchart LR
 - npm の長期トークンは置かない。GitHub が発行する短命のトークンを、npm が受け取って確かめる（Trusted Publishing）
 
 ## 公開の手順
-1. `packages/cli/package.json` の `version` を上げる PR を main にマージする
+1. main の `packages/cli/package.json` の `version` が、公開したい版になっているのを確かめる。違えば、直す PR をマージする
 2. GitHub の [Release の作成画面](https://github.com/kaz29/snpa/releases/new)で、main に新しいタグ `vX.Y.Z` を付け、「Generate release notes」で本文を作って公開する
 3. Actions の Release で、テストが通ったのを見て `npm` environment を承認する
 4. `npm view @snpa/cli version` で、公開された版を確かめる
@@ -31,6 +31,15 @@ flowchart LR
 - タグと `version` が違うと、`pack` で失敗する。Release とタグを消し、正しい版で作り直す
 - 公開した版は上書きできない。問題があれば、`version` を上げて公開し直し、古い版には `npm deprecate` を付ける
 - `X.Y.Z-beta.1` のような試験版は、今の workflow では公開できない（npm が `--tag` の指定を求めて断る）
+
+## 版の上げ忘れを防ぐ
+配布物を変える PR で `version` が公開済みの版（最新のタグ `vX.Y.Z`）より新しくなければ、[version.yml](../.github/workflows/version.yml) が PR を失敗にする。公開後の最初の PR で一度上げれば、次の公開までの PR はそのまま通る。
+
+- 配布物とみなすのは、`packages/*/src`、`stacks/`、`build.ts` と、`packages/cli/package.json` の `version`・`scripts`・`devDependencies` 以外の項目。README やテスト、`docs/` だけの変更では止めない
+- **あえて上げないなら、PR に `skip-version` ラベルを付ける**。ラベルを付け外しすると、判定もやり直す
+- patch、minor のどちらを上げるべきかは判定しない。上げた後に `feat:` の変更が入ったら、人が見直す
+- 手元では `node packages/cli/scripts/check-version.ts "$(git merge-base origin/main HEAD)"` で確かめられる（コミット済みの変更だけを見る）。Node.js 22.18 以上と、取得済みのタグが要る
+- 失敗した PR をマージできなくするには、Settings → Rules の「main の保護」で、必須のチェックに「版の上げ忘れ」を足す
 
 ## 初回の公開
 設定をやり直すときや、別のパッケージを足すときのために残す。ふだんの公開では読まなくてよい。

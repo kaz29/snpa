@@ -89,6 +89,7 @@ CI で落ちたら、落ちたテストだけを手元で流して原因を調�
 - AI エージェントは、変更とテストの結果を先に報告する。コミット、push、PR の作成、マージは、人の承認を得てから行う
 - 本物の Claude を使う確認は利用枠を使うので、目安を示して承認を得てから行う
 - 実案件の run の記録から改善の案を作るときは、`/improve <runsRoot>`（`.claude/skills/improve/`）を使う。案件の情報は、公開リポジトリに書かない
+- 配布物（`packages/*/src`、`stacks/` など）を変える PR では、`packages/cli/package.json` の `version` を上げる。次の版に上げてあれば、公開するまでそのままでよい。あえて上げないなら、人が PR に `skip-version` ラベルを付ける
 - npm への公開は人が行う（[docs/release.md](docs/release.md)）
 
 ## はまりやすい点

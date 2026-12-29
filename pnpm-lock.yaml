@@ -27,6 +27,9 @@ importers:
         specifier: ^4.0.0
         version: 4.6.7
     devDependencies:
+      '@snpa/common':
+        specifier: workspace:*
+        version: link:../common
       '@snpa/orchestrator':
         specifier: workspace:*
         version: link:../orchestrator

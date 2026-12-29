@@ -21,13 +21,13 @@ disable-model-invocation: true
 - 案件の情報を、公開の場所、検索の言葉、通知に書かない
 
 ## 手順
-コマンドは、このリポジトリの直下で動かす。`<runsRoot>` は絶対パスにする。
+コマンドは、書かれた形のまま動かす。`node` で始まる形は、作業中のプロジェクトの直下で動かす。`<runsRoot>` は絶対パスにする。
 
 ### 1. 見張る
 Monitor で、`timeout_ms` を 1800000 にして動かす。
 
 ```bash
-node .claude/skills/snpa-watch/watch.mjs '<runsRoot>' 2>&1
+node packages/cli/bin/snpa.mjs watch '<runsRoot>' 2>&1
 ```
 
 最初の行に `監視開始 <時刻>` が出る。時間切れで終わったら、その時刻を `--since <時刻>` に付けて動かし直す。同じ出来事がもう一度出ることがあるので、伝え済みのものは繰り返さない。時間切れのほかで終わったら、理由を人に伝える。

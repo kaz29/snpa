@@ -63,6 +63,12 @@ const COMMANDS: Record<string, Command> = {
     },
   },
   report: { about: "run の結果や時間などを数える", args: ["dirs"], options: { "--json": ["flag", "JSON で出力する"], "--help": help } },
+  watch: { about: "run の記録を見張る", args: ["dirs"], options: { "--since": ["any", "この時刻より後の出来事も知らせる"], "--help": help } },
+  skill: {
+    about: "Claude Code のスキルを書き出す",
+    args: [{ install: "/snpa-watch を書き出す" }],
+    options: { "--user": ["flag", "~/.claude の下に書き出す"], "--force": ["flag", "違う内容があれば上書きする"], "--help": help },
+  },
   propose: {
     about: "回答案を作る",
     args: [{ claude: "Claude", copilot: "GitHub Copilot" }],

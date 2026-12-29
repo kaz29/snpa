@@ -120,6 +120,25 @@ snpa reply ./runs issue-12 abort                # 中止する
 
 `b1` は、表示された質問の ID。質問への回答は、指示書に追記されて PR に入る。
 
+### Claude に見張りと取り次ぎを任せる
+Claude Code のスキル `/snpa-watch` は、run の停止や完了を知らせ、人の返事を `snpa reply` で渡す。回答を決めるのは人。
+
+```bash
+snpa skill install           # 今のディレクトリの .claude/skills/snpa-watch/ に書き出す
+snpa skill install --user    # ~/.claude/skills/snpa-watch/ に書き出す（どのディレクトリでも使える）
+```
+
+書き出した場所で Claude Code を開き、`/snpa-watch ./runs` を実行する。
+
+`snpa` の版を上げたら、`--force` を付けて書き出し直す（`--user` で書き出したなら `--user --force`）。違う内容の `SKILL.md` があると、`--force` を付けない限り上書きしない。
+
+見張りは、単体でも使える。読むだけで何も書かず、停止や完了などを 1 行ずつ出す。AI の書いた文は出さない。
+
+```bash
+snpa watch ./runs                                # Ctrl+C で終わる
+snpa watch ./runs --since 2026-01-01T00:00:00Z   # この時刻より後に済んだ出来事も出す
+```
+
 ### herdr で回答待ちに気づく
 `snpa start` を [herdr](https://herdr.dev/) のペインの中で動かすと、回答待ち（`blocked`）、実行中（`working`）、何も無い（`idle`）を herdr に伝える。件数と runId も添える。設定は要らない。
 

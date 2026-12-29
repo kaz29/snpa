@@ -32,7 +32,7 @@ describe("snpa コマンドの振り分け", () => {
   it("使い方には、sandbox とオーケストレーターの両方のコマンドが出る", () => {
     const help = snpa(["--help"]);
     assert.equal(help.code, 0, help.err);
-    for (const c of ["snpa run --spec", "snpa doctor", "snpa start", "snpa reply", "snpa report", "snpa propose"]) assert.ok(help.out.includes(c), c);
+    for (const c of ["snpa run --spec", "snpa doctor", "snpa start", "snpa reply", "snpa report", "snpa propose", "snpa watch", "snpa skill install"]) assert.ok(help.out.includes(c), c);
     for (const args of [[], ["strat"]]) {
       const r = snpa(args);
       assert.equal(r.code, 30, args.join(" "));

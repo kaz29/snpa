@@ -35,7 +35,7 @@ flowchart LR
 ## 版の上げ忘れを防ぐ
 配布物を変える PR で `version` が公開済みの版（最新のタグ `vX.Y.Z`）より新しくなければ、[version.yml](../.github/workflows/version.yml) が PR を失敗にする。公開後の最初の PR で一度上げれば、次の公開までの PR はそのまま通る。
 
-- 配布物とみなすのは、`packages/*/src`、`stacks/`、`build.ts` と、`packages/cli/package.json` の `version`・`scripts`・`devDependencies` 以外の項目。README やテスト、`docs/` だけの変更では止めない
+- 配布物とみなすのは、`packages/*/src`、`stacks/`、`build.ts`、`.claude/skills/snpa-watch/` と、`packages/cli/package.json` の `version`・`scripts`・`devDependencies` 以外の項目。README やテスト、`docs/` だけの変更では止めない
 - **あえて上げないなら、PR に `skip-version` ラベルを付ける**。ラベルを付け外しすると、判定もやり直す
 - patch、minor のどちらを上げるべきかは判定しない。上げた後に `feat:` の変更が入ったら、人が見直す
 - 手元では `node packages/cli/scripts/check-version.ts "$(git merge-base origin/main HEAD)"` で確かめられる（コミット済みの変更だけを見る）。Node.js 22.18 以上と、取得済みのタグが要る

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -145,7 +145,46 @@ describe("snpa-watch のスキル: 渡す全文と確認", () => {
   });
 });
 
+describe("snpa-watch のスキル: snpa のコマンドで動かす", () => {
+  // 配布物を作るときに「node packages/cli/bin/snpa.mjs」を「snpa」に置き換えるので、原本はこの形で書く
+  it("見張りは snpa watch で動かし、snpa を入れていないリポジトリの中でも使える", () => {
+    assert.match(skill(), /^node packages\/cli\/bin\/snpa\.mjs watch '<runsRoot>' 2>&1$/m);
+    assert.match(skill(), /--since <時刻>/);
+    assert.doesNotMatch(skill(), /watch\.mjs/);
+    assert.ok(!existsSync(join(ROOT, ".claude/skills/snpa-watch/watch.mjs")), "watch.mjs が残っています");
+  });
+
+  it("clone を前提にした文と、置き換えた後に残る packages/ の記述が無い", () => {
+    assert.doesNotMatch(skill(), /このリポジトリの直下で動かす。/);
+    assert.doesNotMatch(skill().replaceAll("node packages/cli/bin/snpa.mjs", "snpa"), /packages\//);
+  });
+});
+
 describe("snpa-watch のスキル: 文書", () => {
+  it("packages/cli/README.md に、書き出し方、使い方、版を上げたときの書き出し直しがある", () => {
+    const readme = read("packages/cli/README.md");
+    assert.match(readme, /snpa skill install/);
+    assert.match(readme, /--user/);
+    assert.match(readme, /\/snpa-watch/);
+    assert.match(readme, /snpa watch/);
+    assertLine(readme, /版/, /--force/);
+  });
+
+  it("human-loop.md と AGENTS.md が、書き出して使う方法に合っている", () => {
+    assert.match(read("docs/human-loop.md"), /snpa skill install/);
+    assert.doesNotMatch(read("docs/human-loop.md"), /watch\.mjs/);
+    assert.match(read("AGENTS.md"), /snpa-watch/);
+  });
+
+  it("docs/decisions/ に、プラグインで配らない理由を含む決定がある", () => {
+    const names = readdirSync(join(ROOT, "docs/decisions")).filter((n) => /^D198-[a-z0-9-]+\.md$/.test(n));
+    assert.ok(names.length > 0, "docs/decisions/D198-*.md がありません");
+    const text = names.map((n) => read(`docs/decisions/${n}`)).join("\n");
+    assert.match(text, /D48/);
+    assert.match(text, /プラグイン/);
+    assert.match(text, /版/);
+  });
+
   it("human-loop.md の「Claude に取り次がせる」に、ダイアログで選んで確認する流れがある", () => {
     const section = read("docs/human-loop.md").split(/^## /m).find((s) => s.startsWith("Claude に取り次がせる"));
     assert.ok(section);

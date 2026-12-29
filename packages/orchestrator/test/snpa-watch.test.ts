@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, it, type TestContext } from "node:test";
 import { SCHEMA_VERSION, writeClosed, writeDraft, writeReceipt, writeReply, writeStatusAtomic, writeStop } from "@snpa/common";
 import { sleep } from "./helpers.js";
 
-const SCRIPT = resolve(import.meta.dirname, "../../../.claude/skills/snpa-watch/watch.mjs");
+/** 利用者と同じく snpa watch を動かす。SNPA_CLI で、配布物の入口に替えられる */
+const BIN = process.env.SNPA_CLI ?? resolve(import.meta.dirname, "../../cli/bin/snpa.mjs");
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 const newRoot = () => mkdtempSync(join(tmpdir(), "snpa-watch-"));
 
@@ -29,7 +30,7 @@ function status(root: string, runId: string, state: "running" | "succeeded", at:
 
 /** 見張りを動かす。テストが終わったら止める */
 function watch(t: TestContext, root: string, ...args: string[]) {
-  const child = spawn(process.execPath, [SCRIPT, root, ...args], { stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(process.execPath, [BIN, "watch", root, ...args], { stdio: ["ignore", "pipe", "pipe"] });
   let out = "";
   for (const s of [child.stdout, child.stderr]) s.setEncoding("utf8").on("data", (d: string) => (out += d));
   t.after(() => child.kill("SIGKILL"));
@@ -38,10 +39,18 @@ function watch(t: TestContext, root: string, ...args: string[]) {
       assert.ok(Date.now() < limit && child.exitCode === null, `${re} が出ない（終了コード ${child.exitCode}）:\n${out}`);
     }
   };
-  return { until, out: () => out, count: (re: RegExp) => out.split("\n").filter((l) => re.test(l)).length };
+  const exited = new Promise<number | null>((r) => child.on("close", r));
+  return { until, exited, out: () => out, count: (re: RegExp) => out.split("\n").filter((l) => re.test(l)).length };
 }
 
-describe("snpa-watch スキルの watch", () => {
+/** root の下の、すべてのファイルの中身と更新時刻 */
+const snapshot = (root: string) =>
+  readdirSync(root, { recursive: true, encoding: "utf8" }).sort().map((path) => {
+    const s = statSync(join(root, path));
+    return [path, s.isFile() ? `${s.mtimeMs} ${readFileSync(join(root, path), "utf8")}` : "dir"];
+  });
+
+describe("snpa watch", () => {
   it("起動時に、未解決の停止だけを知らせる", async (t) => {
     const root = newRoot();
     stop(root, "issue-1");
@@ -133,12 +142,41 @@ describe("snpa-watch スキルの watch", () => {
   });
 
   it("場所や時刻の誤りは、理由を出して 1 で終わる", () => {
-    const run = (...a: string[]) => spawnSync(process.execPath, [SCRIPT, ...a], { encoding: "utf8", timeout: 20_000 });
+    const run = (...a: string[]) => spawnSync(process.execPath, [BIN, "watch", ...a], { encoding: "utf8", timeout: 20_000 });
     const root = newRoot();
-    for (const [args, re] of [[[], /usage/], [[join(root, "none")], /ありません/], [[root, "--since", "昨日"], /--since/]] as const) {
+    for (const [args, re] of [[[], /usage.*snpa watch/], [[root, root], /usage/], [[join(root, "none")], /ありません/], [[root, "--since", "昨日"], /--since/], [[root, "--sinse", "x"], /--sinse/]] as const) {
       const r = run(...args);
       assert.equal(r.status, 1, r.stderr);
       assert.match(r.stderr, re);
     }
+  });
+
+  it("--help は、使い方を出して 0 で終わる", () => {
+    const r = spawnSync(process.execPath, [BIN, "watch", "--help"], { encoding: "utf8", timeout: 20_000 });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /snpa watch .*<runsRoot>/);
+    assert.match(r.stdout, /--since/);
+  });
+
+  it("読むだけで、runsRoot に何も書かない", async (t) => {
+    const root = newRoot();
+    stop(root, "issue-1");
+    reply(root, "issue-1", "001", ago(10));
+    status(root, "issue-2", "running", ago(10));
+    const before = snapshot(root);
+    const w = watch(t, root);
+    await w.until(/issue-2: 応答なし/);
+    // 2 回目の見回りまで待つ
+    await sleep(3_000);
+    assert.deepEqual(snapshot(root), before);
+  });
+
+  it("見張っている runsRoot が無くなったら、理由を出して 1 で終わる", async (t) => {
+    const root = newRoot();
+    const w = watch(t, root);
+    await w.until(/監視開始/);
+    renameSync(root, `${root}-moved`);
+    assert.equal(await w.exited, 1, w.out());
+    assert.match(w.out(), /runsRoot が無くなりました/);
   });
 });

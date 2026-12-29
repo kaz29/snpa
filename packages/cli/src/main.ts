@@ -7,7 +7,12 @@ const USAGE = `${SANDBOX_USAGE}
   snpa start [--check] <config.json>  常駐して、issue ごとに run を動かす。--check は、起動せずに前提を点検する
   snpa reply <runsRoot> [...]         止まった run の質問を表示し、回答する（詳しくは snpa reply --help）
   snpa report [--json] <runsRoot>     run の結果、時間、止まった理由などを数える。指示書や質問などの文章は出さない
+  snpa watch <runsRoot> [--since <ISO 時刻>]
+                                      run の記録を見張り、停止や完了を 1 行ずつ出す。読むだけで、何も書かない
   snpa propose <claude|copilot>       回答案を作る。設定の proposer.command に書く
+
+  snpa skill install [--user] [--force]
+                                      Claude Code のスキル /snpa-watch を書き出す。--user は ~/.claude の下に書く
 
   snpa completion <zsh|bash>          シェルの補完のスクリプトを出力する（使い方は snpa completion）
 
@@ -26,6 +31,10 @@ export async function main(argv: string[], entry: string): Promise<number> {
       return (await import("@snpa/orchestrator/reply")).reply(args);
     case "report":
       return (await import("@snpa/orchestrator/report")).report(args);
+    case "watch":
+      return (await import("@snpa/orchestrator/watch")).watch(args);
+    case "skill":
+      return (await import("./skill.js")).skill(args);
     case "propose":
       return (await import("@snpa/orchestrator/propose")).propose(args);
     case "completion":

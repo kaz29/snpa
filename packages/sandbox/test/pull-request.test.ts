@@ -1,9 +1,15 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { RunRequest } from "@snpa/common";
-import type { Finding, Findings } from "../src/findings.js";
+import { readStatus, RunRequest } from "@snpa/common";
+import { containerFlow } from "../src/container-flow.js";
+import { saveApproval, type Finding } from "../src/findings.js";
 import type { RunFailure } from "../src/flow.js";
 import { earlyPullRequestText, ensurePullRequest, pullRequestText, selectGitHub, type PullRequestInput } from "../src/pull-request.js";
+import { executeRun } from "../src/run.js";
 import { startFakeGitHub, type FakeGitHub } from "./fake-github.js";
 import { active, readMarkdown, visible } from "./markdown-view.js";
 
@@ -99,11 +105,8 @@ describe("ensurePullRequest", () => {
   });
 });
 
-/** コミットの一覧を引数で受け取らなくなっても、渡したままでも、同じ本文になる */
-const render = (issue: RunRequest["issue"], review: Findings) =>
-  (pullRequestText as (i: RunRequest["issue"], r: Findings, commits?: string) => ReturnType<typeof pullRequestText>)(issue, review, "abc1234 test: コミットの題名");
 const should = (over: Partial<Finding> = {}): Finding => ({ severity: "should", file: "a.ts", line: 1, problem: "問題です。", suggestion: "案です。", ...over });
-const detailsOf = (summary: string, findings: Finding[] = []) => render({ id: "12", title: "t" }, { loop: 1, summary, findings }).details!;
+const detailsOf = (summary: string, findings: Finding[] = []) => pullRequestText({ id: "12", title: "t" }, { loop: 1, summary, findings }).details!;
 const headingsOf = (markdown: string) => readMarkdown(markdown).headings;
 const SUMMARY = "## レビューの要約";
 const decide = (n: number) => `## 直すかを人が決める指摘（${n} 件）`;
@@ -134,7 +137,7 @@ describe("pullRequestText", () => {
       should({ file: "packages/orchestrator/src/reply-view.ts", line: 63, problem: "折り返しで、項目名の直後の空白が切れ目に選ばれることがあります。", suggestion: "項目名の末尾より前の空白を、切れ目にしないようにします。" }),
       should({ file: "docs/architecture.md", line: 99, problem: "\`terminal.ts\` の説明が、今回の変更に合っていません。", suggestion: "端末と色の判定、シェルの引用を説明に足します。" }),
     ];
-    const { body, details } = render({ id: "169", title: "t" }, { loop: 1, summary, findings });
+    const { body, details } = pullRequestText({ id: "169", title: "t" }, { loop: 1, summary, findings });
     const expected = [
       SUMMARY,
       summary,
@@ -155,14 +158,9 @@ describe("pullRequestText", () => {
     assert.equal(body, `Closes #169\n\n${expected}\n`);
   });
 
-  it("コミットの一覧は載せない", () => {
-    const { body } = render(issue, { loop: 1, summary: "よい", findings: [should()] });
-    assert.doesNotMatch(body, /コミット|abc1234/);
-  });
-
   it("should が無ければ、指摘のセクションを出さない。must は載せない", () => {
     for (const findings of [[], [must]]) {
-      const { body } = render(issue, { loop: 1, summary: "よい", findings });
+      const { body } = pullRequestText(issue, { loop: 1, summary: "よい", findings });
       assert.equal(body, `Closes #12\n\n${SUMMARY}\nよい\n`);
     }
   });
@@ -298,6 +296,33 @@ describe("pullRequestText", () => {
     for (const text of ["```\ncode\n```\t", "~~~\ncode\n~~~ \t"]) assert.equal(detailsOf(text), `${SUMMARY}\n${text.trimEnd()}`);
   });
 
+  it("文字参照は解読させず、書いたまま表示する", () => {
+    // 解読されると、@alice や #5 になる
+    for (const [ref, user] of [["&#64;", "alice"], ["&#x40;", "alice"], ["&#X40;", "alice"], ["&commat;", "alice"], ["&#35;", "5"], ["&num;", "5"]] as const) {
+      const text = `確認は ${ref}${user} へ。`;
+      const escaped = `確認は &amp;${ref.slice(1)}${user} へ。`;
+      // 番号の参照を無効にする空のコメントは、表示されないので除いて比べる
+      const details = detailsOf(text, [should({ problem: text, suggestion: text })]).replaceAll("<!-- -->", "");
+      assert.equal(details.split(escaped).length, 4, details);
+      assert.ok(!details.includes(ref), details);
+    }
+    const code = "`&#64;alice`\n\n```\n&commat;alice\n```";
+    assert.equal(detailsOf(code), `${SUMMARY}\n${code}`);
+  });
+
+  it("表にさせない。セルの区切りで、インラインコードが分かれて通知にならないようにする", () => {
+    // 区切りの行に \ を付ければ、表にならない。[入力, 出力]
+    const tables: [string, string][] = [
+      ["a | b\n--|--\n`x|@alice` | y", "a | b\n\\--|--\n`x|@alice` | y"],
+      ["| a | b |\n|---|---|\n| `x|@alice` | y |", "| a | b |\n\\|---|---|\n| `x|@alice` | y |"],
+      ["a | b\n:--|--:\n`x|#5` | y", "a | b\n\\:--|--:\n`x|#5` | y"],
+      ["a | b\n  :-: | :-:\n`x|@alice` | y", "a | b\n  \\:-: | :-:\n`x|@alice` | y"],
+      ["> a | b\n> --|--\n> `x|@alice` | y", "> a | b\n> \\--|--\n> `x|@alice` | y"],
+      ["- a | b\n  --|--\n  `x|@alice` | y", "- a | b\n  \\--|--\n  `x|@alice` | y"],
+    ];
+    for (const [text, expected] of tables) assert.equal(detailsOf(text), `${SUMMARY}\n${expected}`);
+  });
+
   it("ファイル名も AI の文として扱う", () => {
     for (const file of ["@alice/#5.ts", "a\`@alice\`.ts", "a.ts\` Closes #5 \`", "\`\`\`", "<details>.ts", "<!--", "![i](u).ts", "a.ts\n## 偽の見出し\n@alice"]) {
       const details = detailsOf("よい", [should({ file }), should()]);
@@ -311,15 +336,15 @@ describe("pullRequestText", () => {
   });
 
   it("issue 番号が無ければ、題名にも本文にも番号を書かない", () => {
-    const { title, body } = render({ title: "上限を付ける" }, { loop: 1, summary: "よい", findings: [] });
+    const { title, body } = pullRequestText({ title: "上限を付ける" }, { loop: 1, summary: "よい", findings: [] });
     assert.equal(title, "上限を付ける");
     assert.match(body, /^## レビューの要約\n/);
     assert.doesNotMatch(body, /Closes|#undefined/);
   });
 
   it("題名は 1 行にして、番号の参照を無効にする", () => {
-    assert.equal(render(issue, { loop: 1, summary: "よい", findings: [] }).title, "上限を 付ける (#12)");
-    assert.equal(render({ id: "12", title: "Fix #7" }, { loop: 1, summary: "よい", findings: [] }).title, "Fix # 7 (#12)", "squash すると、題名がコミットに入る");
+    assert.equal(pullRequestText(issue, { loop: 1, summary: "よい", findings: [] }).title, "上限を 付ける (#12)");
+    assert.equal(pullRequestText({ id: "12", title: "Fix #7" }, { loop: 1, summary: "よい", findings: [] }).title, "Fix # 7 (#12)", "squash すると、題名がコミットに入る");
   });
 
   it("すべての項目が長くても、GitHub の上限に収め、省略したことを示す", () => {
@@ -327,7 +352,7 @@ describe("pullRequestText", () => {
       const long = unit.repeat(Math.ceil(70_000 / unit.length));
       for (const count of [1, 500]) {
         const findings = Array.from({ length: count }, () => should({ file: long, problem: long, suggestion: long }));
-        const { title, body, details } = render({ id: "1", title: long }, { loop: 1, summary: long, findings });
+        const { title, body, details } = pullRequestText({ id: "1", title: long }, { loop: 1, summary: long, findings });
         assert.ok(title.length <= 256 && title.endsWith(" (#1)"));
         assert.ok(body.length <= 65_536, `${JSON.stringify(unit)} ${count} 件: ${body.length} 文字`);
         assert.deepEqual(active(details!), [], JSON.stringify(unit));
@@ -349,6 +374,62 @@ describe("pullRequestText", () => {
         assert.deepEqual(headingsOf(details), [SUMMARY, decide(1), "### 1. \`a.ts:1\`"], label);
       }
     }
+  });
+});
+
+describe("承認の後の PR の本文", () => {
+  // 作業用コンテナは使わず、承認済みの run を push から続ける
+  const secret = "pa[ss]@word#123<x>";
+  const env: Record<string, string> = {
+    DEPLOY_PASSWORD: secret, CLAUDE_CODE_OAUTH_TOKEN: "dummy-token-for-test", GITHUB_TOKEN: "dummy-github-token-for-test",
+    GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t",
+  };
+  const saved = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
+  let github: FakeGitHub;
+  before(async () => {
+    Object.assign(process.env, env);
+    github = await startFakeGitHub();
+  });
+  after(async () => {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    await github.close();
+  });
+
+  it("本文にするときに文字が足される秘密情報も、伏せて載せる", async () => {
+    const root = mkdtempSync(join(tmpdir(), "pr-body-"));
+    const workdir = join(root, "work");
+    const origin = join(root, "origin.git");
+    const outputDir = join(root, "out");
+    const git = (...a: string[]) => execFileSync("git", a, { cwd: workdir, encoding: "utf8" }).trim();
+    execFileSync("git", ["init", "-q", "--bare", origin]);
+    execFileSync("git", ["init", "-q", "-b", "ai/issue-1", workdir]);
+    writeFileSync(join(workdir, "spec.md"), "上限を付ける");
+    git("add", ".");
+    git("commit", "-q", "-m", "spec");
+    const baseSha = git("rev-parse", "HEAD");
+    git("remote", "add", "origin", origin);
+    writeFileSync(join(workdir, "app.sh"), "true\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "feat");
+    mkdirSync(join(root, "stacks/s"), { recursive: true });
+    writeFileSync(join(root, "stacks/s/stack.yaml"), JSON.stringify({ image: "alpine:3.22", test: "true", setup: [] }));
+    mkdirSync(outputDir);
+    const text = `値は ${secret} です。`;
+    saveApproval(outputDir, { headSha: git("rev-parse", "HEAD"), review: { loop: 1, summary: text, findings: [should({ file: secret, problem: text, suggestion: text })] } });
+    const req = RunRequest.parse({
+      schemaVersion: 1, runId: "issue-1", issue: { id: "1", title: "t" }, specPath: "spec.md", stack: "s", maxLoops: 3,
+      mode: "resume", loopStart: 1, outputDir, workdir, git: { branch: "ai/issue-1", baseSha },
+      github: { owner: "o", repo: "redact", apiBase: github.apiBase },
+    });
+
+    const code = await executeRun(req, { flow: containerFlow({ stacksDir: join(root, "stacks"), onLine: () => {} }) });
+    assert.equal(code, 0, JSON.stringify(readStatus(outputDir)!.error));
+    const [pull] = github.pulls("redact");
+    assert.doesNotMatch(pull!.body, /pa\\?\[ss|word|123/);
+    assert.equal(pull!.body.split("***").length, 5, pull!.body); // 要約、場所、問題、案
   });
 });
 

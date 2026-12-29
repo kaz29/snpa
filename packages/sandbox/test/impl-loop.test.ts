@@ -97,7 +97,8 @@ describe("実装のループ（偽の Claude と実際の Docker）", { skip: no
     await s.go(0);
     const [pull] = s.pulls();
     assert.deepEqual([s.pulls().length, pull!.title, pull!.draft, pull!.base], [1, "t (#1)", true, "main"]);
-    assert.match(pull!.body, /^Closes #1\n[^]*レビュー\n[^]*名前が分かりにくい[^]*[0-9a-f]{7,} test: t \(#1\)\n[0-9a-f]{7,} feat: t \(#1\)\n/);
+    assert.match(pull!.body, /^Closes #1\n\n## レビューの要約\nレビュー\n[^]*名前が分かりにくい/);
+    assert.doesNotMatch(pull!.body, /コミット|[0-9a-f]{7,} (test|feat):/);
     assert.deepEqual(s.status().pr, { number: pull!.number, url: pull!.html_url });
     assert.doesNotMatch(pull!.body, /実装中です/);
     assert.deepEqual(github.requests(s.repo).map((r) => r.method), ["GET", "POST", "GET", "PATCH"]);

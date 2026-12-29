@@ -41,6 +41,8 @@ export interface Tracker {
   /** 今の本文と、最後の編集、ラベルが最後に付いた時刻を、同じ時点の内容として読む。 */
   readBody(id: string, label: string): Promise<IssueBody>;
   setLabels(id: string, change: { add?: string[]; remove?: string[] }): Promise<void>;
+  /** 開いている Draft の PR の Draft を外す。Draft でない、閉じた、マージ済みの PR には何もしない。状態を読めなければ例外。 */
+  markReadyForReview(prNumber: number): Promise<void>;
 }
 
 export interface BlockerProposal {

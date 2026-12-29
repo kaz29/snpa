@@ -24,11 +24,13 @@ GITHUB_TOKEN=... snpa start <config.json>
 | 権限 | レベル | 使うところ |
 |---|---|---|
 | Issues | Read and write | issue とラベルの一覧、ラベルの付け外し、付いた時刻、コメント、本文と編集時刻（GraphQL） |
-| Pull requests | Read and write | Draft PR の検索と作成、本文の変更 |
-| Contents | Read-only | PR の作成。無いと 422 `not all refs are readable` で失敗する |
+| Pull requests | Read and write | Draft PR の検索と作成、本文の変更、完了した PR の Draft を外す（GraphQL） |
+| Contents | Read-only（完了した PR の Draft を自動で外すなら Read and write） | PR の作成。無いと 422 `not all refs are readable` で失敗する |
 | Metadata | Read-only | 自動で付く |
 
 - 2026-12-27 に、非公開リポジトリと fine-grained PAT で確認した。Issues と Pull requests だけでは PR を作れず、Contents を足すと作れた
+- 2026-12-29 に、同じ条件で、Draft を外す GraphQL を確認した。Pull requests が Read and write でも、Contents が Read-only だと `FORBIDDEN` で断られ、Read and write に変えると外せた。GitHub の文書には、必要な権限の記載が無い
+- Contents を Read and write にすると、そのトークンで push もできるようになる。付けなければ PR は Draft のまま残るので、人が手で外す
 - clone と push は、`GITHUB_TOKEN` ではなくホストの git の認証を使う。同じ PAT を git の認証にも使うなら、Contents を Read and write にする
 
 ### 状態ラベルを変える権限が無いとき
@@ -39,7 +41,7 @@ GITHUB_TOKEN=... snpa start <config.json>
 - 終える前に、必要な権限（Issues: Read and write）、トークンの対象に対象リポジトリが入っているかの確認、直した後の起動し直しを、エラーのログに 1 回出す
 - 権限を直して起動し直すと、途中だった着手、再開、後始末は続きから動く。受理済みの回答は失わない。停止と完了のコメントは、起動し直した後に投稿する。ただし、着手前に止まった issue（本文が空など、state が無いもの）では、ラベルだけを付け、停止のコメントは投稿しない（内容は `stops/` にある）。権限が無いままなら、sandbox を起動せずに再び終える
 - 通信の失敗、5xx、rate limit では終えず、次の tick でやり直す
-- Pull requests と Contents の不足は対象外（PR の作成で失敗する）。`--check` でも書き込みの権限は確かめない
+- Pull requests と Contents の不足は対象外（PR の作成で失敗する。Draft を外すところで断られても終えない。「完了した PR の Draft を外す」）。`--check` でも書き込みの権限は確かめない
 
 ### 起動前の点検（`--check`）
 ```bash
@@ -99,7 +101,7 @@ GITHUB_TOKEN=... snpa start --check <config.json>
 ## tick の処理順
 1 回の `tick()` は次を順に実行し、何か処理した件数を返す（0 なら静か）。
 
-1. **flushLabels / flushComments**: 前回までに反映できなかった状態ラベル（`pendingLabel`）と、完了のコメント（`pendingComment`）をやり直す。続けて、起動時に `state.json` を読めなかった run を止める（`stopUnreadableRuns`、「`state.json` を読めないとき」）。起動時に停止が未解決だった run は、issue が閉じていれば停止を閉じ、`blocked` の回答案が無ければ作り直す（`checkRecoveredStops`）。
+1. **flushLabels / flushReadies / flushComments**: 前回までに反映できなかった状態ラベル（`pendingLabel`）、外せなかった Draft（`pendingReady`）、完了のコメント（`pendingComment`）をやり直す。続けて、起動時に `state.json` を読めなかった run を止める（`stopUnreadableRuns`、「`state.json` を読めないとき」）。起動時に停止が未解決だった run は、issue が閉じていれば停止を閉じ、`blocked` の回答案が無ければ作り直す（`checkRecoveredStops`）。
 2. **drainFinished**: 終了した子プロセスの結果を振り分ける（`handleExit`）。shutdown で止めたもの（`cancelledByUs`）は何もしない。処理に失敗した結果（`state.json` を保存できないなど）は次の tick に残し、他の run の処理は続ける。人が止めた run の扱いは [stop-run.md](stop-run.md)「終了の結果との組み合わせ」。
 3. **stopRequested**: 実行中の run のうち、人が `ai:running` を外す・`ai:needs-human` を付ける・issue を閉じる、のどれかをしたものに SIGTERM を送る。間をあけて 2 回確かめてから止め、終わるのは待たない（[stop-run.md](stop-run.md)）。
 4. **startDueRetries**: 再試行待ちのうち時刻が来たものを `resume` で再起動（同時実行数の範囲内）。`pendingLabel` が無いのに、`ai:needs-human` が付いているか `ai:running` が無い（= 人が変えた）issue は再開せず、`needs_human` の停止を作る。閉じた issue は停止を作らず、state を `done` にしてラベルを外す。起動の失敗も再試行として数える（下記）。
@@ -158,6 +160,7 @@ stateDiagram-v2
 | `needsClean` | 起動した後、まだ片付けていない。issue が閉じて `clean` が成功したら `false` に戻す |
 | `pendingLabel` | issue にまだ反映できていない状態ラベル。`label: null` は「すべて外す」 |
 | `pendingComment` | issue にまだ投稿できていない完了のコメント |
+| `pendingReady` | 完了した run の、まだ Draft を外していない PR の番号 |
 | `issueSpec` | 指示書としてコミットした issue の本文（[issue-spec.md](issue-spec.md)）。`spec:` の行で指定した run には無い |
 | `issueTitle` | 着手したときの issue の題名（下記「issue の書き換え」） |
 | `branch`, `baseSha`, `specPath`, `stack`, `issueId`, `issueNumber` | |
@@ -222,7 +225,7 @@ flowchart LR
 
 | state | 処理 |
 |---|---|
-| succeeded | state `done`、`ai:review`、PR URL をコメント（失敗したら伝え直す。下記） |
+| succeeded | state `done`、`ai:review`、PR の Draft を外す、PR URL をコメント（失敗したらやり直す。下記） |
 | loop_exceeded | `loop_exceeded` の停止（`lastReview` の要約とブランチ） |
 | blocked | `blocked` の停止と回答案（下記） |
 | cancelled | `needs_human` の停止 |
@@ -232,6 +235,27 @@ flowchart LR
 
 ### 完了を伝えられなかったとき
 `done`・`pendingLabel`・`pendingComment` を 1 回で保存してから、ラベルの更新とコメントの投稿を行い、できたものから消す。片方が失敗してももう片方は行い、残ったほうを次の tick や再起動後にやり直す。投稿の直後、`pendingComment` を消す前に落ちると同じコメントが 2 件になるが、伝わらないよりよいので許容する。停止のコメントはやり直さない（内容は `stops/` にある）。ただし、ラベルを変える権限が無くて終了するときは `pendingComment` に残し、起動し直した後に投稿する。
+
+### 完了した PR の Draft を外す
+`ai:review` を付けた後、`status.pr` の番号の PR の Draft を外す（D55）。設定は無く、いつも行う。REST では外せないので、GraphQL の `markPullRequestReadyForReview` を使う。
+
+```mermaid
+flowchart LR
+  S([run が完了]) --> L[ai:review を付ける]
+  L -- 付けられた --> D{PR は開いていて<br/>Draft か}
+  L -- 失敗 --> L2[次の tick でやり直す] --> L
+  D -- はい --> R[Draft を外す] --> E([終わり])
+  D -- いいえ --> E
+  R -- 一時的な失敗 --> R2[次の tick でやり直す] --> D
+  R -- 権限の不足 --> W([エラーのログを出して終わり])
+```
+
+- まだ外していないことは `pendingReady` に残すので、再起動の後も続ける。通信の失敗、5xx、rate limit、GraphQL の `errors`、PR の状態を読めないときは、次の tick でやり直す
+- 権限の不足（rate limit ではない 403、または `errors` の `type` が `FORBIDDEN` / `INSUFFICIENT_SCOPES`）では、PR と必要な権限（Pull requests と Contents の両方に Read and write）をエラーのログに 1 回出してやめる。人が手で外せるので、`snpa start` は終えない
+- 外せなくても、run の結果、`ai:review`、完了のコメントは変えない
+- 外せないまま、閉じた issue の run が保持期間を過ぎたら、ファイルと一緒にやり直しもやめる（「`runs/` の保持期間」）
+- 外し終わる前に `ai:ready` が付け直されたら、取りやめる。次に完了したときに外す。外した後は、Draft に戻さない
+- PR の番号を取得できていない run、完了以外で止まった run、人が手で `ai:review` を付けた issue、`snpa run` で作った PR は、対象外
 
 ### 再試行の起動に失敗したとき（startDueRetries）
 issue の取得、`syncBranch`、起動（`launch`）のどれかに失敗したら、これも 1 回の再試行として `retries` に数え、同じバックオフで `retry_wait` に戻す。`retries` が `maxRetries` に達していれば `needs_human` の停止にする。`recover()` で拾った run と、着手時・回答の適用後の起動も同じ。1 件の失敗で他の run の処理は止めない。
@@ -325,7 +349,7 @@ flowchart TD
 - 消した後に issue を開き直して `ai:ready` を付けると、新しい run になる。リモートに作業ブランチがあれば、その続きから始まる
 
 ## 再起動復旧（recover）
-`listStates` で全 `state.json` を読み（読めないものは分けて扱い、他の run の復旧を止めない。上記）、`running`（プロセスは失われている）は即時、`retry_wait` は `retryAt` で再試行キューに積む。`waiting_human` と `done` は再開しない。`status` によらず、`lastClosed` と `receipts/` から `closed.json` などの不足を補い、`pendingLabel` と `pendingComment` のやり直しを予約する。
+`listStates` で全 `state.json` を読み（読めないものは分けて扱い、他の run の復旧を止めない。上記）、`running`（プロセスは失われている）は即時、`retry_wait` は `retryAt` で再試行キューに積む。`waiting_human` と `done` は再開しない。`status` によらず、`lastClosed` と `receipts/` から `closed.json` などの不足を補い、`pendingLabel`、`pendingReady`、`pendingComment` のやり直しを予約する。
 
 前回のオーケストレーターが強制終了され、sandbox が残っていることがある。`out/sandbox.pid` のプロセスが動いていて、コマンドラインにその run の `request.json` のパスがあれば（PID の使い回しと区別するため）、SIGTERM を送り、`killGraceMs` を過ぎたら SIGKILL する。消えるまで、その run の再開・着手・回答の適用をしない。確かめられないとき（`ps` が無いなど）も起動せず、ログに残して tick ごとにやり直す。同じ `runsRoot` を使う別の `snpa start` が動いている間は、ここまで進まない（下記）。
 

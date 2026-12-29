@@ -307,6 +307,96 @@ describe("GitHubTracker（fetchをモック）", () => {
     assert.ok(!((await failure(offline.setLabels("1", { add: ["x"] }))) instanceof TrackerPermissionError), "通信の失敗");
   });
 
+  /**
+   * PR 7 だけがある GitHub。PR の状態は、REST でも GraphQL でも読める。
+   * read と mutate で、読み取りと Draft を外す要求への応答を差し替える。
+   */
+  const pullRequest = (
+    pr: { draft?: boolean; state?: "OPEN" | "CLOSED" | "MERGED" } = {},
+    over: { read?: () => Response; mutate?: () => Response } = {},
+  ) => {
+    const { draft = true, state = "OPEN" } = pr;
+    const mutations: string[] = [];
+    const f = (async (url: string, init: RequestInit) => {
+      const { pathname } = new URL(url);
+      const body = String(init.body ?? "");
+      if (pathname === "/graphql" && /^\s*mutation/.test(JSON.parse(body).query)) {
+        mutations.push(body);
+        return over.mutate?.() ?? Response.json({ data: { markPullRequestReadyForReview: { pullRequest: { isDraft: false } } } });
+      }
+      if (over.read) return over.read();
+      if (pathname === "/graphql") {
+        assert.ok(Object.values(JSON.parse(body).variables).includes(7), body);
+        return Response.json({ data: { repository: { pullRequest: { id: "PR_node7", isDraft: draft, state, merged: state === "MERGED" } } } });
+      }
+      assert.deepEqual([init.method, pathname], ["GET", "/repos/o/r/pulls/7"]);
+      return Response.json({ number: 7, node_id: "PR_node7", draft, state: state === "OPEN" ? "open" : "closed", merged: state === "MERGED" });
+    }) as typeof fetch;
+    return { tracker: new GitHubTracker({ owner: "o", repo: "r", token: "t", fetch: f }), mutations };
+  };
+
+  it("markReadyForReview は、開いている Draft の PR に markPullRequestReadyForReview を 1 回送る", async () => {
+    const { tracker, mutations } = pullRequest();
+    await tracker.markReadyForReview(7);
+    assert.equal(mutations.length, 1);
+    assert.match(mutations[0]!, /markPullRequestReadyForReview/);
+    assert.match(mutations[0]!, /PR_node7/);
+  });
+
+  for (const [name, pr] of [
+    ["Draft でない PR", { draft: false }],
+    ["閉じた PR", { state: "CLOSED" }],
+    ["マージ済みの PR", { state: "MERGED" }],
+  ] as const) {
+    it(`markReadyForReview は、${name}には変更の要求を送らず、エラーにもしない`, async () => {
+      const { tracker, mutations } = pullRequest(pr);
+      await tracker.markReadyForReview(7);
+      assert.deepEqual(mutations, []);
+    });
+  }
+
+  const graphqlError = (type: string | undefined, message: string) => () =>
+    Response.json({ data: null, errors: [{ ...(type ? { type } : {}), message }] });
+
+  it("markReadyForReview は、PR の状態を読めなければ失敗にし、変更の要求を送らない", async () => {
+    for (const [name, read] of [
+      ["500", () => new Response("", { status: 500 })],
+      ["200 の errors", graphqlError(undefined, "Something went wrong")],
+      ["形の違う応答", () => Response.json({ data: { repository: { pullRequest: null } } })],
+    ] as const) {
+      const { tracker, mutations } = pullRequest({}, { read });
+      const e = await failure(tracker.markReadyForReview(7));
+      assert.ok(!(e instanceof TrackerPermissionError), `${name}: ${e.message}`);
+      assert.deepEqual(mutations, [], name);
+    }
+  });
+
+  it("markReadyForReview は、200 で返る GraphQL の errors や一時的な失敗を、権限の不足ではない失敗にする", async () => {
+    for (const [name, mutate] of [
+      ["200 の errors", graphqlError(undefined, "Something went wrong")],
+      ["200 の rate limit", graphqlError("RATE_LIMITED", "API rate limit exceeded")],
+      ["502", () => new Response("", { status: 502 })],
+      ["rate limit の 403", () => new Response("You have exceeded a secondary rate limit", { status: 403 })],
+    ] as const) {
+      const e = await failure(pullRequest({}, { mutate }).tracker.markReadyForReview(7));
+      assert.ok(!(e instanceof TrackerPermissionError), `${name}: ${e.message}`);
+      assert.ok(!(e instanceof TypeError), `${name}: ${e.message}`);
+    }
+  });
+
+  it("markReadyForReview は、200 の FORBIDDEN や HTTP 403 を、権限の不足にする", async () => {
+    const forbidden = graphqlError("FORBIDDEN", "Resource not accessible by personal access token");
+    const http403 = () => new Response(denied, { status: 403, headers: { "x-ratelimit-remaining": "10" } });
+    for (const [name, over] of [
+      ["変更が FORBIDDEN", { mutate: forbidden }],
+      ["変更が 403", { mutate: http403 }],
+      ["読み取りが 403", { read: http403 }],
+    ] as const) {
+      const e = await failure(pullRequest({}, over).tracker.markReadyForReview(7));
+      assert.ok(e instanceof TrackerPermissionError, `${name}: ${e.constructor.name} ${e.message}`);
+    }
+  });
+
   /** Link ヘッダー付きのページングを返す fetch */
   const paged = (pages: Record<string, { items: unknown[]; next?: string }>) => {
     const seen: string[] = [];

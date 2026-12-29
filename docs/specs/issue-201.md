@@ -54,3 +54,18 @@
 - `packages/orchestrator/src/orchestrator/config.ts`（`Config`）
 - `packages/cli/src/main.ts`
 - YAML の読み方は `packages/sandbox/src/stack.ts` に合わせる
+
+
+## 確定事項（Issue #201 / 承認: kaz）
+
+### non-github-com-origin: `origin` のホストが github.com でないとき（GitHub Enterprise Server、`~/.ssh/config` の別名 `git@github-work:owner/repo` など）、`snpa init` はどうしますか。`repo.apiBase` を推測して書きますか、書かずに知らせますか、止めますか。
+
+`origin` のホストが github.com でないときは、`repo.apiBase` を推測して書かない。理由と、GitHub Enterprise Server の場合は設定に `apiBase`（`https://<host>/api/v3`）を手で書くことを示して、設定ファイルを作らずに止める。
+
+### origin-url-credentials: `origin` の URL に認証情報が埋め込まれているとき（例: `https://***@github.com/owner/repo.git`）、`snpa init` は `cloneUrl` をどうしますか。認証情報を除いて書きますか、止めますか。
+
+`origin` の URL に認証情報が含まれるときは、設定ファイルを作らずに止める。理由を示し、`git remote set-url origin <認証情報を除いた URL>` で直すか、git の credential helper や SSH を使うように案内する。エラーの表示では、URL の認証情報を伏せる。
+
+### default-branch-unknown: `snpa init` は「既定のブランチ」をどこから調べ、調べられないときはどうしますか（手元の `refs/remotes/origin/HEAD` だけを見るか、リモートに問い合わせるか。分からなければ止めるか、`main` にするか）。
+
+既定のブランチは `git ls-remote --symref origin HEAD` でリモートに問い合わせて決める。問い合わせに失敗したときは、ブランチを推測せず、理由と直し方を示して止める。手元の `origin/HEAD` は使わない。

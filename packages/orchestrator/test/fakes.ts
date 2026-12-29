@@ -14,7 +14,7 @@ export class FakeTracker implements Tracker {
   private failures = new Map<string, number>(); // メソッド名 -> 残りの失敗回数
 
   /** 次の count 回の呼び出しを失敗させる（API の一時的な障害の再現） */
-  failNext(method: "listByLabel" | "getIssue" | "readBody" | "labeledAt" | "setLabels" | "addComment", count: number) {
+  failNext(method: "listByLabel" | "getIssue" | "readBody" | "labeledAt" | "setLabels" | "addComment" | "markReadyForReview", count: number) {
     this.failures.set(method, count);
   }
   private maybeFail(method: string) {
@@ -33,6 +33,32 @@ export class FakeTracker implements Tracker {
   /** 権限を直した想定 */
   allowLabels() {
     this.denied = null;
+  }
+
+  /** PR の番号 -> 状態。登録の無い番号は、開いている Draft の PR（偽 sandbox が作ったもの） */
+  private pulls = new Map<number, { state: "open" | "closed" | "merged"; draft: boolean }>();
+  pull(number: number) {
+    let p = this.pulls.get(number);
+    if (!p) this.pulls.set(number, (p = { state: "open", draft: true }));
+    return p;
+  }
+  /** Draft を外そうとした記録。labels は、その時点で PR と同じ番号の issue に付いていたラベル */
+  readyCalls: { number: number; labels: string[] }[] = [];
+  /** true の間は、Draft を外す操作が一時的な失敗になる */
+  readyFails = false;
+  private readyDenied = new Set<number>();
+  /** この PR の Draft を外す操作を、権限の不足で断る */
+  denyReady(number: number) {
+    this.readyDenied.add(number);
+  }
+  /** 開いている Draft の PR だけを、Draft でなくする。ほかは何もしない */
+  async markReadyForReview(number: number) {
+    this.readyCalls.push({ number, labels: [...(this.issues.get(String(number))?.labels ?? [])] });
+    this.maybeFail("markReadyForReview");
+    if (this.readyFails) throw new Error("markReadyForReview failed");
+    if (this.readyDenied.has(number)) throw new TrackerPermissionError("Resource not accessible by personal access token");
+    const p = this.pull(number);
+    if (p.state === "open") p.draft = false;
   }
 
   add(partial: Partial<Issue> & { number: number }): Issue {

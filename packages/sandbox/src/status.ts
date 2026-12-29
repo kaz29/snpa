@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { indentRest, parseEventsJsonl, plainText, readStatus, type Blocker, type Phase, type RunEvent, type RunState, type Status } from "@snpa/common";
+import { indentRest, parseEventsJsonl, plainText, readStatus, shellQuote, type Blocker, type Phase, type RunEvent, type RunState, type Status } from "@snpa/common";
 import type { Redact } from "./redact.js";
 
 /* status.json の人向けの表示（docs/human-cli.md） */
@@ -123,9 +123,6 @@ export interface EventLineOptions {
   color: boolean;
 }
 
-/** 端末にだけ色を付ける。NO_COLOR があれば付けない */
-export const useColor = () => Boolean(process.stdout.isTTY) && process.env.NO_COLOR === undefined;
-
 /** 時刻と記号の付いた 1 件。AI の書いた文の制御文字と秘密情報を除いてから、色を付ける */
 function line(ts: string, symbol: string, kind: Kind, text: string, { redact, color }: EventLineOptions): string {
   // 記号は 2 桁の幅。記号の無い行も、文の始まりを揃える
@@ -195,5 +192,3 @@ export function nextSteps({ state, branch, error }: Status, { specPath, outputDi
   };
   return plainText(["次にすること", ...steps[state].map((s) => `  ${s}`)].join("\n"));
 }
-
-export const shellQuote = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`);

@@ -1,9 +1,9 @@
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { parseEventsJsonl, readStatus, type Phase, type RunEvent, type Status } from "@snpa/common";
+import { isTty, parseEventsJsonl, readStatus, useColor, type Phase, type RunEvent, type Status } from "@snpa/common";
 import type { Redact } from "./redact.js";
-import { createEventFormatter, duration, formatReport, isAlive, loadReport, PHASE, staleLine, useColor } from "./status.js";
+import { createEventFormatter, duration, formatReport, isAlive, loadReport, PHASE, staleLine } from "./status.js";
 
 /* status --follow（docs/human-cli.md）。run のファイルは読むだけ */
 
@@ -63,7 +63,7 @@ export function fitWidth(text: string, columns: number | undefined): string {
 export async function followRun(dir: string, redact: Redact): Promise<number> {
   loadReport(dir);
   const outputDir = resolve([dir, join(dir, "out")].find((d) => readStatus(d))!);
-  const tty = Boolean(process.stdout.isTTY);
+  const tty = isTty();
   const options = { redact, color: useColor() };
   const format = createEventFormatter(outputDir, options);
   const read = tail(join(outputDir, "events.jsonl"));

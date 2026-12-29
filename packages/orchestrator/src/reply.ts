@@ -4,7 +4,8 @@
  */
 import { userInfo } from "node:os";
 import { parseArgs } from "node:util";
-import { Reply, SCHEMA_VERSION, indentRest, plainText, readReceipts, readReplies, readStops, writeReply, type StopEntry } from "@snpa/common";
+import { Reply, SCHEMA_VERSION, isTty, plainText, readReceipts, readReplies, readStops, useColor, writeReply, type StopEntry } from "@snpa/common";
+import { formatStops, type StopView } from "./reply-view.js";
 import { checkReply } from "./orchestrator/replies.js";
 import { listRunIds, runDir } from "./orchestrator/state.js";
 
@@ -21,15 +22,12 @@ resume のオプション:
   --by <名前>                 回答者（既定: OS のユーザー名）`;
 
 /**
- * 端末への出力は、エラーも含めてすべてここを通す（console を直接使わない）。
+ * 端末への出力は、一覧（reply-view.ts）を除き、エラーも含めてすべてここを通す（console を直接使わない）。
  * 停止の内容や却下の理由だけでなく、記録を読めないときのエラーにも、AI の書いた文が入るため。
  */
 function print(text: string, to: "log" | "error" = "log"): void {
   console[to](plainText(text));
 }
-
-/** AI の書いた文。2 行目以降を項目名より深く字下げし、別の質問や項目があるように見せる行を作らせない */
-const quote = (text: string) => indentRest(text, 6);
 
 function fail(message: string): never {
   print(message, "error");
@@ -46,38 +44,25 @@ function openStop(dir: string): StopEntry | null {
 export const openRunIds = (runsRoot: string): string[] => listRunIds(runsRoot).filter((id) => openStop(runDir(runsRoot, id)));
 
 function show(runsRoot: string): void {
-  let found = false;
+  const views: StopView[] = [];
   for (const runId of listRunIds(runsRoot)) {
     const dir = runDir(runsRoot, runId);
     const entry = openStop(dir);
     if (!entry) continue;
-    found = true;
-    print(`== ${runId} / 停止 ${entry.stopId}`);
-    if (!entry.stop.ok) {
-      print(`停止の記録を読めません: ${quote(entry.stop.error)}\n`);
-      continue;
-    }
-    const { value: stop } = entry.stop;
-    print(`種類: ${stop.kind}（使える回答: ${stop.allowedActions.join(" / ")}）\n    ${quote(stop.message)}`);
-    const proposals = new Map((entry.draft?.ok ? entry.draft.value.proposals : []).map((p) => [p.blockerId, p]));
-    for (const b of stop.blockers) {
-      const p = proposals.get(b.id);
-      print(`\n[${quote(b.id)}] ${quote(b.question)}`);
-      if (b.evidence) print(`  根拠: ${quote(b.evidence)}`);
-      if (b.impact) print(`  影響: ${quote(b.impact)}`);
-      for (const o of b.options) print(`  選択肢: ${quote(`${o.label} — ${o.description}`)}`);
-      if (p) print(`  回答案（推測を含みます）: ${quote(p.answer) || "（なし）"}${p.rationale ? `\n  理由: ${quote(p.rationale)}` : ""}`);
-    }
     // この停止への（停止を特定できないものも含む）最新の回答の状態
-    const latest = readReplies(dir).filter((r) => r.stopId === entry.stopId || r.stopId === null).at(-1);
-    if (latest) {
-      const receipt = readReceipts(dir).find((r) => r.replyId === latest.replyId)?.receipt;
-      const state = !receipt ? "未処理" : !receipt.ok ? "処理済み" : receipt.value.result === "rejected" ? `却下: ${quote(receipt.value.reason ?? "")}` : "適用済み";
-      print(`\n回答 ${latest.replyId}: ${state}`);
+    const last = readReplies(dir).filter((r) => r.stopId === entry.stopId || r.stopId === null).at(-1);
+    let latest: StopView["latest"] = null;
+    if (last) {
+      const receipt = readReceipts(dir).find((r) => r.replyId === last.replyId)?.receipt;
+      const rejected = Boolean(receipt?.ok && receipt.value.result === "rejected");
+      const state = !receipt ? "未処理" : !receipt.ok ? "処理済み" : rejected ? `却下: ${receipt.value.reason ?? ""}` : "適用済み";
+      latest = { replyId: last.replyId, state, rejected };
     }
-    print("");
+    views.push({ runId, stopId: entry.stopId, stop: entry.stop, draft: entry.draft?.ok ? entry.draft.value : null, latest });
   }
-  if (!found) print("未解決の停止はありません");
+  if (!views.length) return print("未解決の停止はありません");
+  // 色の指定が取り除かれないように、print は通さない（formatStops が文ごとに plainText を通す）
+  console.log(formatStops(runsRoot, views, { color: useColor(), columns: isTty() ? process.stdout.columns : undefined }));
 }
 
 /** 終了コードを返す。入力の誤りは、理由を表示してその場で 1 で終了する */

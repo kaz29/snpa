@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 
 const MANIFEST = "packages/cli/package.json";
 /** 配布物の中身になるもの（build.ts）。README も入るが、直すたびに公開し直すほどではないので含めない */
-const SHIPPED = /^(packages\/[^/]+\/src\/|stacks\/|packages\/cli\/scripts\/build\.ts$)/;
+const SHIPPED = /^(packages\/[^/]+\/src\/|stacks\/|packages\/cli\/scripts\/build\.ts$|\.claude\/skills\/snpa-watch\/)/;
 
 const git = (...args: string[]) => execFileSync("git", args, { encoding: "utf8" });
 const manifestAt = (commit: string) => JSON.parse(git("show", `${commit}:${MANIFEST}`));

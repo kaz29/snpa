@@ -1,16 +1,14 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { indentRest, parseEventsJsonl, plainText, readStatus, shellQuote, type Blocker, type Phase, type RunEvent, type RunState, type Status } from "@snpa/common";
+import { indentRest, isAlive, parseEventsJsonl, plainText, readStatus, shellQuote, type Blocker, type Phase, type RunEvent, type RunState, type Status } from "@snpa/common";
 import type { Redact } from "./redact.js";
 
 /* status.json の人向けの表示（docs/human-cli.md） */
 
-/** heartbeat（約 30 秒ごと）がこれより新しければ、実行中とみなす */
-const ALIVE_MS = 2 * 60_000;
 const MAX_WARNINGS = 5;
 const STALE = "応答がありません。強制終了されたか、止まっています";
 
-export const isAlive = (s: Status, now = Date.now()): boolean => s.state === "running" && now - Date.parse(s.heartbeatAt) < ALIVE_MS;
+export { isAlive };
 
 export interface RunReport {
   status: Status;

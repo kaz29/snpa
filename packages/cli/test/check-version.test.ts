@@ -42,6 +42,7 @@ describe("版の上げ忘れの点検", { concurrency: 4 }, () => {
     "共有コード": { "packages/common/src/a.ts": "2" },
     "日本語の名前のファイル": { "packages/sandbox/src/日本語.ts": "1" },
     "スタックの削除": { "stacks/go/stack.yaml": null },
+    "配るスキル": { ".claude/skills/snpa-watch/SKILL.md": "1" },
     "配布物の外への移動": { "packages/common/src/a.ts": null, "docs/a.ts": "1" },
     "依存": { "packages/cli/package.json": manifest("0.10.0", { dependencies: { zod: "^4.1.0" } }) },
   })) {

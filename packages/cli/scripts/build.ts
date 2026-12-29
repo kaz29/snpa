@@ -1,5 +1,5 @@
 /** 配布物（dist/）を作る。pnpm pack の前に必ず動く（prepack）ので、古いものは配られない */
-import { copyFileSync, cpSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { isBuiltin } from "node:module";
 import { join, resolve } from "node:path";
 import { build } from "esbuild";
@@ -37,3 +37,8 @@ if (bundled.length || undeclared.length) {
 // 実行時に読むファイル。どれも snpa.mjs の隣から探す
 for (const name of ["proxy-server.mjs", "egress-server.mjs"]) copyFileSync(join(sandbox, name), join(dist, name));
 cpSync(resolve(cli, "../../stacks"), join(dist, "stacks"), { recursive: true });
+
+// snpa skill install が書き出すスキル。原本はリポジトリの中で snpa を入れずに使う形なので、入れた snpa を呼ぶ形に直す
+const skill = "skills/snpa-watch";
+mkdirSync(join(dist, skill), { recursive: true });
+writeFileSync(join(dist, skill, "SKILL.md"), readFileSync(resolve(cli, "../../.claude", skill, "SKILL.md"), "utf8").replaceAll("node packages/cli/bin/snpa.mjs", "snpa"));

@@ -1,43 +1,29 @@
-// run の記録を見張り、人に伝える変化を 1 行ずつ出す。読むだけで、何も書かない。
-//   node .claude/skills/snpa-watch/watch.mjs <runsRoot> [--since <ISO 時刻>]
-// AI の書いた文（質問や理由）は出さない。この出力は見張る Claude への通知になるので、指示のように読める文を混ぜないため。
+/**
+ * run の記録を見張り、人に伝える変化を 1 行ずつ出す（snpa watch）。読むだけで、何も書かない。
+ * AI の書いた文（質問や理由）は出さない。この出力は見張る Claude への通知になるので、指示のように読める文を混ぜないため。
+ */
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { register } from "tsx/esm/api";
+import { isAlive, plainText, readReceipts, readReplies, readStatus, readStops } from "@snpa/common";
+import { listRunIds, runDir } from "./orchestrator/state.js";
 
-register();
-const { plainText, readReceipts, readReplies, readStatus, readStops } = await import("../../../packages/common/src/index.ts");
-const { listRunIds, runDir } = await import("../../../packages/orchestrator/src/orchestrator/state.ts");
-const { isAlive } = await import("../../../packages/sandbox/src/status.ts");
+const USAGE = `usage: snpa watch <runsRoot> [--since <ISO 時刻>]
+  run の記録を見張り、停止や完了などの変化を 1 行ずつ出す。読むだけで、何も書かない。Ctrl+C で終わる
+  --since <ISO 時刻>  起動時に、この時刻より後に済んだ出来事も知らせる（既定: 起動した時刻）`;
 
 const INTERVAL_MS = 2_000;
 const REPLY_WAIT_MS = 2 * 60_000;
 
-const fail = (message) => {
-  console.error(plainText(message));
-  process.exit(1);
-};
-
-let args;
-try {
-  args = parseArgs({ allowPositionals: true, options: { since: { type: "string" } } });
-} catch (e) {
-  fail(e.message);
-}
-const [runsRoot, ...extra] = args.positionals;
-if (!runsRoot || extra.length) fail("usage: watch.mjs <runsRoot> [--since <ISO 時刻>]");
-if (!existsSync(runsRoot)) fail(`runsRoot がありません: ${runsRoot}`);
-const startedAt = new Date().toISOString();
-const since = Date.parse(args.values.since ?? startedAt);
-if (Number.isNaN(since)) fail(`--since は ISO 形式の時刻で指定してください: ${args.values.since}`);
+/** [区別するための名前, 文, 起きた時刻]。文が null なら、知らせずに済んだことにする */
+type Fact = [key: string, text: string | null, at?: string];
 
 /**
  * 今の記録から分かることを [区別するための名前, 文, 起きた時刻] で返す。
  * 時刻があるものは済んだ出来事で、起動時には --since より後のものだけを知らせる。無いものは今も続いている状態
  */
-function* facts(dir) {
+function* facts(dir: string, seen: Set<string>): Generator<Fact> {
   const stops = readStops(dir);
   const last = stops.at(-1);
   const open = last && !last.closed ? last : null;
@@ -86,22 +72,47 @@ function* facts(dir) {
   }
 }
 
-const seen = new Set();
-console.log(`監視開始 ${startedAt}`);
-for (let first = true; ; first = false) {
-  if (!existsSync(runsRoot)) fail(`runsRoot が無くなりました: ${runsRoot}`);
-  for (const runId of listRunIds(runsRoot)) {
-    const dir = runDir(runsRoot, runId);
-    const tell = (key, text, at) => {
-      if (seen.has(`${dir} ${key}`)) return;
-      seen.add(`${dir} ${key}`);
-      if (text && !(first && at && Date.parse(at) < since)) console.log(`${runId}: ${plainText(text).replaceAll("\n", " ")}`);
-    };
-    try {
-      for (const fact of facts(dir)) tell(...fact);
-    } catch (e) {
-      tell(`error ${e.code}`, `記録を読めない（${e.code ?? e.name}）`);
-    }
+/** 見張れなくなったら終了コードを返す。使い方と場所の誤りは 1 */
+export async function watch(argv: string[]): Promise<number> {
+  const fail = (message: string) => {
+    console.error(plainText(message));
+    return 1;
+  };
+  let args;
+  try {
+    args = parseArgs({ args: argv, allowPositionals: true, options: { since: { type: "string" }, help: { type: "boolean", short: "h", default: false } } });
+  } catch (e) {
+    return fail(`${(e as Error).message}\n\n${USAGE}`);
   }
-  await sleep(INTERVAL_MS);
+  const { values, positionals: [runsRoot, ...extra] } = args;
+  if (values.help) {
+    console.log(USAGE);
+    return 0;
+  }
+  if (!runsRoot || extra.length) return fail(USAGE);
+  if (!existsSync(runsRoot)) return fail(`runsRoot がありません: ${runsRoot}`);
+  const startedAt = new Date().toISOString();
+  const since = Date.parse(values.since ?? startedAt);
+  if (Number.isNaN(since)) return fail(`--since は ISO 形式の時刻で指定してください: ${values.since}`);
+
+  const seen = new Set<string>();
+  console.log(`監視開始 ${startedAt}`);
+  for (let first = true; ; first = false) {
+    if (!existsSync(runsRoot)) return fail(`runsRoot が無くなりました: ${runsRoot}`);
+    for (const runId of listRunIds(runsRoot)) {
+      const dir = runDir(runsRoot, runId);
+      const tell = (...[key, text, at]: Fact) => {
+        if (seen.has(`${dir} ${key}`)) return;
+        seen.add(`${dir} ${key}`);
+        if (text && !(first && at && Date.parse(at) < since)) console.log(`${runId}: ${plainText(text).replaceAll("\n", " ")}`);
+      };
+      try {
+        for (const fact of facts(dir, seen)) tell(...fact);
+      } catch (e) {
+        const { code, name } = e as NodeJS.ErrnoException;
+        tell(`error ${code}`, `記録を読めない（${code ?? name}）`);
+      }
+    }
+    await sleep(INTERVAL_MS);
+  }
 }

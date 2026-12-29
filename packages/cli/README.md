@@ -63,21 +63,43 @@ snpa status --follow <dir>   # 出来事を流し続ける。Ctrl+C で終わる
 `--follow` は、直近の起動の出来事を最初から表示し、端末では最後の行に今のフェーズと経過時間を出す。run が止まると結果を表示して待ち、再開すると続きを表示する。
 
 ## GitHub Issues から動かす
-`config.json` を作る。
-
-```json
-{
-  "repo": { "owner": "your-org", "name": "your-repo", "cloneUrl": "https://github.com/your-org/your-repo.git", "baseBranch": "main" },
-  "runsRoot": "./runs",
-  "proposer": { "command": ["snpa", "propose", "claude"] },
-  "defaultStack": "node-pnpm"
-}
-```
+対象リポジトリの clone の中で、設定ファイルを作る。
 
 ```bash
-snpa start --check config.json   # 起動せずに、設定と前提を点検する
-snpa start config.json
+snpa init --stack node-pnpm      # .snpa/config.yaml を作る
+snpa start --check               # 起動せずに、設定と前提を点検する
+snpa start
 ```
+
+`snpa init` は、`origin` とホストの `git config` から、次のような `.snpa/config.yaml` を作る。
+
+```yaml
+repo: # 対象のリポジトリ
+  owner: "your-org"
+  name: "your-repo"
+  cloneUrl: "https://github.com/your-org/your-repo.git" # clone 元
+  baseBranch: "main" # 作業の起点と、PR の宛先
+# run の clone と記録の置き場所
+runsRoot: "/path/to/your-repo/.snpa/runs"
+# 停止したときに、回答案を作るコマンド
+proposer:
+  command: [snpa, propose, claude]
+# コミットの作者
+git:
+  userName: "Your Name"
+  userEmail: "you@example.com"
+# issue に stack: のラベルが無いときに使うスタック
+defaultStack: "node-pnpm"
+```
+
+- `git.userName` / `userEmail` は、snpa が作るコミットの作者。ホストの `user.name` / `user.email` を書く。書かなければ `agent-orchestrator`（`agent-orchestrator@localhost`）になる
+- 既定のブランチは、`git ls-remote` でリモートに問い合わせる。問い合わせられなければ作らない
+- `origin` が github.com でないとき（GitHub Enterprise Server や SSH の別名）と、`origin` の URL に認証情報があるときは作らない。GitHub Enterprise Server では、設定を手で作り、`repo.apiBase` に `https://<host>/api/v3` を書く
+- `.snpa/.gitignore` に `*` を書くので、設定はコミットされない。リポジトリの `.gitignore` は変えない
+- `-f <path>`（`--file`）で作る場所を変えられる。`snpa start -f <path>`（または `snpa start <path>`）で読む。JSON で書いた設定も読める
+- `-f` が無いと、リポジトリの直下の `.snpa/config.yaml` を読む。設定のコマンドはこのマシンで実行されるので、このファイルが Git に追跡されていたら読まない
+
+`.snpa/runs` には対象リポジトリの clone ができる。テスト、lint、ビルド、エディタの検索などの対象が、ドットで始まるディレクトリを含むツールでは、`.snpa/` を除外する（例: Jest の `testPathIgnorePatterns` と `modulePathIgnorePatterns`、`.dockerignore`）。どのツールが拾うかは、確かめていない。
 
 issue の本文に指示を書き、`ai:ready` ラベルを付けると着手する。本文は、指示書 `docs/specs/issue-<番号>.md` として PR に入る。`ai:ready` の後に本文を直したら、付け直す。
 
@@ -87,8 +109,8 @@ issue の本文に指示を書き、`ai:ready` ラベルを付けると着手す
 1 つの `snpa start` が扱うのは 1 つのリポジトリ。複数のリポジトリは、リポジトリごとに設定ファイルと `runsRoot` を分けて、1 つずつ起動する。
 
 ```bash
-snpa start config-app.json    # "runsRoot": "./runs-app"
-snpa start config-web.json    # "runsRoot": "./runs-web"（別の端末で）
+snpa start -f config-app.yaml    # runsRoot: ./runs-app
+snpa start -f config-web.yaml    # runsRoot: ./runs-web（別の端末で）
 ```
 
 同時に動く run の上限 `concurrency` は、それぞれの `snpa start` の上限で、合計の上限は無い。
@@ -107,7 +129,7 @@ snpa start config-web.json    # "runsRoot": "./runs-web"（別の端末で）
 ```
 
 ### 止まった run に回答する
-質問や失敗で止まると、issue に `ai:blocked` などのラベルが付く。`snpa start` を動かしているマシンで回答する。`./runs` は、設定の `runsRoot` と同じ場所。
+質問や失敗で止まると、issue に `ai:blocked` などのラベルが付く。`snpa start` を動かしているマシンで回答する。`./runs` は、設定の `runsRoot` と同じ場所に読み替える（`snpa init` で作った設定なら `.snpa/runs`）。
 
 ```bash
 snpa reply ./runs                               # 止まっている run と、質問、AI の回答案を表示する

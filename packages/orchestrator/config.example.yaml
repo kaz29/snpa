@@ -1,0 +1,23 @@
+# snpa start の設定の例。対象リポジトリの中で snpa init を実行すると、値の入った .snpa/config.yaml を作れる
+repo: # 対象のリポジトリ
+  owner: your-org
+  name: your-repo
+  cloneUrl: https://github.com/your-org/your-repo.git # clone 元
+  baseBranch: main # 作業の起点と、PR の宛先
+# run の clone と記録の置き場所。相対パスは、起動した場所から見る
+runsRoot: ./runs
+sandbox:
+  stallTimeoutMs: 300000 # 出力が無い run を止めるまでの時間
+# 停止したときに、回答案を作るコマンド
+proposer:
+  command: [snpa, propose, claude]
+# コミットの作者。書かなければ agent-orchestrator になる
+git:
+  userName: Your Name
+  userEmail: you@example.com
+# issue に stack: のラベルが無いときに使うスタック
+defaultStack: node-pnpm
+concurrency: 3 # 同時に動かす run の数
+maxLoops: 5
+maxRetries: 2
+maxProposalRounds: 3

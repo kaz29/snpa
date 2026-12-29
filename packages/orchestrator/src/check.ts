@@ -84,15 +84,42 @@ function checkLabels(existing: string[], labels: Config["labels"], repo: Config[
 
 const quote = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
 
-async function checkRemote({ repo, git: ident }: Config): Promise<Check[]> {
+async function checkRemote({ repo, git: ident, runsRoot }: Config): Promise<Check[]> {
   const [read, push] = ["cloneUrl", "push"];
   if (CREDENTIAL_URL.test(repo.cloneUrl)) {
     // URL は表示しない。git を動かすとエラーに出るので、この先も確かめない
     return [ng(read, "認証情報が埋め込まれています。clone はコンテナから読めるので、sandbox が CREDENTIAL_IN_CLONE で止まります。URL から外し、git の credential helper（gh auth setup-git など）か SSH を使ってください")];
   }
   const git = new GitOps(ident);
+  // run の clone と同じ認証が選ばれるよう、runsRoot の下の一時リポジトリで点検する
+  let gitDir: string;
+  let base: string | undefined;
   try {
-    if (!(await git.remoteHasBranch(repo.cloneUrl, repo.baseBranch))) {
+    const temp = makeTempUnder(runsRoot);
+    gitDir = temp.dir;
+    base = temp.base;
+  } catch {
+    // runsRoot の NG は、runsRoot の点検が出す
+    gitDir = mkdtempSync(join(tmpdir(), "snpa-check-"));
+  }
+  try {
+    const checks = await checkRepository(git, gitDir, repo);
+    return base === undefined || base === runsRoot ? checks : unsettled(checks, base, runsRoot);
+  } finally {
+    rmSync(gitDir, { recursive: true, force: true });
+  }
+}
+
+async function checkRepository(git: GitOps, gitDir: string, repo: Config["repo"]): Promise<Check[]> {
+  const [read, push] = ["cloneUrl", "push"];
+  try {
+    await git.initProbe(gitDir);
+  } catch (e) {
+    // リモートの問題ではないので、cloneUrl の NG にしない
+    return [ng("点検用の一時リポジトリ", `${gitDir} に作れません。このマシンの git が動くか、書き込めるかを確かめてください（cloneUrl と push は確かめていません）: ${reason(e)}`)];
+  }
+  try {
+    if (!(await git.remoteHasBranch(gitDir, repo.cloneUrl, repo.baseBranch))) {
       return [ng(read, `ブランチ ${repo.baseBranch} がありません。repo.baseBranch を確かめてください: ${repo.cloneUrl}`)];
     }
   } catch (e) {
@@ -100,25 +127,40 @@ async function checkRemote({ repo, git: ident }: Config): Promise<Check[]> {
   }
   const readable = ok(read, `${repo.cloneUrl}（${repo.baseBranch}）`);
   try {
-    await git.tryPush(repo.cloneUrl);
+    await git.tryPush(gitDir, repo.cloneUrl);
     return [readable, ok(push, "できます（--dry-run で確認。ブランチの保護などの規則は確かめていません）")];
   } catch (e) {
     return [readable, ng(push, `できません。このマシンの git の認証（GITHUB_TOKEN は使いません）に、書き込みの権限があるか確かめてください: ${reason(e)}`)];
   }
 }
 
+/**
+ * runsRoot がまだ無いときは、親の下で確かめた結果になる。run と認証が違うことがあるので、OK は注意に落とす。NG はそのまま。
+ * 直し方（runsRoot を作ってから確かめ直す）も示す。
+ */
+function unsettled(checks: Check[], base: string, runsRoot: string): Check[] {
+  const note = `runsRoot（${runsRoot}）がまだ無いので、${base} の下で確かめました。run と結果が違うことがあります。runsRoot を作ってから、もう一度 --check を実行してください`;
+  return checks.map((c) => ({ ...c, level: c.level === "ok" ? "warn" : c.level, detail: `${c.detail}\n${note}` }));
+}
+
+/** runsRoot の下（まだ無ければ、存在するいちばん近い親の下）に一時ディレクトリを作る。runsRoot は作らない。作れなければ例外 */
+function makeTempUnder(runsRoot: string): { base: string; dir: string } {
+  let base = runsRoot;
+  while (!existsSync(base) && dirname(base) !== base) base = dirname(base);
+  if (!statSync(base).isDirectory()) throw new Error(`${base} はディレクトリではありません`);
+  return { base, dir: mkdtempSync(join(base, ".snpa-check-")) };
+}
+
 /** sandbox CLI は、起動した場所とは別の場所（run の clone）で動く。相対パスを見つけられるよう、runsRoot に作った一時ディレクトリで動かす。 */
 async function checkRunsRootAndSandbox(config: Config): Promise<Check[]> {
   const { runsRoot } = config;
   const name = "runsRoot";
-  let base = runsRoot;
-  while (!existsSync(base) && dirname(base) !== base) base = dirname(base);
   let dir: string | undefined;
   let root: Check;
   try {
-    if (!statSync(base).isDirectory()) throw new Error(`${base} はディレクトリではありません`);
-    dir = mkdtempSync(join(base, ".snpa-check-"));
-    root = ok(name, base === runsRoot ? runsRoot : `${runsRoot}（まだ無いので、snpa start の起動時に作ります）`);
+    const temp = makeTempUnder(runsRoot);
+    dir = temp.dir;
+    root = ok(name, temp.base === runsRoot ? runsRoot : `${runsRoot}（まだ無いので、snpa start の起動時に作ります）`);
   } catch (e) {
     root = ng(name, `書き込めません。場所と権限を確かめてください: ${runsRoot}: ${reason(e)}`);
   }

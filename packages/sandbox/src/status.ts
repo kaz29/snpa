@@ -124,14 +124,16 @@ function eventText(e: RunEvent): string | null {
 }
 
 /** run --spec の後に、人がすること。オーケストレーターの run には当てはまらない。 */
-export function nextSteps({ state, branch, error }: Status, { specPath, outputDir }: { specPath: string; outputDir: string }): string {
+export function nextSteps({ state, branch, error }: Status, { specPath, outputDir, issueId }: { specPath: string; outputDir: string; issueId?: string }): string {
+  /** 人が指示を直す場所 */
+  const spec = issueId === undefined ? `手元の ${specPath} ` : `issue #${issueId} の本文`;
   const again = "同じコマンドをもう一度実行してください";
   const log = `コンテナの出力: ${join(outputDir, "cli.log")}`;
   const steps: Record<RunState, string[]> = {
     running: [],
-    succeeded: ["PR をレビューしてください。直したいことがあれば、指示書を直して、同じコマンドを実行すると、同じ PR に積まれます", `終わったら片付けてください: snpa clean --output-dir ${shellQuote(outputDir)}`],
-    blocked: [`手元の ${specPath} に答えを書き足して、${again}`],
-    loop_exceeded: [`残った指摘を見て、手元の ${specPath} を直すか、${branch} に修正を push してから、${again}`],
+    succeeded: [`PR をレビューしてください。直したいことがあれば、${spec}を直して、同じコマンドを実行すると、同じ PR に積まれます`, `終わったら片付けてください: snpa clean --output-dir ${shellQuote(outputDir)}`],
+    blocked: [`${spec}に答えを書き足して、${again}`],
+    loop_exceeded: [`残った指摘を見て、${spec}を直すか、${branch} に修正を push してから、${again}`],
     failed: [error?.retryable ? `続きから動かすには、${again}` : `エラーの原因を直してから、${again}`, log],
     cancelled: [`続きから動かすには、${again}`],
   };

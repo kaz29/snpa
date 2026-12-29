@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { realpathSync, statfsSync } from "node:fs";
-import { basename } from "node:path";
+import { launchedByShim, shimNote } from "@snpa/common";
 import { selectAuth } from "./auth.js";
 import { docker, isSupportedDocker, MIN_DOCKER } from "./docker.js";
 import { describeStackErrors, listStacks, loadStack, originLabel } from "./stack.js";
@@ -40,28 +40,9 @@ function checkNode(): Check {
   const name = "Node.js";
   if (Number(process.versions.node.split(".")[0]) < MIN_NODE) return ng(name, `${process.version} です。${MIN_NODE} 以上にしてください`);
   if (launchedByShim()) {
-    return warn(name, `Volta などの shim を経由して起動しています。オーケストレーターの sandbox.cli に shim の node を書くと、終了の合図が届かず CLI が残ります。次のパスを書いてください: ${process.execPath}`);
+    return warn(name, `${shimNote(process.argv[1]!)}。設定の sandbox.cli に node を書いている場合は、そこにも同じ node と入口の絶対パスを使ってください（sandbox.cli は省略もできます）`);
   }
   return ok(name, `${process.version}（${process.execPath}）。CLI の場所は ${realpathSync(process.argv[1]!)}`);
-}
-
-const commandLine = (pid: number) => execFileSync("ps", ["-ww", "-o", "command=", "-p", String(pid)], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-
-/** shim は、自分と同じ引数で本物の node を子として起動する */
-function launchedByShim(): boolean {
-  try {
-    return isShim(commandLine(process.ppid), commandLine(process.pid), process.argv0);
-  } catch {
-    return false; // ps が無いなど。起動の妨げにはならない
-  }
-}
-
-export function isShim(parent: string, self: string, argv0: string): boolean {
-  if (!self.startsWith(`${argv0} `)) return false;
-  const args = self.slice(argv0.length);
-  if (!parent.endsWith(args)) return false;
-  const command = parent.slice(0, -args.length);
-  return basename(command) === "node" && !/\s-\w*c\s/.test(command); // `sh -c "node …"` は shim ではない
 }
 
 function checkUser(): Check {

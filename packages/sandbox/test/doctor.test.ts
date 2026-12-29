@@ -6,7 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { selectAuth } from "../src/auth.js";
-import { diagnose, isShim, type Check } from "../src/doctor.js";
+import { diagnose, type Check } from "../src/doctor.js";
 import { BUNDLED_STACKS_DIR } from "../src/stack.js";
 
 const BIN = resolve(dirname(fileURLToPath(import.meta.url)), "../bin/snpa.mjs");
@@ -80,19 +80,6 @@ describe("doctor", () => {
     assert.equal(good.length, 1);
     assert.match(good[0]!.detail, /^利用者: /);
     assert.equal((await run("none"))[0]!.level, "ng");
-  });
-
-  it("shim を、同じ引数の node が親かどうかで見分ける", () => {
-    const self = "/v/tools/node/bin/node /x/snpa.mjs doctor";
-    const argv0 = "/v/tools/node/bin/node";
-    for (const [parent, expected] of [
-      ["node /x/snpa.mjs doctor", true],
-      ["/Users/a b/.volta/bin/node /x/snpa.mjs doctor", true],
-      ["-zsh", false],
-      ["/bin/zsh -c node /x/snpa.mjs doctor", false],
-      ["/bin/sh -ec /x/node /x/snpa.mjs doctor", false],
-      ["/x/node orchestrator.ts config.json", false],
-    ] as const) assert.equal(isShim(parent, self, argv0), expected, parent);
   });
 
   it("実プロセス: NG があれば 30 で終わり、直し方を表示する", () => {

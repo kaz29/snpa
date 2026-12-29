@@ -30,6 +30,7 @@ const COMMANDS: Record<string, Command> = {
     about: "指示書を実装し、Draft PR を作る",
     options: {
       "--spec": ["files", "指示書"],
+      "--issue": ["any", "本文を指示書にする issue の番号"],
       "--stack": ["stack", "スタック"],
       "--max-loops": ["any", "実装とレビューを繰り返す上限"],
       "--base": ["any", "起点と、PR の宛先のブランチ"],

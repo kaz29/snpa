@@ -1,9 +1,12 @@
-import { existsSync, lstatSync, mkdirSync, readFileSync, appendFileSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, appendFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
   RunRequest,
   SCHEMA_VERSION,
   isRetryable,
+  issueSpecPath,
+  issueSpecText,
+  parseSpecLine,
   readReceipts,
   readReplies,
   readStatus,
@@ -22,8 +25,8 @@ import {
 import type { Config } from "./config.js";
 import { OrchestratorEvents } from "./events.js";
 import { GitTimeoutError, type GitOps } from "./git.js";
-import type { Issue, Logger, Proposer, Tracker } from "./ports.js";
-import { renderSpecAddendum } from "./proposal.js";
+import { TrackerPermissionError, type Issue, type Logger, type Proposer, type Tracker } from "./ports.js";
+import { mergeIssueSpec, renderSpecAddendum } from "./proposal.js";
 import { judgeReplies, type AcceptableReply, type RejectedReply } from "./replies.js";
 import { retireStatus, type RunExit, type RunHandle, type SandboxRunner } from "./runner.js";
 import {
@@ -49,6 +52,8 @@ export interface Deps {
   runner: SandboxRunner;
   log?: Logger;
   now?: () => Date;
+  /** 状態ラベルを変える権限が無いと分かったときに 1 回だけ呼ぶ。呼び出し側は shutdown して終える */
+  onPermissionDenied?: () => void;
 }
 
 const runIdFor = (issue: Pick<Issue, "number">) => `issue-${issue.number}`;
@@ -56,10 +61,9 @@ const runIdFor = (issue: Pick<Issue, "number">) => `issue-${issue.number}`;
 const issueIdFrom = (runId: string) => /^issue-(\d+)$/.exec(runId)?.[1] ?? null;
 const branchFor = (issue: Pick<Issue, "number">) => `ai/issue-${issue.number}`;
 
-/** 本文中の `spec: <path>` 行から仕様ドキュメントのパスを取る */
-export function parseSpecPath(body: string): string | null {
-  return /^\s*spec:\s*(\S+)\s*$/im.exec(body)?.[1] ?? null;
-}
+/** 着手できず、時間をおいても直らない */
+class CannotStartError extends Error {}
+
 /**
  * spec パスとして受け付けてよいかを字面だけで判定する。
  * 絶対パス・workDir の外（`..`）・`.git` 配下（git の設定やフックを書き換えられる）は拒否する。
@@ -188,6 +192,8 @@ export class Orchestrator {
   private readonly keepUntil = new Map<string, number>();
   /** shutdown が呼ばれた。以後は sandbox を起動しない */
   private stopping = false;
+  /** 状態ラベルの変更が権限の不足で断られた。時間をおいても直らないので、以後は何も進めない */
+  private denied = false;
   private readonly events: OrchestratorEvents;
   private readonly log: Logger;
   private readonly now: () => Date;
@@ -312,16 +318,21 @@ export class Orchestrator {
   async tick(): Promise<number> {
     this.actions = 0;
     for (const runId of [...this.orphans]) if (!this.orphanAlive(runId)) this.orphans.delete(runId);
-    await this.flushLabels();
-    await this.flushComments();
-    await this.stopUnreadableRuns();
-    await this.checkRecoveredStops();
-    await this.drainFinished();
-    await this.stopRequested();
-    await this.startDueRetries();
-    await this.processReplies();
-    await this.dispatchReady();
-    await this.cleanClosed();
+    for (const step of [
+      this.flushLabels,
+      this.flushComments,
+      this.stopUnreadableRuns,
+      this.checkRecoveredStops,
+      this.drainFinished,
+      this.stopRequested,
+      this.startDueRetries,
+      this.processReplies,
+      this.dispatchReady,
+      this.cleanClosed,
+    ]) {
+      if (this.denied) break;
+      await step.call(this);
+    }
     return this.actions;
   }
 
@@ -434,7 +445,7 @@ export class Orchestrator {
     const readyRuns = new Set(ready.map(runIdFor));
     for (const runId of this.prepareRetries.keys()) if (!readyRuns.has(runId)) this.prepareRetries.delete(runId); // 人が ready を外した
     for (const listed of ready) {
-      if (this.running.size >= this.cfg.concurrency) break;
+      if (this.denied || this.running.size >= this.cfg.concurrency) break;
       const runId = runIdFor(listed);
       if (this.running.has(runId) || this.retryQueue.has(runId) || this.orphans.has(runId)) continue;
       if (this.pendingLabels.has(runId)) continue; // 残っていた ready で再開しないよう、ラベルの反映を先に済ませる
@@ -453,12 +464,23 @@ export class Orchestrator {
 
       // 事前点検は規則だけで行う。指示書の内容は sandbox の spec_analysis が点検する（D35）
       const cannotStart = (message: string) => this.recordStop(issue, runId, { kind: "needs_human", message, resumable: false });
-      const specPath = parseSpecPath(issue.body);
+      const specLine = parseSpecLine(issue.body);
       const stack = issue.labels.find((l) => l.startsWith("stack:"))?.slice(6) ?? this.cfg.defaultStack;
-      if (!specPath || !stack) {
-        await cannotStart(`着手できません。本文に \`spec: <指示書のパス>\` の行と、\`stack:<名前>\` ラベル（または既定スタックの設定）が必要です。`);
+      if (!stack) {
+        await cannotStart("着手できません。`stack:<名前>` ラベル（または既定スタックの設定）が必要です。");
         continue;
       }
+      if (specLine === "invalid") {
+        await cannotStart("着手できません。本文の `spec:` の行からパスを読めません。`spec: <指示書のパス>` と、1 行に空白の無いパスだけを書いてください。本文を指示書にするなら、行を消してください（yaml などの例は、コードブロックに入れてください）。");
+        continue;
+      }
+      // spec: の行が無ければ、本文を指示書にする（docs/issue-spec.md）
+      const issueSpec = specLine ? undefined : issueSpecText(issue.body);
+      if (issueSpec === "") {
+        await cannotStart("着手できません。本文が空です（画面に見えない HTML コメントは数えません）。本文に指示を書くか、`spec: <指示書のパス>` の行を書いてください。");
+        continue;
+      }
+      const specPath = specLine ? specLine.path : issueSpecPath(issue.number);
       if (!isSafeSpecPath(specPath)) {
         await cannotStart(`着手できません。\`spec:\` にはリポジトリ内の相対パスを指定してください（絶対パス、\`..\` でリポジトリの外を指すもの、\`.git\` 配下は使えません）。`);
         continue;
@@ -476,6 +498,14 @@ export class Orchestrator {
         break;
       }
       if (waitingFor !== undefined) continue;
+      if (issueSpec !== undefined) {
+        const checked = await this.checkBody(issue, issueSpec);
+        if (checked === "retry") continue;
+        if (checked === "edited") {
+          await cannotStart(`着手できません。\`${L.ready}\` を付けた後に本文が編集されたか、付けた時刻を確かめられません。本文を確かめてから、\`${L.ready}\` を付け直してください。`);
+          continue;
+        }
+      }
 
       const loaded = await this.loadStateOrStop(issue, runId);
       if (!loaded) continue;
@@ -490,11 +520,13 @@ export class Orchestrator {
           branch,
         });
         if (existing) await this.d.git.syncBranch(workDir(this.cfg.runsRoot, runId), branch);
+        if (issueSpec !== undefined) await this.commitIssueSpec(issue.number, branch, issueSpec, existing?.issueSpec);
         state = existing
           ? { ...existing, issueTitle: issue.title, specPath, stack, retries: 0, round: 0, instructions: undefined } // 人が再度 ready にした = 仕切り直し
           : RunStateFile.parse({
               runId, issueId: issue.id, issueNumber: issue.number, issueTitle: issue.title, branch, baseSha, specPath, stack, status: "running",
             });
+        if (issueSpec !== undefined) state.issueSpec = issueSpec;
         const last = readStops(this.dir(runId)).at(-1);
         if (last && !last.closed) state.lastClosed = { stopId: last.stopId, reason: "restarted" };
         this.prepareRun(state, issue, "restart");
@@ -502,6 +534,10 @@ export class Orchestrator {
         if (!existing) this.emit(runId, { type: "branch_created", branch, baseSha });
       } catch (e) {
         const error = (e as Error).message;
+        if (e instanceof CannotStartError) {
+          await cannotStart(`着手できません。${error}`);
+          continue;
+        }
         const failures = (this.prepareRetries.get(runId)?.failures ?? 0) + 1;
         // 通信の一時的な失敗なら、ready のまま後で試す。時間切れは、待つ間ほかの run の処理も止まるので、繰り返さない
         if (failures <= this.cfg.maxRetries && !(e instanceof GitTimeoutError)) {
@@ -517,6 +553,48 @@ export class Orchestrator {
       this.settleClosed(state);
       await this.launch(issue, state, existing ? "resume" : "new");
     }
+  }
+
+  /**
+   * 指示書にする本文を、`ai:ready` を付けた人が見たものとみなせるか。
+   * issue の作者は、権限が無くても本文を編集できる。確かめられなければ決めつけず、次の tick でやり直す。
+   */
+  private async checkBody(issue: Issue, text: string): Promise<"ok" | "edited" | "retry"> {
+    try {
+      const { body, editedAt, labeledAt } = await this.d.tracker.readBody(issue.id, this.cfg.labels.ready);
+      if (parseSpecLine(body) !== null || issueSpecText(body) !== text) return "retry"; // 読んだ後に変わった
+      if (editedAt === null) return "ok";
+      // 時刻は秒単位なので、同じならどちらが先か分からない
+      return labeledAt !== null && Date.parse(editedAt) < Date.parse(labeledAt) ? "ok" : "edited";
+    } catch (e) {
+      this.log("error", "failed to check issue body; will try again", { issue: issue.number, error: (e as Error).message });
+      return "retry";
+    }
+  }
+
+  /** 本文を、作業ブランチの指示書としてコミットして push する。途中で落ちてもやり直せるよう、HEAD の内容で判断する。 */
+  private async commitIssueSpec(issueNumber: number, branch: string, next: string, previous: string | undefined): Promise<void> {
+    const { git } = this.d;
+    const wd = workDir(this.cfg.runsRoot, runIdFor({ number: issueNumber }));
+    const path = issueSpecPath(issueNumber);
+    const parts = path.split("/");
+    const link = parts.map((_, i) => parts.slice(0, i + 1).join("/")).find((p) => lstatSync(join(wd, p), { throwIfNoEntry: false })?.isSymbolicLink());
+    if (link) throw new CannotStartError(`本文を書く場所（\`${path}\`）の \`${link}\` がシンボリックリンクです。`);
+    const file = await git.readFile(wd, path);
+    const text = mergeIssueSpec({ file, previous, next, issueNumber });
+    if (text === null) {
+      throw new CannotStartError(
+        `ブランチ \`${branch}\` の \`${path}\` には、issue の本文から作ったものではない変更があります。上書きすると失われるので、どちらを使うかを決めてください。\n` +
+          `- ファイルを使う: 本文に \`spec: ${path}\` の行を書く\n` +
+          `- 本文を使う: 要る内容を本文に写し、ブランチ \`${branch}\` からファイルを消す\n` +
+          `その後、\`${this.cfg.labels.ready}\` を付け直してください。`,
+      );
+    }
+    if (text === file) return;
+    mkdirSync(dirname(join(wd, path)), { recursive: true });
+    writeFileSync(join(wd, path), text);
+    await git.commit(wd, `docs(spec): use the body of issue #${issueNumber}`, [path]);
+    await git.push(wd, branch);
   }
 
   /**
@@ -780,7 +858,7 @@ export class Orchestrator {
 
   private async startDueRetries(): Promise<void> {
     for (const [runId, at] of [...this.retryQueue]) {
-      if (this.running.size >= this.cfg.concurrency) return;
+      if (this.denied || this.running.size >= this.cfg.concurrency) return;
       if (at > this.now().getTime() || this.orphans.has(runId)) continue;
       // 1 件の失敗で他の run を止めない。キューから外すのは、起動・終了・停止のいずれかが済んでから
       try {
@@ -885,10 +963,10 @@ export class Orchestrator {
 
     await this.applyLabel(runId);
     if (created) {
-      await this.comment(
-        issue.id,
-        `処理が止まり、人の対応を待っています（種類: \`${s.kind}\`）。\n内容: \`${runId}/stops/${stop!.stopId}.json\`（オーケストレーターの \`runsRoot\` からの相対パス）`,
-      );
+      const body = `処理が止まり、人の対応を待っています（種類: \`${s.kind}\`）。\n内容: \`${runId}/stops/${stop!.stopId}.json\`（オーケストレーターの \`runsRoot\` からの相対パス）`;
+      // 権限が無ければコメントもできないので、起動し直した後に投稿する
+      if (this.denied) this.updateState(runId, (state) => { state.pendingComment = body; });
+      else await this.comment(issue.id, body);
     }
     return stop;
   }
@@ -948,7 +1026,8 @@ export class Orchestrator {
       ...seen,
       patch: { round },
     });
-    if (stop && !limited) await this.draftAnswers(issue, { ...state, round }, stop);
+    // 終了するときは作らない。起動し直した後に checkRecoveredStops が作る
+    if (stop && !limited && !this.denied) await this.draftAnswers(issue, { ...state, round }, stop);
   }
 
   /** 回答案を作って書く。例外は投げない。 */
@@ -973,6 +1052,7 @@ export class Orchestrator {
   /** replies/ の未処理の回答を検証し、適用または却下する */
   private async processReplies(): Promise<void> {
     for (const runId of listRunIds(this.cfg.runsRoot)) {
+      if (this.denied) return;
       try {
         await this.processRunReplies(runId);
       } catch (e) {
@@ -1264,16 +1344,36 @@ export class Orchestrator {
   /** 状態ラベルを1つに揃える（他の状態ラベルは外す）。null ならすべて外す */
   private async moveTo(issueId: string, target: string | null): Promise<void> {
     const remove = Object.values(this.cfg.labels).filter((l) => l !== target);
-    await this.d.tracker.setLabels(issueId, { add: target ? [target] : [], remove });
+    try {
+      await this.d.tracker.setLabels(issueId, { add: target ? [target] : [], remove });
+    } catch (e) {
+      if (e instanceof TrackerPermissionError) this.denyPermission(issueId, e);
+      throw e;
+    }
+  }
+
+  private denyPermission(issueId: string, e: Error): void {
+    if (this.denied) return;
+    this.denied = true;
+    this.stopping = true; // ラベルを付けられないまま sandbox を起動しない
+    const { owner, name } = this.cfg.repo;
+    this.log(
+      "error",
+      `状態ラベルを変える権限がないため、終了します。トークンに Issues: Read and write の権限があるか、トークンの対象にリポジトリ ${owner}/${name} が入っているかを確かめ、直した後に snpa start を起動し直してください。`,
+      { issueId, error: e.message },
+    );
+    this.d.onPermissionDenied?.();
   }
 
   /** 反映できていない状態ラベルを反映する。失敗したら false を返し、次の tick（再起動後も含む）でやり直す。 */
   private async applyLabel(runId: string): Promise<boolean> {
     const p = this.pendingLabels.get(runId);
     if (!p) return true;
+    if (this.denied) return false;
     try {
       await this.moveTo(p.issueId, p.label);
     } catch (e) {
+      if (this.denied) return false; // 理由は denyPermission が出した
       this.log("error", "failed to update labels; will try again", { runId, label: p.label, error: (e as Error).message });
       return false;
     }
@@ -1285,6 +1385,7 @@ export class Orchestrator {
   private async flushLabels(): Promise<void> {
     const L = this.cfg.labels;
     for (const [runId, p] of [...this.pendingLabels]) {
+      if (this.denied) return;
       try {
         const issue = await this.d.tracker.getIssue(p.issueId);
         // 実行中と回答待ちは、残っている ready で仕切り直さない（dispatchReady の対象外）
@@ -1299,6 +1400,7 @@ export class Orchestrator {
           }
         }
       } catch (e) {
+        if (this.denied) return;
         this.log("error", "failed to update labels; will try again", { runId, error: (e as Error).message });
         continue;
       }
@@ -1320,7 +1422,7 @@ export class Orchestrator {
    */
   private async postComment(runId: string): Promise<void> {
     const p = this.pendingComments.get(runId);
-    if (!p) return;
+    if (!p || this.denied) return; // 権限が無ければ、起動し直した後に投稿する
     try {
       await this.d.tracker.addComment(p.issueId, p.body);
     } catch (e) {

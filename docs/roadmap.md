@@ -68,8 +68,6 @@
 - [ ] 各パッケージの README を整備（設計の詳細は docs/ へリンク）
 - [x] npm に配るもの（`snpa`）のビルド。開発では今までどおり TS ソース直参照 + tsx（D14） (#106)
 - [x] タグから npm に公開する workflow と手順（[release.md](release.md)、D42） (#106)
-- [x] npm への公開。`@snpa/cli` 0.1.0（2026-12-28） (#106)
-- [ ] workflow からの公開。次の版を出す直前に、Trusted Publisher を登録する（[release.md](release.md)）
 - [x] テストに必要な付随サービス（DB など）。詳細は [services.md](services.md)（D38） (#97, #98)
 - [ ] GHES での動作確認（`repo.apiBase`）。使う環境が出てきたら (#89)
 - [ ] 複数リポジトリ対応

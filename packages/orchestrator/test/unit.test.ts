@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import { GitHubTracker, nextLink } from "../src/adapters/github.js";
 import { Config } from "../src/orchestrator/config.js";
-import { isSafeSpecPath, parseDependencies, parseSpecPath, resolveSpecFile } from "../src/orchestrator/orchestrator.js";
+import { TrackerPermissionError } from "../src/orchestrator/ports.js";
+import { isSafeSpecPath, parseDependencies, resolveSpecFile } from "../src/orchestrator/orchestrator.js";
 import { renderSpecAddendum } from "../src/orchestrator/proposal.js";
 import { LegacyStateError, assertNoLegacyStates } from "../src/orchestrator/state.js";
 import type { Blocker } from "@snpa/common";
@@ -25,9 +26,7 @@ describe("仕様への追記", () => {
 });
 
 describe("issue本文の解釈", () => {
-  it("spec / 依存", () => {
-    assert.equal(parseSpecPath("説明\nspec: docs/a.md\n"), "docs/a.md");
-    assert.equal(parseSpecPath("なし"), null);
+  it("依存", () => {
     assert.deepEqual(parseDependencies("Blocked by #3\nblocked by #12"), [3, 12]);
     assert.deepEqual(parseDependencies("blocked by #3\nBlocked by #12\nblocked by #3"), [3, 12]); // 重複は除く
   });
@@ -197,6 +196,33 @@ describe("GitHubTracker（fetchをモック）", () => {
     assert.equal(await t.labeledAt("1", "ai:review"), null);
   });
 
+  it("readBody は、本文、最後の編集、ラベルが最後に付いた時刻を、GraphQL の 1 回の要求で読む", async () => {
+    const event = (name: string | null, createdAt: string) => ({ createdAt, label: name && { name } });
+    const issue = {
+      body: "本文", lastEditedAt: "2026-12-26T11:00:00Z",
+      timelineItems: { nodes: [event("ai:ready", "2026-12-26T10:00:00Z"), event("ai:ready", "2026-12-26T12:00:00Z"), event(null, "2026-12-26T12:30:00Z"), event("bug", "2026-12-26T13:00:00Z")] },
+    };
+    const before = calls.length;
+    const ok = mk({ "POST /graphql": { data: { repository: { issue } } } });
+    assert.deepEqual(await ok.readBody("7", "ai:ready"), { body: "本文", editedAt: "2026-12-26T11:00:00Z", labeledAt: "2026-12-26T12:00:00Z" });
+    assert.equal(calls.length, before + 1);
+    assert.equal(calls.at(-1)!.url, "https://api.github.com/graphql");
+    assert.deepEqual(JSON.parse(calls.at(-1)!.body!).variables, { owner: "o", repo: "r", number: 7 });
+    assert.equal((await ok.readBody("7", "ai:other")).labeledAt, null);
+  });
+
+  it("readBody は、200 で返る GraphQL のエラーや、形の違う応答を失敗にする", async () => {
+    await assert.rejects(mk({ "POST /graphql": { data: { repository: null }, errors: [{ message: "Resource not accessible" }] } }).readBody("7", "x"), /Resource not accessible/);
+    for (const data of [undefined, { repository: null }, { repository: { issue: null } }]) await assert.rejects(mk({ "POST /graphql": { data } }).readBody("7", "x"), /GraphQL/);
+  });
+
+  it("GraphQL の URL は、GitHub Enterprise Server では /api/graphql", async () => {
+    const urls: string[] = [];
+    const f = (async (url: string) => (urls.push(url), Response.json({ data: { repository: { id: "x" } } }))) as unknown as typeof fetch;
+    await new GitHubTracker({ owner: "o", repo: "r", token: "t", apiBase: "https://ghe.example/api/v3/", fetch: f }).readGraphql();
+    assert.deepEqual(urls, ["https://ghe.example/api/graphql"]);
+  });
+
   it("labeledAt は時計の大きなずれを Date ヘッダーで補正し、小さなずれはそのままにする", async () => {
     const ask = async (skewMs: number) => {
       const f = (async () =>
@@ -236,6 +262,49 @@ describe("GitHubTracker（fetchをモック）", () => {
       }
       assert.deepEqual(await t.listLabels(), [], name);
     }
+  });
+
+  /** 1 つの応答だけを返す Tracker */
+  const answering = (status: number, headers: Record<string, string> = {}, text = "") =>
+    new GitHubTracker({ owner: "o", repo: "r", token: "t", fetch: (async () => new Response(text, { status, headers })) as unknown as typeof fetch });
+  const failure = (p: Promise<unknown>) => p.then(() => assert.fail("失敗するはず"), (e: unknown) => e as Error);
+  const denied = JSON.stringify({ message: "Resource not accessible by personal access token" });
+  const operations = [
+    ["ラベルを外す", (t: GitHubTracker) => t.setLabels("1", { remove: ["ai:ready"] })],
+    ["ラベルを付ける", (t: GitHubTracker) => t.setLabels("1", { add: ["ai:running"] })],
+    ["コメントする", (t: GitHubTracker) => t.addComment("1", "x")],
+    ["一覧を読む", (t: GitHubTracker) => t.listLabels()],
+  ] as const;
+
+  it("rate limit ではない 403 は、権限の不足として区別できるエラーにする", async () => {
+    for (const [name, run] of operations) {
+      const e = await failure(run(answering(403, { "x-ratelimit-remaining": "10" }, denied)));
+      assert.ok(e instanceof TrackerPermissionError, `${name}: ${e.constructor.name} ${e.message}`);
+      assert.match(e.message, /403/, name);
+    }
+  });
+
+  it("rate limit の 403 や 429、ほかの失敗は、権限の不足として扱わない", async () => {
+    for (const [name, status, headers, text] of [
+      ["上限に達した 403", 403, { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "9999999999" }, denied],
+      ["retry-after のある 403", 403, { "retry-after": "30" }, ""],
+      ["secondary rate limit の 403", 403, {}, "You have exceeded a secondary rate limit"],
+      ["429", 429, {}, ""],
+      ["401", 401, {}, "Bad credentials"],
+      ["422", 422, {}, "Validation Failed"],
+      ["500", 500, {}, ""],
+      ["502", 502, {}, ""],
+    ] as const) {
+      for (const [op, run] of operations) {
+        const t = answering(status, headers, text);
+        const e = await failure(run(t));
+        assert.ok(!(e instanceof TrackerPermissionError), `${name} / ${op}: ${e.message}`);
+        // rate limit の後、要求を送らずに断るときも同じ
+        assert.ok(!((await failure(run(t))) instanceof TrackerPermissionError), `${name} / ${op}（2 回目）`);
+      }
+    }
+    const offline = new GitHubTracker({ owner: "o", repo: "r", token: "t", fetch: (async () => { throw new TypeError("fetch failed"); }) as typeof fetch });
+    assert.ok(!((await failure(offline.setLabels("1", { add: ["x"] }))) instanceof TrackerPermissionError), "通信の失敗");
   });
 
   /** Link ヘッダー付きのページングを返す fetch */

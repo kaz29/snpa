@@ -5,15 +5,16 @@ import { CREDENTIAL_URL, RunId, RunRequest, readStatus, SCHEMA_VERSION, type Sta
 import { AUTH_ENV, selectAuth } from "./auth.js";
 import { forgetSetup } from "./container.js";
 import { RunFailure } from "./flow.js";
+import { readIssueSpec } from "./issue.js";
 import { loadStackForRun } from "./stack.js";
 import { isAlive } from "./status.js";
 import { hostGit, issueTitle, resolveIdent, WorkTree, type Ident } from "./work-tree.js";
 
-/* run --spec の準備（docs/human-cli.md）。人の作業ディレクトリは読むだけで、変更しない。 */
+/* run --spec と run --issue の準備（docs/human-cli.md）。人の作業ディレクトリは読むだけで、変更しない。 */
 
 export interface SpecRunOptions {
-  /** 指示書。cwd からのパス */
-  spec: string;
+  /** 指示書のファイル（cwd からのパス）か、本文を指示書にする issue の番号 */
+  source: { spec: string } | { issue: number };
   stack: string;
   /** 利用者のスタックの置き場。省略時は ~/.snpa/stacks */
   stacksDir?: string;
@@ -37,10 +38,11 @@ export interface Prepared {
 }
 
 interface Spec {
-  repoRoot: string;
   /** リポジトリの中でのパス */
   path: string;
   text: string;
+  /** request に入れる issue。ファイルの指示書なら、番号は無く、題名は指示書から作る */
+  issue: RunRequest["issue"];
 }
 
 const fatal = (code: string, message: string) => new RunFailure(code, message, false);
@@ -50,20 +52,26 @@ const sameText = (a: string | null, b: string | null) => a?.replaceAll("\r\n", "
 /** 前提を確かめ、専用の clone を用意して、request.json を書く。前回の run があれば、続きから動くようにする。 */
 export async function prepareRun(o: SpecRunOptions): Promise<Prepared> {
   const env = o.env ?? process.env;
-  const spec = await locateSpec(o.spec);
+  const file = "spec" in o.source ? await locateSpec(o.source.spec) : null;
+  const repoRoot = file?.repoRoot ?? (await currentRepo());
   loadStackForRun(o.stacksDir, o.stack);
   if (!selectAuth(env)) throw fatal("AUTH_MISSING", `Claude の認証情報がありません。${AUTH_ENV.join(" か ")} を設定してください`);
   if (!env.GITHUB_TOKEN) throw fatal("GITHUB_NOT_CONFIGURED", "環境変数 GITHUB_TOKEN がありません。gh を使っているなら、export GITHUB_TOKEN=$(gh auth token) で設定できます");
-  const ident = await resolveIdent(spec.repoRoot, env);
-  const origin = await originOf(spec.repoRoot);
+  const ident = await resolveIdent(repoRoot, env);
+  const origin = await originOf(repoRoot);
   const github = selectRepo(origin, o.github, o.githubApi);
 
-  const runId = o.name === undefined ? defaultRunId(spec.path) : await checkName(o.name);
+  const name = o.name === undefined ? null : await checkName(o.name);
+  const spec = file?.spec ?? (await readIssueSpec({ ...github, token: env.GITHUB_TOKEN }, (o.source as { issue: number }).issue, o.signal));
+  const { issue } = spec;
+  /** 人が指示を直す場所 */
+  const where = issue.id === undefined ? `手元の ${spec.path} ` : `issue #${issue.id} の本文`;
+
+  const runId = name ?? (issue.id === undefined ? defaultRunId(spec.path) : `run-issue-${issue.id}`);
   const branch = `ai/${runId}`;
   const runDir = join(resolve(o.runsRoot), github.owner, github.repo, runId);
   const [workdir, outputDir] = [join(runDir, "work"), join(runDir, "out")];
   const requestPath = join(outputDir, "request.json");
-  const title = specTitle(spec);
 
   const isNew = !existsSync(workdir);
   let base: RunRequest["git"];
@@ -78,7 +86,7 @@ export async function prepareRun(o: SpecRunOptions): Promise<Prepared> {
 
   const write = (loopStart: number): RunRequest => {
     const req = RunRequest.parse({
-      schemaVersion: SCHEMA_VERSION, runId, mode: isNew ? "new" : "resume", issue: { title }, specPath: spec.path, stack: o.stack,
+      schemaVersion: SCHEMA_VERSION, runId, mode: isNew ? "new" : "resume", issue, specPath: spec.path, stack: o.stack,
       maxLoops: o.maxLoops, loopStart: Math.min(loopStart, o.maxLoops), outputDir, workdir, git: base, github,
     });
     mkdirSync(outputDir, { recursive: true });
@@ -100,12 +108,12 @@ export async function prepareRun(o: SpecRunOptions): Promise<Prepared> {
     const after = await tree.readFile("HEAD", spec.path);
     if (!sameText(before, after) && !sameText(after, spec.text)) {
       // 取り込んだ後に止めるので、次は手元の内容を使う。毎回止めると、両方を合わせた内容で進められない
-      throw fatal("SPEC_CONFLICT", `作業ブランチ ${branch} の指示書が、手元とは別に変更されています。必要な変更を手元の ${spec.path} に取り込んでから、もう一度実行してください（次は手元の内容を使います）`);
+      throw fatal("SPEC_CONFLICT", `作業ブランチ ${branch} の指示書が、${where}とは別に変更されています。必要な変更を${where}に取り込んでから、もう一度実行してください（次は${where}を、そのまま使います）`);
     }
   }
   const specCommit = sameText(await tree.readFile("HEAD", spec.path), spec.text)
     ? null
-    : await tree.commitSpec(spec.path, spec.text, `docs(spec): ${issueTitle({ title })}`);
+    : await tree.commitSpec(spec.path, spec.text, `docs(spec): ${issueTitle(issue)}`);
   const changed = previous !== null && !sameText(await tree.readFile(previous.headSha ?? "HEAD", spec.path), spec.text);
   return { req: write(loopStartAfter(previous, changed)), ident, specCommit };
 }
@@ -118,7 +126,15 @@ export function loopStartAfter(previous: Pick<Status, "state" | "loop"> | null, 
   return previous.loop.current;
 }
 
-async function locateSpec(arg: string): Promise<Spec> {
+/** cwd のあるリポジトリ */
+async function currentRepo(): Promise<string> {
+  const root = await hostGit(process.cwd(), ["rev-parse", "--show-toplevel"]).catch(() => {
+    throw fatal("REPO_NOT_FOUND", `git リポジトリの中ではありません: ${process.cwd()}\n--issue は、対象リポジトリの clone の中で実行してください`);
+  });
+  return root.replace(/\n$/, "");
+}
+
+async function locateSpec(arg: string): Promise<{ repoRoot: string; spec: Spec }> {
   const bad = (why: string) => fatal("SPEC_INVALID", `指示書を使えません: ${arg}: ${why}`);
   const stat = lstatSync(resolve(arg), { throwIfNoEntry: false });
   if (!stat) throw bad("ファイルがありません");
@@ -138,11 +154,12 @@ async function locateSpec(arg: string): Promise<Spec> {
   // 終了コードは、対象なら 0、対象でなければ 1
   const ignored = await hostGit(repoRoot, ["check-ignore", "--", rel]).then(() => true, () => false);
   if (ignored) throw bad(".gitignore などで無視されています。指示書はコミットして push するので、対象から外してください");
-  return { repoRoot, path: process.platform === "darwin" ? rel.normalize("NFC") : rel, text };
+  const path = process.platform === "darwin" ? rel.normalize("NFC") : rel;
+  return { repoRoot, spec: { path, text, issue: { title: specTitle(path, text) } } };
 }
 
 /** 最初の見出し。無ければファイル名 */
-function specTitle({ path, text }: Spec): string {
+function specTitle(path: string, text: string): string {
   const heading = text.replace(/^(```|~~~)[^]*?^\1/gm, "").match(/^#[ \t]+(.*\S)/m)?.[1]?.replace(/\s+#+$/, "");
   return heading || basename(path, extname(path));
 }

@@ -61,7 +61,7 @@ runs/issue-<N>/
 - 自動再試行で続ける失敗と、成功では作らない。
 - 提案の往復が上限（`maxProposalRounds`）に達したときと、回答案の作成に失敗したときも `kind=blocked` のままとし、人は質問を見て回答できる。上限のときは回答案を作らず、その旨を `message` に書く。
 - sandbox が `blocked` を返したのに `blockers[]` が空なら `kind=needs_human` とする。`cancelled` も `needs_human`。
-- `spec:` 行の不足など着手前の停止でも作る。このとき `state.json` はまだ無いことがある。
+- `spec:` の行の誤りなど着手前の停止でも作る。このとき `state.json` はまだ無いことがある。
 
 ### `stops/<stopId>.draft.json`
 

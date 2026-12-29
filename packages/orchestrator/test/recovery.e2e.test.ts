@@ -366,7 +366,7 @@ describe("e2e: 失敗と再起動からの復旧", () => {
     const s = setup();
     mkdirSync(join(s.config.runsRoot, "issue-37"), { recursive: true });
     writeFileSync(join(s.config.runsRoot, "issue-37", "state.json"), "{ broken");
-    for (const n of [36, 37]) s.tracker.add({ number: n, title: "[ok]", body: "説明だけ", labels: ["ai:ready"] });
+    for (const n of [36, 37]) s.tracker.add({ number: n, title: "[ok]", body: "spec: ", labels: ["ai:ready"] });
     await settle(s.orch);
     for (const id of ["36", "37"]) {
       assert.deepEqual(s.tracker.labelsOf(id), ["ai:needs-human"]);

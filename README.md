@@ -5,7 +5,9 @@
 
 # snpa
 
-日本語 | [English](README.en.md)
+[![npm](https://img.shields.io/npm/v/%40snpa%2Fcli)](https://www.npmjs.com/package/@snpa/cli)
+
+日本語 | [English](README.en.md) | [変更履歴](https://github.com/kaz29/snpa/releases)
 
 **snpa**（スナパ）は、指示書や GitHub Issues をもとに、Docker サンドボックスの中の Claude に実装させ、Draft PR にして人のレビューへ引き渡すツールです。
 
@@ -59,6 +61,7 @@ export GITHUB_TOKEN=$(gh auth token)
 ```bash
 snpa doctor --stack node-pnpm
 snpa run --spec docs/spec/paging.md --stack node-pnpm
+snpa run --issue 12 --stack node-pnpm   # issue の本文を指示書にする
 ```
 
 - 同梱のスタックは `node-pnpm`、`node-npm`、`php-composer` です。実行するテストや lint のコマンドは `snpa stacks show node-pnpm` で確かめられ、自分のスタックも作れます

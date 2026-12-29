@@ -9,6 +9,7 @@ snpa（GitHub Issues を起点に、Docker サンドボックス内の Claude �
 | [contract.md](contract.md) | オーケストレーター ⇔ sandbox の契約（request / status / events / 終了コード） | 実装済み（`packages/common`） |
 | [orchestrator.md](orchestrator.md) | オーケストレーターの処理・状態遷移・ブロッカー解消フロー・設定 | 実装済み（`packages/orchestrator`） |
 | [human-loop.md](human-loop.md) | 停止時の質問・回答をファイルでやり取りする仕様（`stops/` / `replies/` / `receipts/`） | 実装済み（試験用リポジトリで確認済み） |
+| [issue-spec.md](issue-spec.md) | issue の本文を指示書にする方法と、編集の確認 | 実装済み（#154） |
 | [stop-run.md](stop-run.md) | 実行中の run を、人が 1 件だけ止める方法 | 実装済み（#130） |
 | [cli-spec.md](cli-spec.md) | sandbox CLI（snpa）の仕様 | 実装済み |
 | [container.md](container.md) | コンテナ実行と、依存パッケージの置き場所（図と具体例） | 実装済み（フェーズの実行を除く） |
@@ -17,8 +18,8 @@ snpa（GitHub Issues を起点に、Docker サンドボックス内の Claude �
 | [services.md](services.md) | テストに必要な付随サービス（DB など）の起動と初期化 | 実装済み（#97, #98） |
 | [finalize.md](finalize.md) | push と Draft PR の作成、CI の定義の保護 | 実装済み（#18、#23） |
 | [contract-test.md](contract-test.md) | 契約適合テスト。オーケストレーターの e2e を実 CLI で通す | 実装済み（#20） |
-| [human-cli.md](human-cli.md) | 人用コマンド（`run --spec` / `status` / `doctor`） | 実装済み（#19） |
-| [release.md](release.md) | npm への公開の手順。初回の公開と、Trusted Publishing の設定 | 0.1.0 を公開済み。workflow からの公開は未実施（#106） |
+| [human-cli.md](human-cli.md) | 人用コマンド（`run --spec` / `run --issue` / `status` / `doctor`） | 実装済み（#19、#154） |
+| [release.md](release.md) | npm への公開の手順。初回の公開と、Trusted Publishing の設定 | 手順 |
 | [decisions.md](decisions.md) | 決定済みの方針とその理由 | — |
 | [roadmap.md](roadmap.md) | 未決事項・既知の課題・残作業 | 作業の起点 |
 

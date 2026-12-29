@@ -36,16 +36,15 @@ node packages/cli/bin/snpa.mjs --help   # snpa をビルドせずに動かす
 1 つのテストだけを流すときは、そのパッケージのディレクトリで `node --import tsx --test --test-name-pattern '<題名の一部>' test/<名前>.test.ts`。
 
 ### 変更したら流すもの
-`pnpm typecheck` と `pnpm test` は必ず流す。加えて:
+テストの全件は CI に任せる。PR ごとにすべてを流し、通らないと `main` にマージできない。手元では次だけを流す。
 
-| 変えたもの | 流すもの |
+| 変えたもの | 手元で流すもの |
 |---|---|
-| sandbox CLI、orchestrator との境界 | `pnpm test:real` |
-| 同梱のスタック、イメージ、外への通信の扱い | `pnpm test:stacks` |
-| `packages/cli`、依存、実行時に読むファイル | `pnpm test:package` |
-| 契約（`packages/common/src/schema.ts`） | `pnpm gen:jsonschema` を流し、[docs/contract.md](docs/contract.md) も直す |
+| コード | `pnpm typecheck` と、変更に関係するテスト |
+| 契約（`packages/common/src/schema.ts`） | 上に加えて `pnpm gen:jsonschema`。[docs/contract.md](docs/contract.md) も直す |
+| 文書だけ | なし |
 
-CI はすべてを流す。
+CI で落ちたら、落ちたテストだけを手元で流して原因を調べる。
 
 ## 守ること
 
@@ -82,12 +81,14 @@ CI はすべてを流す。
 - **コードを正とする**。動作を変えたら、同じ PR で文書も直す
 - 設計上の決定をしたら、`docs/decisions.md` に理由を足す
 - 確かめたことと、確かめていないことを分けて書く。「未確認」を消すのは、実際に確かめてから
+- 版ごとの変更や公開の状況は、文書に書かない。GitHub の Release に任せる
 
 ## 進め方
 - `main` に直接コミットしない。ブランチを切り、1 つの PR では 1 つのことだけを変える
 - コミットと PR の題名は `feat:` / `fix:` / `docs:` / `test:` などで始め、日本語で書く。本文には、理由と、確かめたこと、確かめていないことを書く
 - AI エージェントは、変更とテストの結果を先に報告する。コミット、push、PR の作成、マージは、人の承認を得てから行う
 - 本物の Claude を使う確認は利用枠を使うので、目安を示して承認を得てから行う
+- 実案件の run の記録から改善の案を作るときは、`/improve <runsRoot>`（`.claude/skills/improve/`）を使う。案件の情報は、公開リポジトリに書かない
 - npm への公開は人が行う（[docs/release.md](docs/release.md)）
 
 ## はまりやすい点

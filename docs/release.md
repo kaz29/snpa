@@ -1,13 +1,14 @@
 # npm への公開
 
-`snpa` コマンドを、npm に `@snpa/cli` として公開する手順。パッケージ名を `snpa` にしないのは、2026-12-28 の公開で、既存の名前（`pnpm`、`npm` など）に似すぎていると npm に断られたため。公開は人が決めて行う。2026-12-28 に 0.1.0 を手元から公開した（#106）。workflow からの公開はまだ行っていない。
+`snpa` コマンドを、npm に `@snpa/cli` として公開する手順。パッケージ名を `snpa` にしないのは、2026-12-28 の公開で、既存の名前（`pnpm`、`npm` など）に似すぎていると npm に断られたため。公開は人が決めて行う。
+版ごとの変更は [GitHub の Release](https://github.com/kaz29/snpa/releases) に残し、この文書には書かない。
 npm 側の仕様は、2026-12-28 に npm の文書（[Trusted publishing](https://docs.npmjs.com/trusted-publishers)、[npm trust](https://docs.npmjs.com/cli/v11/commands/npm-trust)）と npm 11.21.3 のソースで確認した。
 
 ## 流れ
 
 ```mermaid
 flowchart LR
-  T["タグ v0.2.0 を push"] --> C["test: CI と同じテスト"]
+  T["Release を作る<br>（タグ vX.Y.Z が付く）"] --> C["test: CI と同じテスト"]
   T --> P["pack: 版を照合し、tgz を作って<br>入れて動かす"]
   P -->|"tgz（artifact）"| A{"environment: npm<br>人の承認"}
   C --> A
@@ -20,22 +21,20 @@ flowchart LR
 - **公開の権限（`id-token: write`）は `publish` だけが持つ**。この job は checkout も `pnpm install` もしないので、依存パッケージのコードは権限に触れられない
 - npm の長期トークンは置かない。GitHub が発行する短命のトークンを、npm が受け取って確かめる（Trusted Publishing）
 
-## 2 回目からの公開
+## 公開の手順
 1. `packages/cli/package.json` の `version` を上げる PR を main にマージする
-2. main のそのコミットにタグを付けて push する
-
-   ```bash
-   git switch main && git pull
-   git tag v0.2.0 && git push origin v0.2.0
-   ```
+2. GitHub の [Release の作成画面](https://github.com/kaz29/snpa/releases/new)で、main に新しいタグ `vX.Y.Z` を付け、「Generate release notes」で本文を作って公開する
 3. Actions の Release で、テストが通ったのを見て `npm` environment を承認する
 4. `npm view @snpa/cli version` で、公開された版を確かめる
 
-- タグと `version` が違うと、`pack` で失敗する。タグを消し、正しい版で付け直す
+- 本文は、前の版からの PR の題名を並べたもの。PR の題名は、使う人が読んで分かるように書く。使い方が変わるときは、本文に書き足す
+- タグと `version` が違うと、`pack` で失敗する。Release とタグを消し、正しい版で作り直す
 - 公開した版は上書きできない。問題があれば、`version` を上げて公開し直し、古い版には `npm deprecate` を付ける
-- `0.2.0-beta.1` のような試験版は、今の workflow では公開できない（npm が `--tag` の指定を求めて断る）
+- `X.Y.Z-beta.1` のような試験版は、今の workflow では公開できない（npm が `--tag` の指定を求めて断る）
 
 ## 初回の公開
+設定をやり直すときや、別のパッケージを足すときのために残す。ふだんの公開では読まなくてよい。
+
 Trusted Publisher は、npm に既にあるパッケージにしか登録できない。初回だけは、workflow が作った tgz を手元から公開する。
 
 ### 1. GitHub の準備
@@ -60,17 +59,7 @@ Trusted Publisher は、npm に既にあるパッケージにしか登録でき�
    - 変わらなければ、`npx npm@11 stage list @snpa/cli` か、npm のサイトの Staged Packages で確かめ、残っていれば承認する。stage にある版は `npm publish` をやり直しても公開できない
    - この間に `npm view` などを実行したマシンでは、キャッシュのせいで、公開後も `npm install` で仮の版が入ることがある（`snpa` コマンドが無い）。`@snpa/cli@0.1.0` と版を指定して入れ直す
 
-### 3. 別のマシンで確かめる
-clone していないマシンで、次が動くことを見て #106 を閉じる。
-
-```bash
-npm install -g @snpa/cli
-snpa doctor
-snpa run --spec <指示書> --stack <スタック>
-snpa start --check config.json
-```
-
-### 4. Trusted Publisher を登録する
+### 3. Trusted Publisher を登録する
 **登録から 2 日以内に 1 回公開に成功しないと失効する**ので、次の版を出す直前に行う。失効したら、消して登録し直す。
 
 npm のパッケージの Settings → Trusted publishing で、GitHub Actions を選んで入れる。大文字と小文字は区別され、書き間違いは公開するときまで分からない。
@@ -85,8 +74,5 @@ npm のパッケージの Settings → Trusted publishing で、GitHub Actions �
 
 `package.json` の `repository.url` も、GitHub のリポジトリと一致している必要がある。リポジトリ名を変えたら両方直す。
 
-### 5. トークンでの公開を止める
+### 4. トークンでの公開を止める
 workflow からの公開が 1 回成功したら、同じ Settings の Publishing access を「Require two-factor authentication and disallow tokens」にする。盗まれたトークンでは公開できなくなる。Trusted Publishing はそのまま使える。
-
-## まだ確かめていないこと
-`release.yml` の `test` と `pack` は、0.1.0 のタグで動いた。`publish` の job（Trusted Publishing）は、2 回目の公開で初めて確かめることになる。

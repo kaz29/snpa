@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, it } from "node:test";
+import { Labels } from "../../orchestrator/src/orchestrator/config.js";
 
 /** SNPA_CLI で、配布物の入口に替えられる（pnpm test:package） */
 const BIN = process.env.SNPA_CLI ?? resolve(import.meta.dirname, "../bin/snpa.mjs");
@@ -101,5 +104,234 @@ describe("snpa コマンドの振り分け", () => {
     const r = snpa(["reply", root]);
     assert.deepEqual([r.code, r.out], [0, "未解決の停止はありません\n"], r.err);
     assert.match(snpa(["reply"]).err, /snpa reply <runsRoot>/);
+  });
+});
+
+/*
+ * shim 経由の起動は、偽の親プロセスで再現する。NODE_OPTIONS で読み込むこのスクリプトが、本体を読み込む前に
+ * 自分を親にして、同じ引数の子を起動する。
+ *   SNPA_FAKE_SHIM=node      A の形。親子とも `node <入口> <引数>`
+ *   SNPA_FAKE_SHIM=<パス>    B の形。親は `snpa <引数>`（argv0 で作る）、子は `node <パス> <引数>`
+ *   SNPA_FAKE_SHIM_ONLY=<名> そのサブコマンドで起動されたプロセスだけを shim にする
+ */
+const FAKE_SHIM = `
+const { isMainThread } = require("node:worker_threads");
+const { SNPA_FAKE_SHIM: mode, SNPA_FAKE_SHIM_ONLY: only, ...env } = process.env;
+if (isMainThread && mode && (!only || process.argv[2] === only)) {
+  const [, first, ...rest] = process.argv;
+  const args = mode === "node" ? [first, ...rest] : [mode, require("node:path").basename(first), ...rest];
+  const r = require("node:child_process").spawnSync(process.execPath, args, { stdio: "inherit", env });
+  process.exit(r.status ?? 1);
+}
+`;
+type Form = "direct" | "A" | "B";
+const ENTRY = realpathSync(BIN);
+/** 注意が示す、代わりに使うコマンド */
+const INSTEAD = `${process.execPath} ${ENTRY} start <config.json>`;
+
+function writeFakeShim(dir: string) {
+  const path = join(dir, "fake-shim.cjs");
+  writeFileSync(path, FAKE_SHIM);
+  return path;
+}
+
+/** snpa を、直接か、偽の shim 経由で起動する。プロセスグループごと止められるようにする */
+function launch(form: Form, args: string[], env: Record<string, string> = {}) {
+  const dir = tmp();
+  const preload = writeFakeShim(dir);
+  // B の子のスクリプトは symlink。注意には、たどった先が出る
+  const link = join(dir, "image", "bin", "snpa");
+  mkdirSync(join(dir, "image", "bin"), { recursive: true });
+  symlinkSync(ENTRY, link);
+  const shim: Record<string, string> = form === "direct" ? {} : { NODE_OPTIONS: `--require ${preload}`, SNPA_FAKE_SHIM: form === "A" ? "node" : link };
+  const child = spawn(process.execPath, form === "B" ? args : [BIN, ...args], {
+    ...(form === "B" ? { argv0: join(dir, "bin", "snpa") } : {}),
+    cwd: dir,
+    detached: true,
+    env: { ...process.env, GITHUB_TOKEN: "dummy-token", ...shim, ...env },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let out = "";
+  let err = "";
+  child.stdout.on("data", (d) => (out += d));
+  child.stderr.on("data", (d) => (err += d));
+  const exited = new Promise<number | null>((r) => child.on("close", r));
+  const signal = (sig: NodeJS.Signals) => {
+    try {
+      process.kill(-child.pid!, sig);
+    } catch {
+      // もう終わっている
+    }
+  };
+  return { out: () => out, err: () => err, exited, signal };
+}
+async function finish(p: ReturnType<typeof launch>) {
+  const timer = setTimeout(() => p.signal("SIGKILL"), 60_000);
+  const code = await p.exited;
+  clearTimeout(timer);
+  return { code, out: p.out(), err: p.err() };
+}
+
+/** 点検がすべて通る設定と、issue の無い GitHub */
+async function project(over: Record<string, unknown> = {}) {
+  const dir = tmp();
+  const git = (...args: string[]) => execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const origin = join(dir, "origin.git");
+  const work = join(dir, "work");
+  git("init", "--bare", "--initial-branch=main", origin);
+  git("clone", origin, work);
+  git("-C", work, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--allow-empty", "-m", "init");
+  git("-C", work, "push", "origin", "HEAD:main");
+  let requests = 0;
+  const server = createServer((req, res) => {
+    requests++;
+    const labels = Object.values(Labels.parse({})).map((name) => ({ name }));
+    res.setHeader("Content-Type", "application/json").end(JSON.stringify(req.url === "/graphql" ? { data: { repository: { id: "x" } } } : req.url!.includes("/labels") ? labels : []));
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const cli = join(dir, "sandbox.mjs");
+  writeFileSync(cli, `console.log("OK   偽の doctor");`);
+  const path = join(dir, "config.json");
+  writeFileSync(path, JSON.stringify({
+    repo: { owner: "o", name: "r", cloneUrl: origin, apiBase: `http://127.0.0.1:${(server.address() as AddressInfo).port}` },
+    runsRoot: join(dir, "runs"),
+    sandbox: { cli: [process.execPath, cli] },
+    proposer: { command: [process.execPath, "-e", "", "--"] },
+    pollIntervalMs: 100,
+    ...over,
+  }));
+  return { dir, path, requests: () => requests, close: () => server.close() };
+}
+
+/** 点検の結果の「注意」の行 */
+const notes = (out: string) => out.split("\n").filter((l) => l.startsWith("注意 "));
+const assertShimNote = (text: string) => {
+  assert.match(text, /SIGTERM/);
+  assert.match(text, /残/);
+  assert.ok(text.includes(INSTEAD), `代わりのコマンド ${INSTEAD} が無い: ${text}`);
+};
+
+describe("shim 経由の起動", { concurrency: true }, () => {
+  for (const form of ["A", "B"] as const) {
+    it(`start --check: ${form} の形なら、注意を 1 つ足し、終了コードは 0 のまま`, async () => {
+      const p = await project();
+      try {
+        const r = await finish(launch(form, ["start", "--check", p.path]));
+        assert.equal(r.code, 0, r.out + r.err);
+        assert.equal(notes(r.out).length, 1, r.out);
+        assertShimNote(notes(r.out)[0]!);
+        assert.doesNotMatch(notes(r.out)[0]!, /sandbox\.cli/, "sandbox.cli の案内は doctor だけ");
+        assert.match(r.out, /起動する前提はそろっています（注意 1 件）/);
+      } finally {
+        p.close();
+      }
+    });
+
+    it(`start: ${form} の形なら、warn のログを 1 回だけ出して、そのまま常駐する`, async () => {
+      const p = await project();
+      const run = launch(form, ["start", p.path]);
+      try {
+        const deadline = Date.now() + 30_000;
+        // 何度かポーリングした後も、ログは 1 回だけ
+        while (p.requests() < 5) {
+          assert.ok(Date.now() < deadline, `ポーリングしない: ${run.out()}${run.err()}`);
+          await new Promise((r) => setTimeout(r, 30));
+        }
+        run.signal("SIGTERM"); // 端末の Ctrl-C と同じく、親子の両方に送る
+        await finish(run);
+        const logs = run.out().trim().split("\n").map((l) => JSON.parse(l) as { level: string; message: string });
+        const warns = logs.filter((l) => l.level === "warn");
+        assert.equal(warns.length, 1, run.out() + run.err());
+        assertShimNote(JSON.stringify(warns[0]));
+        assert.equal(logs[0]!.level, "warn", "常駐を始める前に出す");
+        assert.ok(logs.some((l) => /SIGTERM; stopping/.test(l.message)), "本体は動き続けていた");
+      } finally {
+        run.signal("SIGKILL");
+        p.close();
+      }
+    });
+
+    it(`doctor: ${form} の形なら、Node.js の注意に sandbox.cli の案内も出す`, async () => {
+      const r = await finish(launch(form, ["doctor", "--stack", "node-pnpm"]));
+      const line = r.out.split("\n").find((l) => l.includes(" Node.js: "))!;
+      assert.match(line ?? "", /^注意 /, r.out + r.err);
+      assertShimNote(line);
+      assert.match(line, /sandbox\.cli/);
+      assert.match(line, /省略/);
+    });
+  }
+
+  it("本物の node から直接起動したときは、start --check、start、doctor のどれも注意を出さない", async () => {
+    const p = await project();
+    const run = launch("direct", ["start", p.path]);
+    try {
+      const check = await finish(launch("direct", ["start", "--check", p.path]));
+      assert.equal(check.code, 0, check.out + check.err);
+      assert.deepEqual(notes(check.out), []);
+      const before = p.requests();
+      const deadline = Date.now() + 30_000;
+      while (p.requests() < before + 5) {
+        assert.ok(Date.now() < deadline, run.out() + run.err());
+        await new Promise((r) => setTimeout(r, 30));
+      }
+      run.signal("SIGTERM");
+      const r = await finish(run);
+      assert.doesNotMatch(r.out, /"level":"warn"/);
+      const doctor = await finish(launch("direct", ["doctor", "--stack", "node-pnpm"]));
+      assert.match(doctor.out, /^OK {3}Node\.js: /m, doctor.out + doctor.err);
+    } finally {
+      run.signal("SIGKILL");
+      p.close();
+    }
+  });
+
+  it("ps が使えなければ、shim 経由でも注意を出さず、点検も起動も止めない", async () => {
+    const p = await project();
+    // git と sh だけがある PATH
+    const bin = tmp();
+    for (const c of ["git", "sh"]) symlinkSync(execFileSync("/bin/sh", ["-c", `command -v ${c}`], { encoding: "utf8" }).trim(), join(bin, c));
+    const run = launch("B", ["start", p.path], { PATH: bin });
+    try {
+      const check = await finish(launch("B", ["start", "--check", p.path], { PATH: bin }));
+      assert.equal(check.code, 0, check.out + check.err);
+      assert.deepEqual(notes(check.out), []);
+      const before = p.requests();
+      const deadline = Date.now() + 30_000;
+      while (p.requests() < before + 5) {
+        assert.ok(Date.now() < deadline, run.out() + run.err());
+        await new Promise((r) => setTimeout(r, 30));
+      }
+      run.signal("SIGTERM");
+      assert.doesNotMatch((await finish(run)).out, /"level":"warn"/);
+    } finally {
+      run.signal("SIGKILL");
+      p.close();
+    }
+  });
+
+  it("start --check: sandbox.cli の node だけが shim なら、doctor の注意を表示し、終了コードは 0 のまま", async () => {
+    // doctor が通るように、Docker は偽物にする
+    const bin = tmp();
+    writeFileSync(join(bin, "docker"), `#!/bin/sh\necho "28.0.0 linux/arm64"\n`, { mode: 0o755 });
+    const p = await project({ sandbox: { cli: [process.execPath, BIN] }, defaultStack: "node-pnpm" });
+    try {
+      // start は直接起動し、そこから起動する doctor だけを shim にする
+      const r = await finish(launch("direct", ["start", "--check", p.path], {
+        NODE_OPTIONS: `--require ${writeFakeShim(p.dir)}`,
+        SNPA_FAKE_SHIM: "node",
+        SNPA_FAKE_SHIM_ONLY: "doctor",
+        PATH: `${bin}:${process.env.PATH}`,
+        CLAUDE_CODE_OAUTH_TOKEN: "dummy-oauth-token",
+      }));
+      assert.equal(r.code, 0, r.out + r.err);
+      const line = r.out.split("\n").find((l) => l.includes("注意 Node.js: "));
+      assert.ok(line, r.out);
+      assertShimNote(line);
+      assert.match(line, /sandbox\.cli/);
+      assert.match(r.out, /^注意 sandbox\.cli: /m);
+      assert.ok(!notes(r.out).some((l) => !l.startsWith("注意 sandbox.cli") && l.includes("SIGTERM")), "start 自身の注意は無い");
+    } finally {
+      p.close();
+    }
   });
 });

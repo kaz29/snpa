@@ -15,13 +15,23 @@ GITHUB_TOKEN=... snpa start <config.json>
 
 | 権限 | レベル | 使うところ |
 |---|---|---|
-| Issues | Read and write | issue とラベルの一覧、ラベルの付け外し、付いた時刻、コメント |
+| Issues | Read and write | issue とラベルの一覧、ラベルの付け外し、付いた時刻、コメント、本文と編集時刻（GraphQL） |
 | Pull requests | Read and write | Draft PR の検索と作成、本文の変更 |
 | Contents | Read-only | PR の作成。無いと 422 `not all refs are readable` で失敗する |
 | Metadata | Read-only | 自動で付く |
 
 - 2026-12-27 に、非公開リポジトリと fine-grained PAT で確認した。Issues と Pull requests だけでは PR を作れず、Contents を足すと作れた
 - clone と push は、`GITHUB_TOKEN` ではなくホストの git の認証を使う。同じ PAT を git の認証にも使うなら、Contents を Read and write にする
+
+### 状態ラベルを変える権限が無いとき
+状態ラベルの変更が、権限の不足（rate limit ではない 403。`TrackerPermissionError`）で断られたら、`snpa start` は終了コード 1 で終える（D45）。着手、回答による再開、自動再試行、終わった run の後始末のどれでも同じ。
+
+- 着手や再開では、sandbox を起動しない
+- 動いているほかの run は、SIGINT/SIGTERM を受けたときと同じ手順で終わらせる
+- 終える前に、必要な権限（Issues: Read and write）、トークンの対象に対象リポジトリが入っているかの確認、直した後の起動し直しを、エラーのログに 1 回出す
+- 権限を直して起動し直すと、途中だった着手、再開、後始末は続きから動く。受理済みの回答は失わない。停止と完了のコメントは、起動し直した後に投稿する。ただし、着手前に止まった issue（本文が空など、state が無いもの）では、ラベルだけを付け、停止のコメントは投稿しない（内容は `stops/` にある）。権限が無いままなら、sandbox を起動せずに再び終える
+- 通信の失敗、5xx、rate limit では終えず、次の tick でやり直す
+- Pull requests と Contents の不足は対象外（PR の作成で失敗する）。`--check` でも書き込みの権限は確かめない
 
 ### 起動前の点検（`--check`）
 ```bash
@@ -31,8 +41,10 @@ GITHUB_TOKEN=... snpa start --check <config.json>
 
 | 項目 | 確かめること | NG にしないもの・確かめないこと |
 |---|---|---|
+| 起動のしかた | Volta などの shim を経由していない（`packages/common/src/shim.ts`）。経由していれば、代わりに使うコマンドを示す。経由していなければ項目を出さない | 常に注意に留める。`ps` が使えないなどで見分けられなければ、何も出さない |
 | GitHub の issue | `GITHUB_TOKEN` で `labels.ready` の付いた issue の一覧を読める | 書き込みの権限（変更せずに確かめる方法が無い） |
 | GitHub の PR | `GITHUB_TOKEN` で `baseBranch` と PR の一覧を読める | 書き込みの権限。公開リポジトリは権限が無くても読めるので、不足を見つけられない |
+| issue の本文 | GraphQL でリポジトリを読める。本文を指示書にするときに使う | 読めなくても、`spec:` の行がある issue は動くので、注意に留める |
 | ラベル | `labels.*` がリポジトリにある。`labels.ready` が無い、または大文字と小文字が違えば NG（GitHub は区別しないが、オーケストレーターは区別する） | `labels.ready` 以外が無いときは注意。付けるときに GitHub が作る |
 | cloneUrl | 認証情報が埋め込まれていない。読めて、`baseBranch` がある | |
 | push | 空のコミットを新しいブランチに `git push --dry-run` できる | ブランチの保護などの規則 |
@@ -41,10 +53,11 @@ GITHUB_TOKEN=... snpa start --check <config.json>
 | proposer.command | `--check` を付けて実行すると 0 で終わる | AI の認証 |
 
 - clone と push には、`GITHUB_TOKEN` ではなく、このマシンの git の認証（credential helper や SSH）を使う。パスワードなどの入力は求めず、失敗させる（点検中も run の途中も同じ。「git の時間の上限」）
+- `snpa start` も、shim を経由していれば、常駐を始める前に同じ注意を warn のログに 1 回出し、そのまま動く。shim の PID に SIGTERM を送っても、本体には届かない
 - run は clone の中で sandbox CLI を動かすので、`sandbox.cli` の相対パスは見つからない。点検では `runsRoot` に作った一時ディレクトリで動かし、これを見つける
 
 ## Issue の書き方（人の入力）
-- 本文に `spec: <指示書のパス>` の行（`parseSpecPath`）。リポジトリ内の相対パスに限る。絶対パス、`..` でリポジトリの外に出るもの、`.git` 配下は needs-human（`isSafeSpecPath`）。読み書きの直前にも、シンボリックリンク（リンク切れを含む）経由で外を指していないかを realpath で確認する（`resolveSpecFile`）。外を指していれば提案 AI に渡さず、回答も反映しない（回答を却下する）
+- 本文に `spec: <指示書のパス>` の行（`parseSpecLine`）。無ければ、本文を指示書にする（[issue-spec.md](issue-spec.md)）。パスはリポジトリ内の相対パスに限る。絶対パス、`..` でリポジトリの外に出るもの、`.git` 配下は needs-human（`isSafeSpecPath`）。読み書きの直前にも、シンボリックリンク（リンク切れを含む）経由で外を指していないかを realpath で確認する（`resolveSpecFile`）。外を指していれば提案 AI に渡さず、回答も反映しない（回答を却下する）
 - ラベル `stack:<名前>`（無ければ `config.defaultStack`）
 - `blocked by #N`（N が open の間は着手しない。N を取得できないとき（番号の間違い、API の障害）も着手せず、次の tick で確かめ直す。`parseDependencies`）
 - 着手させるときに `ai:ready` を付ける
@@ -86,7 +99,7 @@ stateDiagram-v2
 
 `moveTo` は状態ラベルを常に 1 つに揃える（他の状態ラベルは外す）。ラベル名は `config.labels` で変更可能（既定は `ai:*`）。
 
-ラベルの更新は、先に `pendingLabel` を state に保存してから行い、反映できたら消す。失敗しても例外にせず、次の tick や再起動後に `flushLabels` でやり直す（state が無い run ではメモリ上だけに持つ）。残っている間は `dispatchReady` の対象にしない。やり直すときに `ai:ready` が付いていれば、付いた時刻を `pendingLabel.since` と比べ、後なら着手処理に任せ、以前なら `ai:ready` も外して更新する。反映するラベルが `ai:running` / `ai:blocked` なら、時刻によらず `ai:ready` も外す。
+ラベルの更新は、先に `pendingLabel` を state に保存してから行い、反映できたら消す。失敗しても例外にせず（権限の不足なら終了する。「状態ラベルを変える権限が無いとき」）、次の tick や再起動後に `flushLabels` でやり直す（state が無い run ではメモリ上だけに持つ）。残っている間は `dispatchReady` の対象にしない。やり直すときに `ai:ready` が付いていれば、付いた時刻を `pendingLabel.since` と比べ、後なら着手処理に任せ、以前なら `ai:ready` も外して更新する。反映するラベルが `ai:running` / `ai:blocked` なら、時刻によらず `ai:ready` も外す。
 
 ### 停止の記録（recordStop）
 人の対応が要るときは、種類によらず次の順に行う。仕様は [human-loop.md](human-loop.md)「停止の記録」。
@@ -111,6 +124,7 @@ stateDiagram-v2
 | `needsClean` | 起動した後、まだ片付けていない。issue が閉じて `clean` が成功したら `false` に戻す |
 | `pendingLabel` | issue にまだ反映できていない状態ラベル。`label: null` は「すべて外す」 |
 | `pendingComment` | issue にまだ投稿できていない完了のコメント |
+| `issueSpec` | 指示書としてコミットした issue の本文（[issue-spec.md](issue-spec.md)）。`spec:` の行で指定した run には無い |
 | `issueTitle` | 着手したときの issue の題名（下記「issue の書き換え」） |
 | `branch`, `baseSha`, `specPath`, `stack`, `issueId`, `issueNumber` | |
 
@@ -121,10 +135,11 @@ issue の作者は、いつでも題名と本文を書き換えられる。起�
 |---|---|---|
 | 題名（AI への入力、コミット、PR に入る） | 着手（`issueTitle`） | 再試行、再起動後の復旧、回答後の再開には影響しない |
 | `spec:` のパスとスタック | 着手（`specPath`、`stack`） | 同上 |
+| 指示書にする本文（`spec:` の行が無いとき） | `ai:ready` を付けたとき。着手のときにコミットする | 付けてから着手するまでに編集されていたら、着手せずに止める。着手の後は同上 |
 | `blocked by #N` | 着手 | 見ない |
 
 - 着手し直すのは、人が `ai:ready` を付け直したときだけ。そのときは、すべて読み直す
-- `ai:ready` を付けてから着手するまでの書き換えは、そのまま使われる。空きが無ければ、待つ時間は長くなる。**`ai:ready` を付ける人が、内容に責任を持つ**。`spec:` で指せるのはリポジトリ内のファイルだけなので、issue だけでは指示書の中身を変えられない
+- 指示書にする本文を除き、`ai:ready` を付けてから着手するまでの書き換えは、そのまま使われる。空きが無ければ、待つ時間は長くなる。**`ai:ready` を付ける人が、内容に責任を持つ**。`spec:` で指せるのはリポジトリ内のファイルだけなので、書き換えても、リポジトリに無い指示は渡せない
 - run を起こせるのは、`ai:ready` を付けられる人。GitHub では、リポジトリの triage 以上の権限が要る。issue テンプレートの `labels` に `ai:ready` を書くと、権限の無い人の issue にも付くので、書いてはいけない
 
 ### `state.json` を読めないとき
@@ -141,10 +156,10 @@ JSON の破損・スキーマ不一致・読み取り失敗は「state なし」
 
 ## 着手（dispatchReady）
 1. `running` / 再試行待ちにある run、`ai:blocked` 併記の issue は除外。GitHub の一覧は反映が数秒遅れるので（実測で 3〜6 秒）、`getIssue` で取り直し、閉じているか `ai:ready` がもう無ければ着手しない。取得に失敗した issue は次の tick でやり直す
-2. 事前点検（規則だけ。下記「事前点検の範囲」）: spec 行・stack が無い、または spec パスが不正（上記）なら `needs_human` の停止。`blocked by #N` が open か、取得できなければスキップ（ラベルは ready のまま。ほかの issue の着手は続ける）
+2. 事前点検（規則だけ。下記「事前点検の範囲」）: stack が無い、`spec:` の行かパスが不正（上記）、`spec:` の行が無く本文も空、のどれかなら `needs_human` の停止。`blocked by #N` が open か、取得できなければスキップ（ラベルは ready のまま。ほかの issue の着手は続ける）。本文を指示書にするなら、続けて `ai:ready` の後に編集されていないかを確かめる
 3. `GitOps.prepareWorkspace`: clone → fetch → 作業ブランチをリモートから再利用 or base から作って push
-4. 既存 state があれば（= 人が付け直した。読めない場合は 3 の前に needs-human）`syncBranch` で人の push を取り込み、`retries`・`round`・`loopStart` を 0 に戻して **resume**。無ければ `branch_created` を記録して **new**。未解決の停止があれば `restarted` で閉じる
-5. `prepareRun` で state を用意し、1 回で保存する。続けて `launch` がラベルを `ai:running` にし、`RunRequest` を組み立てて `ProcessRunner.start`。ラベルの更新に失敗しても起動する
+4. 既存 state があれば（= 人が付け直した。読めない場合は 3 の前に needs-human）`syncBranch` で人の push を取り込み、`retries`・`round`・`loopStart` を 0 に戻して **resume**。無ければ `branch_created` を記録して **new**。本文を指示書にするなら、ここでコミットして push する。未解決の停止があれば `restarted` で閉じる
+5. `prepareRun` で state を用意し、1 回で保存する。続けて `launch` がラベルを `ai:running` にし、`RunRequest` を組み立てて `ProcessRunner.start`。ラベルの更新に失敗しても起動する。ただし、権限の不足で断られたら起動せず、`snpa start` を終える（「状態ラベルを変える権限が無いとき」）
 
 ### 事前点検の範囲
 着手前は、issue の本文とラベルだけで分かることを規則で点検する。指示書の内容の不足や不明点は、sandbox の `spec_analysis` がコードと照らして見つける。着手前の AI による点検は作らない（D35）。
@@ -152,7 +167,7 @@ JSON の破損・スキーマ不一致・読み取り失敗は「state なし」
 ```mermaid
 flowchart LR
   R(["ai:ready"]) --> P{"事前点検<br/>（規則）"}
-  P -- "spec 行・stack が無い<br/>spec パスが不正" --> H(["needs_human の停止"])
+  P -- "stack が無い<br/>spec の行かパスが不正<br/>本文が空" --> H(["needs_human の停止"])
   P -- "依存する issue が open<br/>または取得できない" --> W(["着手せずに待つ"])
   P -- OK --> S["sandbox を起動<br/>コンテナの準備、既存のテストの確認"]
   S --> A{"spec_analysis<br/>（AI）"}
@@ -162,7 +177,7 @@ flowchart LR
 
 | 例 | 見つけるところ |
 |---|---|
-| 本文に `spec:` の行が無い | 事前点検 |
+| 本文が空、または `spec:` の後が空 | 事前点検 |
 | `spec: ../other/spec.md` | 事前点検 |
 | `spec:` のファイルがリポジトリに無い、空 | sandbox の起動直後（`SPEC_INVALID`） |
 | 「大きいファイルは拒否する」とあるが、上限が書かれていない | `spec_analysis` |
@@ -182,7 +197,7 @@ flowchart LR
 再試行可否: 無応答なら常に可。それ以外は common の `isRetryable`（終了コードが 30 でなく、`status.error.retryable` が `false` でなければ可。不明なら可）。
 
 ### 完了を伝えられなかったとき
-`done`・`pendingLabel`・`pendingComment` を 1 回で保存してから、ラベルの更新とコメントの投稿を行い、できたものから消す。片方が失敗してももう片方は行い、残ったほうを次の tick や再起動後にやり直す。投稿の直後、`pendingComment` を消す前に落ちると同じコメントが 2 件になるが、伝わらないよりよいので許容する。停止のコメントはやり直さない（内容は `stops/` にある）。
+`done`・`pendingLabel`・`pendingComment` を 1 回で保存してから、ラベルの更新とコメントの投稿を行い、できたものから消す。片方が失敗してももう片方は行い、残ったほうを次の tick や再起動後にやり直す。投稿の直後、`pendingComment` を消す前に落ちると同じコメントが 2 件になるが、伝わらないよりよいので許容する。停止のコメントはやり直さない（内容は `stops/` にある）。ただし、ラベルを変える権限が無くて終了するときは `pendingComment` に残し、起動し直した後に投稿する。
 
 ### 再試行の起動に失敗したとき（startDueRetries）
 issue の取得、`syncBranch`、起動（`launch`）のどれかに失敗したら、これも 1 回の再試行として `retries` に数え、同じバックオフで `retry_wait` に戻す。`retries` が `maxRetries` に達していれば `needs_human` の停止にする。`recover()` で拾った run と、着手時・回答の適用後の起動も同じ。1 件の失敗で他の run の処理は止めない。
@@ -266,7 +281,7 @@ flowchart TD
 | 承認待ちのまま issue を閉じて 14 日たった | 停止を `issue_closed` で閉じ、`ai:blocked` を外してから消す |
 | `abort` した、または PR のレビュー待ち（issue は open） | 残す |
 | 閉じて 10 日で開き直し、また閉じた | 閉じ直した時刻から 14 日残す |
-| `spec:` 行が無くて着手前に止まった（`state.json` が無い） | 閉じて 14 日たったら消す |
+| `spec:` の行の誤りなどで着手前に止まった（`state.json` が無い） | 閉じて 14 日たったら消す |
 
 - 閉じた時刻は GitHub の `closed_at` を使う。取得できなければ消さない
 - 開いている issue は、今閉じても保持期間の分は残る。それまでは確かめ直さず、API の呼び出しを増やさない（再起動すると 1 回ずつ確かめ直す）

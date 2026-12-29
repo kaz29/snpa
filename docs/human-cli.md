@@ -1,4 +1,4 @@
-# 人用コマンド（`run --spec` / `status` / `doctor`）
+# 人用コマンド（`run --spec` / `run --issue` / `status` / `doctor`）
 
 オーケストレーターを使わず、人が手元から 1 つの指示書を実装させるためのコマンドの設計（#19）。準備は `packages/sandbox/src/prepare.ts`。
 フローそのものは [impl-loop.md](impl-loop.md) と [finalize.md](finalize.md)、契約は [contract.md](contract.md)。
@@ -22,7 +22,8 @@ snpa run --spec docs/spec/paging.md --stack node-pnpm
 
 | 引数 | 既定 | 意味 |
 |---|---|---|
-| `--spec <path>` | 必須 | 指示書。今いる場所からのパス。git リポジトリの中にあること。未コミットでもよい |
+| `--issue <番号>` | `--spec` とどちらか | issue の本文を指示書にする（下記「issue の本文から動かす」）。対象リポジトリの clone の中で実行する |
+| `--spec <path>` | `--issue` とどちらか | 指示書。今いる場所からのパス。git リポジトリの中にあること。未コミットでもよい |
 | `--stack <name>` | 必須 | スタック名 |
 | `--stacks-dir <dir>` | `~/.snpa/stacks` | 利用者のスタックの置き場。同梱のスタックは常に使える（[cli-spec.md](cli-spec.md)「置き場所」） |
 | `--max-loops <N>` | 5 | 1〜50。オーケストレーターの既定と同じ |
@@ -33,6 +34,23 @@ snpa run --spec docs/spec/paging.md --stack node-pnpm
 | `--runs-root <dir>` | `~/.snpa/runs` | run の置き場所 |
 
 `--request` とは同時に使えない。
+
+### issue の本文から動かす
+```bash
+snpa run --issue 12 --stack node-pnpm
+```
+本文を `docs/specs/issue-12.md` として専用の clone にコミットし、その後は `--spec` と同じように動く（#154）。本文の整形は、オーケストレーターと同じ（[issue-spec.md](issue-spec.md)）。以下で「指示書を直す」とあるところは、issue の本文を直す。
+
+| もの | 値 |
+|---|---|
+| runId とブランチ | `run-issue-12`、`ai/run-issue-12`。`--name` で変えられる。オーケストレーターの `issue-12` とは重ならない |
+| 題名 | issue の題名。コミットと PR に `(#12)` と `Closes #12` が入る |
+| 取得するリポジトリ | PR を作るのと同じリポジトリ（`origin` か `--github`） |
+
+- **`ai:ready` も、本文がいつ編集されたかも見ない**。実行した人が、内容に責任を持つ
+- 本文に `spec: <パス>` の行があれば、止めて `--spec` を案内する。手元のファイルとリモートのファイルのどちらを使うかを、勝手に決めないため
+- PR の番号、閉じた issue、空の本文なら止める
+- 質問への回答も本文に書く。オーケストレーターのように「確定事項」を追記することはない
 
 ## 流れ
 
@@ -211,14 +229,17 @@ run が始まった後は契約のまま（0 / 10 / 20 / 30 / 40 / 130）。始�
 
 **本物では未確認**: `loop_exceeded` と失敗からの続き、人が push した変更の取り込み、`--github` と `--github-api`、`setup` のあるスタック（いずれも、偽の Claude や、フローを差し替えたテストでは確認済み）。
 
+`run --issue` は、2026-12-28 に本物の GitHub と Claude で 1 件通した（[issue-spec.md](issue-spec.md)「確かめたこと」）。質問で止まった後の続きは、本物では未確認。
+
 ## 始まる前のエラー
 
 | エラー | 終了コード | 意味 |
 |---|---|---|
 | `SPEC_INVALID` / `STACK_INVALID` / `NAME_INVALID` | 30 | 引数のファイルや名前が使えない |
+| `ISSUE_INVALID` / `REPO_NOT_FOUND` | 30 | issue を指示書にできない、読む権限が無い、または clone の中で実行していない |
 | `AUTH_MISSING` / `GITHUB_NOT_CONFIGURED` / `GIT_IDENT_MISSING` | 30 | 認証情報や、GitHub のリポジトリ、コミットする人の名前が決まらない |
 | `ORIGIN_MISSING` / `CREDENTIAL_IN_CLONE` / `BASE_MISSING` | 30 | `origin` か、起点のブランチが使えない |
 | `BRANCH_EXISTS` / `RUN_MISMATCH` / `RUN_ACTIVE` | 30 | 別の run と重なる、または実行中 |
 | `BRANCH_MISMATCH` / `BRANCH_DIVERGED` / `SPEC_CONFLICT` | 30 | 作業ブランチの状態を人が確かめる必要がある |
 | `REPO_UNSUPPORTED` / `REQUEST_INVALID` | 30 | 扱えないリポジトリ、または前回の記録が壊れている |
-| `CLONE_FAILED` / `FETCH_FAILED` | 10 | 通信などで取得できない |
+| `CLONE_FAILED` / `FETCH_FAILED` / `ISSUE_FETCH_FAILED` | 10 | 通信などで取得できない |

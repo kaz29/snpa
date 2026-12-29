@@ -1,9 +1,10 @@
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
+import { launchedByShim, shimNote } from "@snpa/common";
 import { z } from "zod";
 import { CommandProposer } from "./adapters/command-proposer.js";
 import { GitHubTracker } from "./adapters/github.js";
-import { diagnose, formatChecks } from "./check.js";
+import { diagnose, formatChecks, type Check } from "./check.js";
 import { Config } from "./orchestrator/config.js";
 import { GitOps } from "./orchestrator/git.js";
 import { Orchestrator } from "./orchestrator/orchestrator.js";
@@ -63,8 +64,11 @@ export async function start(argv: string[], { self }: { self?: string[] } = {}):
     return 2;
   }
   const config = parsed.data;
+  // 代わりのコマンドを示せるのは、snpa コマンドから呼ばれたときだけ
+  const note = self && launchedByShim() ? shimNote(self[1]!) : undefined;
   if (check) {
-    const checks = await diagnose({ config, token });
+    const shim: Check[] = note ? [{ level: "warn", name: "起動のしかた", detail: note }] : [];
+    const checks = [...shim, ...(await diagnose({ config, token }))];
     console.log(formatChecks(checks));
     return checks.some((c) => c.level === "ng") ? 1 : 0;
   }
@@ -79,6 +83,7 @@ export async function start(argv: string[], { self }: { self?: string[] } = {}):
 
   const log: Logger = (level, message, meta) =>
     console.log(JSON.stringify({ ts: new Date().toISOString(), level, message, ...meta }));
+  if (note) log("warn", note);
 
   const orchestrator = new Orchestrator({
     config,
@@ -87,6 +92,7 @@ export async function start(argv: string[], { self }: { self?: string[] } = {}):
     git: new GitOps(config.git),
     runner: new ProcessRunner({ ...config.sandbox, git: config.git }),
     log,
+    onPermissionDenied: () => void stop(1),
   });
 
   try {
@@ -114,15 +120,19 @@ export async function start(argv: string[], { self }: { self?: string[] } = {}):
   };
   let finish = (_code: number) => {};
   const stopped = new Promise<number>((resolve) => (finish = resolve));
-  const stop = async (sig: string) => {
+  const stop = async (code: number) => {
     if (stopping) return; // sandbox の終了待ち。killGraceMs を過ぎれば SIGKILL されるので、必ず終わる
     stopping = true;
-    log("info", `received ${sig}; stopping children`);
     // 処理中の tick は 3 秒だけ待つ（途中で終わっても、次の起動で続きから処理する）
     await Promise.all([orchestrator.shutdown(), Promise.race([ticking, new Promise((r) => setTimeout(r, 3_000))])]);
-    finish(0);
+    finish(code);
   };
-  for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => void stop(sig));
+  for (const sig of ["SIGINT", "SIGTERM"] as const) {
+    process.on(sig, () => {
+      if (!stopping) log("info", `received ${sig}; stopping children`);
+      void stop(0);
+    });
+  }
   void loop();
   return stopped;
 }

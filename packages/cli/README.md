@@ -18,6 +18,8 @@ GitHub Issues を起点に、Docker サンドボックスの中の Claude に実
 | Pull requests | Read and write |
 | Contents | Read-only（同じ PAT を git の push にも使うなら Read and write） |
 
+issue のラベルを変える権限が無いと、`snpa start` は終了コード 1 で終わる。権限と、トークンの対象にリポジトリが入っているかを確かめて、起動し直す。
+
 ## インストール
 ```bash
 npm install -g @snpa/cli
@@ -44,6 +46,12 @@ snpa run --spec docs/spec/paging.md --stack node-pnpm
 
 もう一度実行すると、続きから動く。質問で止まったときは、指示書を直して実行し直す。
 
+小さな変更なら、指示書のファイルの代わりに、issue の本文を使える。
+
+```bash
+snpa run --issue 12 --stack node-pnpm
+```
+
 ## GitHub Issues から動かす
 `config.json` を作る。
 
@@ -61,7 +69,9 @@ snpa start --check config.json   # 起動せずに、設定と前提を点検す
 snpa start config.json
 ```
 
-issue の本文に `spec: <指示書のパス>` の行を書き、`ai:ready` ラベルを付けると着手する。
+issue の本文に指示を書き、`ai:ready` ラベルを付けると着手する。本文は、指示書 `docs/specs/issue-<番号>.md` として PR に入る。`ai:ready` の後に本文を直したら、付け直す。
+
+リポジトリにある指示書を使うなら、本文に `spec: <指示書のパス>` の行を書く。
 
 ### 止まった run に回答する
 質問や失敗で止まると、issue に `ai:blocked` などのラベルが付く。`snpa start` を動かしているマシンで回答する。`./runs` は、設定の `runsRoot` と同じ場所。
@@ -82,7 +92,7 @@ issue から `ai:running` を外すか、`ai:needs-human` を付ける。1 分�
 `snpa report ./runs` で、run の結果、時間、止まった理由などを集計する。指示書や質問などの文章は出ない。
 
 ### 常駐させる
-`snpa doctor` が示す `node` と CLI の絶対パスで起動する（Volta などの shim を挟むと、終了の合図が届かない）。更新は、止めてから行う。
+`snpa doctor` が示す `node` と CLI の絶対パスで起動する（Volta などの shim を挟むと、終了の合図が届かない）。shim 経由なら、`snpa start --check` でも注意が出る。更新は、止めてから行う。
 
 ## 詳しい説明
 [設計ドキュメント](https://github.com/kaz29/snpa/tree/main/docs)（スタックの定義、設定項目、残るリスクなど）

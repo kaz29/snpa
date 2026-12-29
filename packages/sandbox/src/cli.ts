@@ -16,6 +16,8 @@ import { formatEvent, formatReport, loadReport, nextSteps, shellQuote } from "./
 export const USAGE = `usage:
   snpa run --spec <path> --stack <name>
                                       指示書を実装し、Draft PR を作る。もう一度実行すると、続きから動く
+  snpa run --issue <番号> --stack <name>
+                                      issue の本文を指示書にして実装する。対象リポジトリの clone の中で実行する
   snpa run --request <request.json>   オーケストレーターからの依頼を実行する
   snpa status <dir>                   run の状態を表示する（outputDir か、その親を指定する）
   snpa stacks list                    スタック定義の一覧を表示する
@@ -27,10 +29,10 @@ export const USAGE = `usage:
 options:
   --stacks-dir <dir>   利用者のスタック定義の置き場（既定: ~/.snpa/stacks）。同梱のスタックは常に使え、同名なら利用者のものを使う
 
-run --spec の options:
+run --spec と run --issue の options:
   --max-loops <N>         実装とレビューを繰り返す上限（1〜50。既定: 5）
   --base <branch>         起点と、PR の宛先（既定: origin の既定のブランチ）
-  --name <name>           run の名前。同じ指示書で、最初からやり直すときに使う
+  --name <name>           run の名前。同じ指示書や issue で、最初からやり直すときに使う
   --github <owner/repo>   PR を作るリポジトリ（既定: origin の URL から読む。github.com だけ）
   --github-api <url>      GitHub Enterprise Server の API の URL
   --runs-root <dir>       clone と結果の置き場所（既定: ~/.snpa/runs）`;
@@ -43,7 +45,7 @@ export const COMMANDS = ["run", "status", "stacks", "clean", "doctor"];
 const DEFAULT_MAX_LOOPS = 5;
 const text = { type: "string" } as const;
 const OPTIONS = {
-  request: text, "stacks-dir": text, "output-dir": text, stack: text, spec: text, "max-loops": text, base: text, name: text,
+  request: text, "stacks-dir": text, "output-dir": text, stack: text, spec: text, issue: text, "max-loops": text, base: text, name: text,
   github: text, "github-api": text, "runs-root": text, help: { type: "boolean", short: "h" },
 } as const;
 type Values = ReturnType<typeof parseArgs<{ options: typeof OPTIONS }>>["values"];
@@ -89,12 +91,14 @@ export async function main(argv: string[], opts: Partial<RunOptions> = {}): Prom
       return stacksCommand(args, stacksDir, print, fail);
     case "run":
       if (values.request && accepts(0, "request", "stacks-dir")) return withSignals((signal) => runRequest(values.request!, stacksDir, { signal, ...opts, redact }, fail));
-      if (values.spec && values.stack && accepts(0, "spec", "stack", "stacks-dir", "max-loops", "base", "name", "github", "github-api", "runs-root")) {
+      if ((values.spec || values.issue) && values.stack && accepts(0, values.issue ? "issue" : "spec", "stack", "stacks-dir", "max-loops", "base", "name", "github", "github-api", "runs-root")) {
         const maxLoops = Number(values["max-loops"] ?? DEFAULT_MAX_LOOPS);
         if (!Number.isInteger(maxLoops) || maxLoops < 1 || maxLoops > 50) return fail(`--max-loops は 1〜50 の整数にしてください: ${values["max-loops"]}`);
-        const { spec, stack, base, name, github } = values;
+        const { spec, issue, stack, base, name, github } = values;
+        if (issue && !(/^[1-9]\d*$/.test(issue) && Number.isSafeInteger(Number(issue)))) return fail(`--issue には、issue の番号を指定してください（例: --issue 12）: ${issue}`);
+        const source = issue ? { issue: Number(issue) } : { spec: spec! };
         const runsRoot = values["runs-root"] ?? join(homedir(), ".snpa", "runs");
-        return withSignals((signal) => runSpec({ spec: spec!, stack: stack!, stacksDir, maxLoops, base, name, github, githubApi: values["github-api"], runsRoot, signal }, { ...opts, redact }, print, fail));
+        return withSignals((signal) => runSpec({ source, stack: stack!, stacksDir, maxLoops, base, name, github, githubApi: values["github-api"], runsRoot, signal }, { ...opts, redact }, print, fail));
       }
       return fail(USAGE);
     default:
@@ -143,7 +147,7 @@ async function execute(req: RunRequest, opts: RunOptions & { redact: Redact }): 
   }
 }
 
-/** 人が指示書から直接動かす（docs/human-cli.md）。準備の後は、run --request と同じ処理を通る。 */
+/** 人が指示書や issue から直接動かす（docs/human-cli.md）。準備の後は、run --request と同じ処理を通る。 */
 async function runSpec(o: SpecRunOptions, opts: RunOverrides, print: (m: string) => void, fail: (m: string) => number): Promise<number> {
   let prepared: Prepared;
   try {
@@ -183,7 +187,7 @@ async function runSpec(o: SpecRunOptions, opts: RunOverrides, print: (m: string)
   });
   try {
     const report = loadReport(outputDir);
-    print(`\n${formatReport(report)}\n\n${nextSteps(report.status, { specPath, outputDir })}`);
+    print(`\n${formatReport(report)}\n\n${nextSteps(report.status, { specPath, outputDir, issueId: req.issue.id })}`);
   } catch (e) {
     fail(`結果を表示できません: ${(e as Error).message}`);
   }

@@ -16,7 +16,8 @@
 - `src/redact.ts`: 秘密情報の除去
 - `src/stack.ts`: スタック定義のスキーマと読み込み（`stacks list` / `stacks validate` / `stacks show`）。同梱のスタックは、配布物では `snpa.mjs` の隣の `stacks/`、リポジトリの中では直下の `stacks/`
 - `src/doctor.ts`: 前提の点検
-- `src/prepare.ts`: `run --spec` の準備（前提の確認、専用の clone、指示書のコミット、`request.json`）
+- `src/issue.ts`: `run --issue` の指示書を、issue の本文から用意する
+- `src/prepare.ts`: `run --spec` と `run --issue` の準備（前提の確認、専用の clone、指示書のコミット、`request.json`）
 - `src/status.ts`: `status.json` と実行中のイベントの人向けの表示と、実行中かどうかの判定
 - `src/container-flow.ts`: コンテナを用意してフローを実行し、最後に消す
 - `src/spec-analysis.ts`: 仕様分析のプロンプト、結果の形、指示書の読み込み。`src/claude.ts`: コンテナ内の Claude の起動と、失敗の分類
@@ -28,13 +29,14 @@
 
 人が使う `snpa` コマンドは `packages/cli` にあり（`npm install -g @snpa/cli` で入る）、この CLI とオーケストレーター（`snpa start` / `reply` / `propose`）を束ねる（D41）。下のコマンドは、引数をそのまま `src/cli.ts` の `main` に渡す。
 
-オーケストレーターの `sandbox.cli` は、`snpa start` で起動するなら書かなくてよい。動いている `snpa` 自身を、`node` の実体と絶対パスで起動する。別の CLI を使うときは絶対パスで書く。Volta の shim の `node` を挟むと SIGTERM が届かず、CLI が残る。`node` と CLI の絶対パスは `snpa doctor` で分かる。
+オーケストレーターの `sandbox.cli` は、`snpa start` で起動するなら書かなくてよい。動いている `snpa` 自身を、`node` の実体と絶対パスで起動する。別の CLI を使うときは絶対パスで書く。Volta の shim の `node` を挟むと SIGTERM が届かず、CLI が残る。`node` と CLI の絶対パスは `snpa doctor` で分かる。`snpa start` 自身を shim 経由で起動したときも同じで、`snpa start --check` と起動時のログが、代わりに使うコマンドを示す。
 
 ## コマンド
 
 | コマンド | 用途 |
 |---|---|
 | `run --request <request.json>` | オーケストレーター用。`RunRequest` を検証して実行 |
+| `run --issue <番号> --stack <name> [--max-loops N]` | 人用（実装済み）。issue の本文を指示書にする。ほかは `run --spec` と同じ |
 | `run --spec <path> --stack <name> [--max-loops N]` | 人用（実装済み）。専用の clone を用意し、内部で request を組み立てて、`run --request` と同じ処理を通る。もう一度実行すると続きから動く。ほかの引数と動きは [human-cli.md](human-cli.md) |
 | `status <dir>` | run の状態を人向けに表示する（実装済み）。`outputDir` か、その親を指定する。読めれば run の状態によらず 0、読めなければ 30。[human-cli.md](human-cli.md)「表示」 |
 | `stacks list` / `stacks validate [name]` | スタック定義の一覧・検証（実装済み）。利用者のものと同梱のものを、出所を付けて表示する。`--stacks-dir <dir>` で利用者の置き場を変えられる（`run` と `doctor` も同じ）。[置き場所](#置き場所) |

@@ -94,6 +94,8 @@ packages/
   common/
     src/schema.ts            契約（zod）とヘルパ
     src/io.ts                readStatus / writeStatusAtomic / JsonlEventWriter
+    src/shim.ts              Volta などの shim 経由で起動されたかを見分ける（`snpa start` と `snpa doctor` で使う）
+    src/issue-spec.ts        issue の本文を指示書にする整形と、`spec:` の行の読み取り（[issue-spec.md](issue-spec.md)）
     src/terminal.ts          端末に出す文から制御文字を取り除く（sandbox の表示と `snpa reply` で使う）
     jsonschema/              生成された JSON Schema（他言語実装向け）
     fixtures/                契約のサンプル（テストで検証）

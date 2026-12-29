@@ -1,5 +1,5 @@
 import type { Blocker } from "@snpa/common";
-import type { BlockerProposal, Comment, Issue, Proposer, Tracker } from "../src/orchestrator/ports.js";
+import { TrackerPermissionError, type BlockerProposal, type Comment, type Issue, type Proposer, type Tracker } from "../src/orchestrator/ports.js";
 
 /** インメモリのトラッカー。ラベル付与者は actorOf で指定する。 */
 export class FakeTracker implements Tracker {
@@ -22,6 +22,17 @@ export class FakeTracker implements Tracker {
     if (left <= 0) return;
     this.failures.set(method, left - 1);
     throw new Error(`${method} failed`);
+  }
+
+  /** ラベルの変更を、権限の不足で断る条件。null なら断らない。一時的な失敗は failNext で再現する */
+  private denied: ((change: { add?: string[]; remove?: string[] }) => boolean) | null = null;
+  /** 以後、when に当てはまるラベルの変更を、権限の不足で断る（トークンに書き込み権限が無い想定） */
+  denyLabels(when: (change: { add?: string[]; remove?: string[] }) => boolean = () => true) {
+    this.denied = when;
+  }
+  /** 権限を直した想定 */
+  allowLabels() {
+    this.denied = null;
   }
 
   add(partial: Partial<Issue> & { number: number }): Issue {
@@ -79,6 +90,7 @@ export class FakeTracker implements Tracker {
   }
   async setLabels(id: string, change: { add?: string[]; remove?: string[] }) {
     this.maybeFail("setLabels");
+    if (this.denied?.(change)) throw new TrackerPermissionError("Resource not accessible by personal access token");
     const i = this.issues.get(id)!;
     i.labels = i.labels.filter((l) => !(change.remove ?? []).includes(l));
     for (const l of change.add ?? [])

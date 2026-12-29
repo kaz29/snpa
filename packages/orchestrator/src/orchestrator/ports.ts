@@ -28,6 +28,9 @@ export interface IssueBody {
   labeledAt: string | null;
 }
 
+/** トークンの権限が足りず、操作を断られた（rate limit は含まない）。時間をおいても直らない */
+export class TrackerPermissionError extends Error {}
+
 /** 課題トラッカー（GitHub Issues など）。差し替え可能にするための最小インターフェース。 */
 export interface Tracker {
   listByLabel(label: string): Promise<Issue[]>;

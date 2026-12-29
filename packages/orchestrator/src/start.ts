@@ -92,6 +92,7 @@ export async function start(argv: string[], { self }: { self?: string[] } = {}):
     git: new GitOps(config.git),
     runner: new ProcessRunner({ ...config.sandbox, git: config.git }),
     log,
+    onPermissionDenied: () => void stop(1),
   });
 
   try {
@@ -119,15 +120,19 @@ export async function start(argv: string[], { self }: { self?: string[] } = {}):
   };
   let finish = (_code: number) => {};
   const stopped = new Promise<number>((resolve) => (finish = resolve));
-  const stop = async (sig: string) => {
+  const stop = async (code: number) => {
     if (stopping) return; // sandbox の終了待ち。killGraceMs を過ぎれば SIGKILL されるので、必ず終わる
     stopping = true;
-    log("info", `received ${sig}; stopping children`);
     // 処理中の tick は 3 秒だけ待つ（途中で終わっても、次の起動で続きから処理する）
     await Promise.all([orchestrator.shutdown(), Promise.race([ticking, new Promise((r) => setTimeout(r, 3_000))])]);
-    finish(0);
+    finish(code);
   };
-  for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => void stop(sig));
+  for (const sig of ["SIGINT", "SIGTERM"] as const) {
+    process.on(sig, () => {
+      if (!stopping) log("info", `received ${sig}; stopping children`);
+      void stop(0);
+    });
+  }
   void loop();
   return stopped;
 }

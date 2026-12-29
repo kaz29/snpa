@@ -42,6 +42,7 @@ node packages/cli/bin/snpa.mjs --help   # snpa をビルドせずに動かす
 |---|---|
 | コード | `pnpm typecheck` と、変更に関係するテスト |
 | 契約（`packages/common/src/schema.ts`） | 上に加えて `pnpm gen:jsonschema`。[docs/contract.md](docs/contract.md) も直す |
+| workflow の `uses:`（`.github/workflows`） | `gh actions-lock`（`gh extension install github/gh-actions-lock` で入れる）。`actions.lock` は手で直さない |
 | 文書だけ | なし |
 
 CI で落ちたら、落ちたテストだけを手元で流して原因を調べる。

@@ -1,0 +1,41 @@
+# 依存を毎週更新する PR を作る。選んだ理由は docs/decisions.md の D50。
+# 脆弱性の修正（security updates）はリポジトリの設定で有効にしてあり、schedule と cooldown に関係なく届く
+version: 2
+updates:
+  - package-ecosystem: npm # pnpm もこの名前で扱う
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Tokyo
+    # 乗っ取られた版は数日で見つかることが多いので、公開の直後には取り込まない
+    cooldown:
+      default-days: 7
+    # 範囲に収まる更新は pnpm-lock.yaml だけを変える。配布物の dependencies を変えると、版を上げる必要が出る
+    versioning-strategy: increase-if-necessary
+    commit-message:
+      prefix: chore
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+    ignore:
+      # 型は、対応する最も古い Node.js（engines の 22）に合わせる
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+
+  # .github/workflows/actions.lock も、同じ PR で更新される
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Tokyo
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: ci
+    groups:
+      actions:
+        patterns: ["*"]

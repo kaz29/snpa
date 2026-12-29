@@ -50,7 +50,8 @@ const COMMANDS: Record<string, Command> = {
   },
   clean: { about: "run のコンテナと専用 volume を消す", options: { "--output-dir": ["dirs", "run の出力先"] } },
   doctor: { about: "Docker や認証などの前提を点検する", options: { "--stack": ["stack", "スタック"], "--stacks-dir": stacksDir } },
-  start: { about: "常駐して、issue ごとに run を動かす", args: ["files"], options: { "--check": ["flag", "起動せずに前提を点検する"] } },
+  init: { about: "start の設定を作る", options: { "--file": ["files", "作る場所"], "--stack": ["stack", "defaultStack に書くスタック"] } },
+  start: { about: "常駐して、issue ごとに run を動かす", args: ["files"], options: { "--check": ["flag", "起動せずに前提を点検する"], "--file": ["files", "設定"] } },
   reply: {
     about: "止まった run の質問を表示し、回答する",
     args: ["dirs", "run", { resume: "再開する", abort: "中止する" }],
@@ -100,8 +101,8 @@ function candidates(words: string[]): Candidate[] {
     if (pending) {
       given.set(pending, word);
       pending = undefined;
-    } else if (word.startsWith("--")) {
-      const [name, value] = word.split(/=(.*)/s) as [string, string?];
+    } else if (word.startsWith("--") || word === "-f") {
+      const [name, value] = (word === "-f" ? ["--file"] : word.split(/=(.*)/s)) as [string, string?];
       given.set(name, value ?? "");
       if (value === undefined && TAKES_VALUE.has(name)) pending = name;
     } else positionals.push(word);
@@ -121,7 +122,9 @@ function candidates(words: string[]): Candidate[] {
   };
   if (pending) return values(command.options?.[pending]?.[0] ?? "any");
 
-  const arg = name === "stacks" && args[0] === "list" ? undefined : command.args?.[args.length];
+  // stacks list は名前を取らない。start は、--file があれば設定を位置引数で取らない
+  const none = (name === "stacks" && args[0] === "list") || (name === "start" && given.has("--file"));
+  const arg = none ? undefined : command.args?.[args.length];
   if (arg && !current.startsWith("-")) return values(arg);
   return Object.entries(command.options ?? {}).flatMap(([option, [, about]]): Candidate[] => (given.has(option) && !REPEATABLE.includes(option) ? [] : [[option, about]]));
 }

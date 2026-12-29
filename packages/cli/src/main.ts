@@ -4,7 +4,9 @@ import { COMMANDS, main as sandbox, USAGE as SANDBOX_USAGE } from "@snpa/sandbox
 const USAGE = `${SANDBOX_USAGE}
 
 オーケストレーター（GitHub Issues から run を動かす）:
-  snpa start [--check] <config.json>  常駐して、issue ごとに run を動かす。--check は、起動せずに前提を点検する
+  snpa init [-f <path>] [--stack <name>]  対象リポジトリの中で実行し、start の設定を作る
+  snpa start [--check] [-f <path>]    常駐して、issue ごとに run を動かす。--check は、起動せずに前提を点検する
+                                      設定は、指定が無ければリポジトリの .snpa/config.yaml。-f は --file と同じ
   snpa reply <runsRoot> [...]         止まった run の質問を表示し、回答する（詳しくは snpa reply --help）
   snpa report [--json] <runsRoot>     run の結果、時間、止まった理由などを数える。指示書や質問などの文章は出さない
   snpa watch <runsRoot> [--since <ISO 時刻>]
@@ -25,6 +27,8 @@ const USAGE = `${SANDBOX_USAGE}
 export async function main(argv: string[], entry: string): Promise<number> {
   const [command, ...args] = argv;
   switch (command) {
+    case "init":
+      return (await import("@snpa/orchestrator/init")).init(args);
     case "start":
       return (await import("@snpa/orchestrator/start")).start(args, { self: [process.execPath, entry] });
     case "reply":

@@ -134,6 +134,12 @@ export class GitOps {
     return (await this.probe(gitDir, "ls-remote", "--heads", "--", url, `refs/heads/${branch}`)).length > 0;
   }
 
+  /** origin の既定のブランチ（HEAD が指すブランチ）。HEAD がブランチを指していなければ undefined。問い合わせられなければ例外 */
+  async remoteDefaultBranch(cwd: string): Promise<string | undefined> {
+    const out = await this.git(cwd, ["ls-remote", "--symref", "origin", "HEAD"], PROBE_TIMEOUT_MS);
+    return /^ref: refs\/heads\/(.+)\tHEAD$/m.exec(out)?.[1];
+  }
+
   /** 新しいブランチを push できるか、--dry-run で試す（リモートは変わらない）。できなければ例外。 */
   async tryPush(gitDir: string, url: string): Promise<void> {
     const tree = await this.probe(gitDir, "hash-object", "-t", "tree", "-w", "/dev/null");

@@ -1,10 +1,13 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { launchedByShim, shimNote } from "@snpa/common";
+import { parse } from "yaml";
 import { z } from "zod";
 import { CommandProposer } from "./adapters/command-proposer.js";
 import { GitHubTracker } from "./adapters/github.js";
 import { diagnose, formatChecks, type Check } from "./check.js";
+import { DEFAULT_CONFIG, isDefaultConfigTracked, printable, repositoryRoot } from "./default-config.js";
 import { Config } from "./orchestrator/config.js";
 import { reportToHerdr, takeHerdrPane } from "./herdr.js";
 import { GitOps } from "./orchestrator/git.js";
@@ -14,13 +17,16 @@ import { ProcessRunner } from "./orchestrator/runner.js";
 import { RunsRootError, claimOwner, lockRunsRoot } from "./orchestrator/runs-root.js";
 import { LegacyStateError } from "./orchestrator/state.js";
 
-const USAGE = `usage: snpa start [--check] <config.json>   (環境変数 GITHUB_TOKEN が必要)
-  --check   起動せずに、設定と GitHub などの前提を点検する。NG があれば 1 で終わる`;
+const USAGE = `usage: snpa start [--check] [-f <path> | <config>]   (環境変数 GITHUB_TOKEN が必要)
+  指定が無ければ、リポジトリの直下の ${DEFAULT_CONFIG} を読む（snpa init で作る）
+  -f, --file <path>  読む設定
+  --check            起動せずに、設定と GitHub などの前提を点検する。NG があれば 1 で終わる`;
 
 function readArgs(args: string[]) {
   try {
-    const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { check: { type: "boolean", default: false } } });
-    if (positionals.length === 1) return { check: values.check, configPath: positionals[0]! };
+    const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { check: { type: "boolean", default: false }, file: { type: "string", short: "f" } } });
+    const paths = [...(values.file === undefined ? [] : [values.file]), ...positionals];
+    if (paths.length <= 1) return { check: values.check, configPath: paths[0] };
   } catch (e) {
     console.error((e as Error).message);
   }
@@ -28,12 +34,41 @@ function readArgs(args: string[]) {
   process.exit(2);
 }
 
-function readJson(path: string): unknown {
+function stopReading(message: string): never {
+  console.error(message);
+  process.exit(2);
+}
+
+/** 指定が無いときに読む設定。Git に追跡されていれば、読まずに止める */
+function defaultConfigPath(): string {
+  let root: string;
   try {
-    return JSON.parse(readFileSync(path, "utf8"));
+    root = repositoryRoot(process.cwd());
   } catch (e) {
-    console.error(`設定を読めません: ${path}: ${(e as Error).message}`);
-    process.exit(2);
+    stopReading(`既定の設定（${DEFAULT_CONFIG}）を探せません。対象リポジトリの中で snpa init を実行して作るか、-f で設定を指定してください: ${(e as Error).message}`);
+  }
+  const path = join(root, DEFAULT_CONFIG);
+  if (!existsSync(path)) stopReading(`設定がありません: ${path}\nsnpa init で作るか、-f で設定を指定してください`);
+  let tracked: boolean;
+  try {
+    tracked = isDefaultConfigTracked(root);
+  } catch (e) {
+    stopReading(`設定が Git に追跡されているかを確かめられないので、読みません: ${path}: ${(e as Error).message}`);
+  }
+  if (tracked) {
+    stopReading(
+      `設定が Git に追跡されているので、読みません: ${path}\n設定のコマンドは、このマシンで実行されます。中身を確かめたうえで、git rm --cached で追跡から外すか、-f で場所を指定してください`,
+    );
+  }
+  return path;
+}
+
+/** 設定は YAML として読む。JSON も読める */
+function readConfig(path: string): unknown {
+  try {
+    return parse(readFileSync(path, "utf8"));
+  } catch (e) {
+    stopReading(`設定を読めません: ${path}: ${printable((e as Error).message.trim())}`);
   }
 }
 
@@ -56,12 +91,14 @@ export function withSelf(raw: unknown, self: string[]): unknown {
 
 /** 常駐する本体。終了の合図で止まったら、終了コードを返す。呼び出し元はすぐにプロセスを終えること。self は、この snpa を起動するコマンド（snpa コマンドから呼ばれたときだけ） */
 export async function start(argv: string[], { self }: { self?: string[] } = {}): Promise<number> {
-  const { check, configPath } = readArgs(argv);
+  const args = readArgs(argv);
+  const { check } = args;
   const token = process.env.GITHUB_TOKEN;
   // 点検を含め、この後に起動する子プロセスに HERDR_ を渡さないよう、最初に取り除く
   const herdr = takeHerdrPane(process.env);
 
-  const raw = readJson(configPath);
+  const configPath = args.configPath ?? defaultConfigPath();
+  const raw = readConfig(configPath);
   const parsed = Config.safeParse(self ? withSelf(raw, self) : raw);
   if (!parsed.success) {
     console.error(`設定が不正です: ${configPath}\n${z.prettifyError(parsed.error)}`);

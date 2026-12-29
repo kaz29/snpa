@@ -82,7 +82,7 @@ describe("shim の見分け方", () => {
 it("注意に出すコマンドは、パスに空白や引用符があっても、そのまま実行できる", () => {
   const entry = join(realpathSync(mkdtempSync(join(tmpdir(), "it's a "))), "snpa.mjs");
   writeFileSync(entry, "console.log(process.argv.slice(2).join())");
-  const command = /起動してください: (.*) <config\.json>$/.exec(shimNote(entry))![1]!;
+  const command = /起動してください: (.*) \[-f <path>\]$/.exec(shimNote(entry))![1]!;
   assert.equal(execFileSync("/bin/sh", ["-c", `${command} c.json`], { encoding: "utf8" }), "start,c.json\n");
   assert.doesNotMatch(shimNote(process.execPath), /'/, "要らなければ囲まない");
 });

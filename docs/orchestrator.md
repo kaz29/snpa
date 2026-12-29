@@ -4,7 +4,8 @@
 
 ## 起動
 ```bash
-GITHUB_TOKEN=... snpa start <config.json>
+snpa init [-f <path>] [--stack <name>]              # 対象リポジトリの中で、設定を作る
+GITHUB_TOKEN=... snpa start [-f <path> | <config>]
 ```
 `snpa` は `npm install -g @snpa/cli` で入るコマンド。リポジトリの中では `node packages/cli/bin/snpa.mjs` で動く（D41）。
 
@@ -17,6 +18,12 @@ GITHUB_TOKEN=... snpa start <config.json>
 ```
 
 `repo` は `<owner>/<name>`、`label` は `labels.ready`、`runsRoot` は絶対パス。
+
+### 設定の形式と場所
+- 設定は YAML として読む。JSON も読める
+- 場所は `-f <path>` か位置引数で指定する。指定が無ければ、リポジトリの直下の `.snpa/config.yaml`
+- 指定なしで読む `.snpa/config.yaml` が Git に追跡されていたら、読まずに終了コード 2 で終える。`.snpa` や設定が追跡されたシンボリックリンクやサブモジュールの場合、リンクの先が追跡されている場合、OS が同じ名前とみなす別の文字（macOS の `.ſnpa` など）で追跡されている場合も同じ（`src/default-config.ts`、[D201](decisions/D201-init-and-yaml-config.md)）。指定した場所の設定は、追跡されていても読む
+- `snpa init`（`src/init.ts`）は、`origin`、`git ls-remote --symref origin HEAD`、`git config` から設定を作る。`.snpa` 自体か `.snpa/runs` が追跡されていたら、`-f` があっても作らない（`runsRoot` の場所をリポジトリに決めさせない）。既定の場所に作るときは、上の条件で設定が追跡されている場合も作らない。使い方は [packages/cli/README.md](../packages/cli/README.md)
 
 ### GitHub のトークン（`GITHUB_TOKEN`）に必要な権限
 対象のリポジトリだけを選んだ fine-grained PAT なら、次の権限を付ける。オーケストレーターと sandbox（PR の作成）で同じトークンを使う。
@@ -45,7 +52,7 @@ GITHUB_TOKEN=... snpa start <config.json>
 
 ### 起動前の点検（`--check`）
 ```bash
-GITHUB_TOKEN=... snpa start --check <config.json>
+GITHUB_TOKEN=... snpa start --check [-f <path> | <config>]
 ```
 起動せずに、設定の値が実際に使えるかを点検し、結果と直し方をまとめて表示する（`src/check.ts`）。NG が 1 つでもあれば 1、引数や設定の形が不正なら 2 で終わる。GitHub とリモートのリポジトリは変更しない。常駐させるときと同じユーザーと環境変数で実行する。
 
@@ -410,7 +417,7 @@ flowchart TD
 | `approvers` | — | 廃止。残っていれば起動時にエラー |
 | `git.userName` / `userEmail` | `agent-orchestrator` / `agent-orchestrator@localhost` | 仕様コミットと、sandbox が積むコミットの作者（環境変数で自動的に渡す） |
 
-例: `packages/orchestrator/config.example.json`。起動の前に `--check` で点検できる（「起動前の点検」）
+例: `packages/orchestrator/config.example.yaml`。起動の前に `--check` で点検できる（「起動前の点検」）
 
 ## 差し替え可能なポート（`ports.ts`）
 - `Tracker`: `listByLabel` / `getIssue` / `addComment` / `setLabels` / `labeledAt`。実装は `GitHubTracker`（REST。github.com の実 API で確認済み、GHES は未確認）。一覧系（`listByLabel` / `labeledAt` のイベント）は Link ヘッダーの `rel="next"` を辿って全ページ取得する。イベントは古い順なので、1 ページ目だけでは最後に付いた時刻を取れない。100 ページを超えたとき、または API と別オリジンの URL を指されたときは例外にする（トークンを外に送らない）

@@ -5,8 +5,9 @@ Symphony 方式のポーリング型オーケストレーター。状態はト�
 ## 起動
 ```bash
 export GITHUB_TOKEN=...
-snpa start --check <config.json>   # 起動せずに、設定と前提を点検する
-snpa start <config.json>
+snpa init             # 対象リポジトリの中で、.snpa/config.yaml を作る
+snpa start --check    # 起動せずに、設定と前提を点検する
+snpa start            # 別の場所の設定は -f <path>
 ```
 `snpa` は [packages/cli](../cli) のコマンド（`npm install -g @snpa/cli` で入る）。リポジトリの中では `node packages/cli/bin/snpa.mjs` で動く。設定の相対パスは、起動した場所から見る。トークンに必要な権限と、点検の内容は [docs/orchestrator.md](../../docs/orchestrator.md)「起動」。
 
@@ -50,6 +51,7 @@ snpa report ./runs
 ## 構成
 - `src/start.ts` `snpa start` の処理（設定の読み込み、常駐のループ、シグナル）
 - `src/orchestrator/` 本体（状態遷移、再試行、stall 検知、停止の記録と回答による再開）
+- `src/init.ts` `snpa init` の処理、`src/default-config.ts` 既定の設定の場所と、追跡の確認
 - `src/check.ts` 起動前の点検
 - `src/adapters/` GitHub Issues（REST）、外部コマンド型の提案 AI
 - `src/proposer/` 回答案を作るコマンド（`claude-cli.ts` / `copilot-cli.ts`）。`snpa propose` で呼ぶ

@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "description": "snpa の sandbox を束ねるポーリング型オーケストレーター",
-  "exports": { "./start": "./src/start.ts", "./reply": "./src/reply.ts", "./report": "./src/report.ts", "./watch": "./src/watch.ts", "./propose": "./src/propose.ts" },
+  "exports": { "./init": "./src/init.ts", "./start": "./src/start.ts", "./reply": "./src/reply.ts", "./report": "./src/report.ts", "./watch": "./src/watch.ts", "./propose": "./src/propose.ts" },
   "scripts": {
     "start": "tsx src/main.ts",
     "reply": "tsx scripts/reply.ts",
@@ -12,6 +12,6 @@
     "test": "node --import tsx --test test/*.test.ts",
     "test:real": "node --import tsx --test test/real/*.test.ts"
   },
-  "dependencies": { "@snpa/common": "workspace:*", "zod": "^4.0.0" },
+  "dependencies": { "@snpa/common": "workspace:*", "yaml": "^2.9.1", "zod": "^4.0.0" },
   "devDependencies": { "@types/node": "^22.0.0", "tsx": "^4.19.0", "typescript": "^5.6.0" }
 }

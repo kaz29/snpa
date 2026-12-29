@@ -1,0 +1,33 @@
+name: Version
+
+# 配布物を変えたのに版を上げ忘れた PR を止める（docs/release.md「版の上げ忘れを防ぐ」）。
+# ラベルの付け外しで判定し直すので、重いテストのある ci.yml とは分ける
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: version-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  version:
+    name: 版の上げ忘れ
+    # 飛ばした job は、必須のチェックでも成功として扱われる
+    if: ${{ !contains(github.event.pull_request.labels.*.name, 'skip-version') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # HEAD は、PR を main に取り込んだ後の形のマージコミット。タグも要るので、履歴をすべて取る
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - run: node packages/cli/scripts/check-version.ts HEAD^1

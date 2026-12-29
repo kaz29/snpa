@@ -18,6 +18,8 @@ GitHub Issues を起点に、Docker サンドボックスの中の Claude に実
 | Pull requests | Read and write |
 | Contents | Read-only（同じ PAT を git の push にも使うなら Read and write） |
 
+`snpa start` は、run が完了して `ai:review` を付けた後に、PR の Draft を外す（`snpa run` で作った PR は Draft のまま）。Pull requests の権限が足りず外せないときは、エラーのログを出して動き続けるので、手で「Ready for review」を押す。
+
 issue のラベルを変える権限が無いと、`snpa start` は終了コード 1 で終わる。権限と、トークンの対象にリポジトリが入っているかを確かめて、起動し直す。
 
 ## インストール

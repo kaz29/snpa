@@ -63,6 +63,8 @@ flowchart TD
 | `blocked` / `loop_exceeded` / `failed` | する。失敗しても終わり方は変えず、警告を残す | 実装のコミットがあれば Draft で作る。失敗したら警告を残す |
 | 中断（SIGTERM） | しない。猶予が 8 秒しか無い。コミットは `work/` に残り、再開した run が push する | 作らない |
 
+sandbox の CLI は、承認されても Draft を外さない。`snpa start` で動かした run は、オーケストレーターが `ai:review` を付けた後に外す（[orchestrator.md](orchestrator.md)「完了した PR の Draft を外す」）。`snpa run` で作った PR は Draft のまま。
+
 push しないと、`ai:ready` の付け直しで途中のコミットが捨てられ、人が push していると再開時に分岐して止まる。
 
 ## CI の定義を守る
@@ -123,7 +125,7 @@ PR を作った直後に落ちても、次の起動で開いている PR を見�
 
 | 場面 | 起きること |
 |---|---|
-| 1. 承認 | テストが通ったところで Draft PR が開く → レビュー → 本文に結果を書く → `succeeded`。issue は `ai:review` になり、PR の URL がコメントされる |
+| 1. 承認 | テストが通ったところで Draft PR が開く → レビュー → 本文に結果を書く → `succeeded`。issue は `ai:review` になり、PR の Draft が外れ、PR の URL がコメントされる |
 | 2. 実装中に `blocked` | 途中のコミットを push し、Draft PR を開く。人は PR で差分を見て回答できる |
 | 3. ループの上限 | push して `loop_exceeded`。停止の記録に PR の URL も入る。人が続きを直して push すれば、再開時に取り込まれる |
 | 4. 承認後、GitHub が落ちていた | 再試行できる失敗。次の起動は push からで、Claude は動かない |

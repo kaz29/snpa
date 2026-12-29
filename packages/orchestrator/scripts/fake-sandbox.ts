@@ -1,6 +1,6 @@
 /**
  * テスト用の偽 sandbox CLI。契約（request.json → status.json / events.jsonl / 終了コード）だけを実装する。
- * issue タイトルの [scenario] で挙動を切り替える: ok | loop | blocked | blocked_empty | cancelled | flaky | crash | fatal | fatal10 | stall | hang | slow_stop | stop | stop_ok | stop_blocked | stop_fail | loop_blocked | loop_crash | gate | blocked_gate
+ * issue タイトルの [scenario] で挙動を切り替える: ok | loop | blocked | blocked_empty | cancelled | flaky | crash | fatal | fatal10 | stall | hang | slow_stop | stop | stop_ok | stop_blocked | stop_fail | loop_blocked | loop_crash | gate | blocked_gate | no_pr | other_pr
  */
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -213,13 +213,16 @@ function finishOk(): never {
   git("push", "origin", req.git.branch);
   const sha = git("rev-parse", "HEAD");
   emit({ type: "pushed", branch: req.git.branch, sha });
-  emit({ type: "pr_created", url: `https://example.test/pull/${req.issue.id}`, number: Number(req.issue.id) });
+  // no_pr は PR の番号を取得できなかった想定。other_pr は、PR の番号が issue の番号と違う想定
+  const number = Number(req.issue.id) + (scenario === "other_pr" ? 1000 : 0);
+  const pr = scenario === "no_pr" ? null : { url: `https://example.test/pull/${number}`, number };
+  if (pr) emit({ type: "pr_created", ...pr });
   writeStatus({
     state: "succeeded",
     exitCode: EXIT_CODES.succeeded,
     phase: "finalize",
     pushedSha: sha,
-    pr: { url: `https://example.test/pull/${req.issue.id}`, number: Number(req.issue.id) },
+    pr,
     lastReview: { verdict: "approve", openFindings: 0, summary: "指摘事項なし" },
   });
   emit({ type: "run_finished", state: "succeeded", exitCode: 0 });

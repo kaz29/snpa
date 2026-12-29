@@ -42,6 +42,9 @@ function openStop(dir: string): StopEntry | null {
   return last && !last.closed ? last : null;
 }
 
+/** 回答を待っている run（補完の候補） */
+export const openRunIds = (runsRoot: string): string[] => listRunIds(runsRoot).filter((id) => openStop(runDir(runsRoot, id)));
+
 function show(runsRoot: string): void {
   let found = false;
   for (const runId of listRunIds(runsRoot)) {

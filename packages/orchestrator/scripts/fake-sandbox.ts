@@ -1,6 +1,6 @@
 /**
  * テスト用の偽 sandbox CLI。契約（request.json → status.json / events.jsonl / 終了コード）だけを実装する。
- * issue タイトルの [scenario] で挙動を切り替える: ok | loop | blocked | blocked_empty | cancelled | flaky | crash | fatal | fatal10 | stall | hang | slow_stop | stop | stop_ok | stop_blocked | stop_fail | loop_blocked | loop_crash
+ * issue タイトルの [scenario] で挙動を切り替える: ok | loop | blocked | blocked_empty | cancelled | flaky | crash | fatal | fatal10 | stall | hang | slow_stop | stop | stop_ok | stop_blocked | stop_fail | loop_blocked | loop_crash | gate | blocked_gate
  */
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -156,8 +156,24 @@ switch (scenario) {
     finishOk();
     break;
 
+  case "blocked_gate": // blocked と同じく質問し、回答の後は gate と同じ
+    if (req.resolutions.length === 0) finishBlocked();
+    finishOnRelease();
+    break;
+
+  case "gate": // out/release ができるまで実行中のままにする（実行中の状態を外から確かめるため）
+    finishOnRelease();
+    break;
+
   default:
     finishOk();
+}
+
+function finishOnRelease(): void {
+  setInterval(() => {
+    if (existsSync(join(out, "release"))) finishOk();
+  }, 50);
+  setTimeout(() => process.exit(1), 60_000); // 取り残し防止
 }
 
 function finishBlocked(): never {

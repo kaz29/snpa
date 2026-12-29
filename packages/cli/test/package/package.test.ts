@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { describe, it } from "node:test";
@@ -31,6 +31,7 @@ describe("配布物", () => {
       "LICENSE", "README.md", "package.json",
       "dist/snpa.mjs", "dist/proxy-server.mjs", "dist/egress-server.mjs",
       ...stacks.map((path) => `dist/${path}`),
+      "dist/skills/snpa-watch/SKILL.md",
     ].sort());
   });
 
@@ -56,5 +57,26 @@ describe("配布物", () => {
     const { out, err } = snpa("doctor");
     assert.ok(existsSync(ENTRY));
     assert.ok(out.includes(`CLI の場所は ${ENTRY}`), out + err);
+  });
+
+  it("skill install は、packages/ の残らない SKILL.md を書き出す", () => {
+    const r = snpa("skill", "install");
+    assert.equal(r.code, 0, r.out + r.err);
+    const text = readFileSync(join(home, ".claude/skills/snpa-watch/SKILL.md"), "utf8");
+    assert.match(text, /^snpa watch '<runsRoot>' 2>&1$/m);
+    assert.match(text, /^snpa reply '<runsRoot>'$/m);
+    assert.match(text, /^snpa reply '<runsRoot>' issue-12 abort$/m);
+    assert.doesNotMatch(text, /packages\/|watch\.mjs|このリポジトリの直下で動かす。/);
+  });
+
+  it("watch は、入れた配布物だけで見張りを始める", () => {
+    const root = join(home, "runs");
+    mkdirSync(join(root, "issue-1", "stops"), { recursive: true });
+    const help = snpa("watch", "--help");
+    assert.equal(help.code, 0, help.err);
+    // 見張りは終わらないので、時間切れで止めて出力を見る
+    const r = spawnSync(resolve(pkg, "../../../../bin/snpa"), ["watch", root], { cwd: home, encoding: "utf8", timeout: 5_000 });
+    assert.equal(r.signal, "SIGTERM", r.stdout + r.stderr);
+    assert.match(r.stdout, /^監視開始 /);
   });
 });

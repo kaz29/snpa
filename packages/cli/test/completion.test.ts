@@ -45,7 +45,7 @@ describe("補完の候補", () => {
   it("オプションは、使い方に載っているものと同じ", () => {
     const flags = (text: string) => new Set(text.match(/--[a-z][a-z-]*/g));
     const offered = new Set(["-", ...complete("")].flatMap((c) => (c === "-" ? complete("-") : complete(c, "-"))));
-    const help = [["--help"], ["reply", "--help"], ["report", "--help"], ["propose"]].map((a) => snpa(...a)).map((r) => r.out + r.err).join("\n");
+    const help = [["--help"], ["reply", "--help"], ["report", "--help"], ["watch", "--help"], ["propose"]].map((a) => snpa(...a)).map((r) => r.out + r.err).join("\n");
     assert.deepEqual([...offered].sort(), [...flags(help)].sort());
   });
 
@@ -53,6 +53,17 @@ describe("補完の候補", () => {
     assert.deepEqual(complete("status", "-"), ["--follow"]);
     assert.deepEqual(complete("status", "--follow", ""), [":dirs"]);
     assert.ok(!complete("status", "--follow", "-").includes("--follow"));
+  });
+
+  it("watch はディレクトリと --since を、skill は install とそのオプションを補完する", () => {
+    assert.deepEqual(complete("watch", ""), [":dirs"]);
+    assert.ok(complete("watch", "-").includes("--since"));
+    assert.deepEqual(complete("watch", "--since", ""), [], "時刻は候補を出せない");
+    assert.deepEqual(complete("watch", "--since", "2026-01-01T00:00:00Z", ""), [":dirs"]);
+    assert.deepEqual(complete("skill", ""), ["install"]);
+    const options = complete("skill", "install", "-");
+    assert.ok(options.includes("--user") && options.includes("--force"), options.join());
+    assert.ok(!complete("skill", "install", "--user", "-").includes("--user"));
   });
 
   it("指定済みのオプションは出さない。何度も書けるものは出す", () => {

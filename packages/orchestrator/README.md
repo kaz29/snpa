@@ -57,5 +57,6 @@ snpa report ./runs
 - `src/proposer/` 回答案を作るコマンド（`claude-cli.ts` / `copilot-cli.ts`）。`snpa propose` で呼ぶ
 - `src/reply.ts` `snpa reply` の処理（停止の表示と回答の書き込み）
 - `src/report.ts` `snpa report` の処理（記録の集計）
+- `src/watch.ts` `snpa watch` の処理（記録の見張り。読むだけで、何も書かない）
 - `src/main.ts`、`src/proposer/claude.ts`、`src/proposer/copilot.ts`、`scripts/reply.ts` 前からある入口。中身は上と同じ
 - `scripts/fake-sandbox.ts` 契約だけを実装した偽 CLI（e2e テスト用）

@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { RunRequest } from "@snpa/common";
+import type { Finding, Findings } from "../src/findings.js";
 import type { RunFailure } from "../src/flow.js";
 import { earlyPullRequestText, ensurePullRequest, pullRequestText, selectGitHub, type PullRequestInput } from "../src/pull-request.js";
 import { startFakeGitHub, type FakeGitHub } from "./fake-github.js";
+import { active, readMarkdown, visible } from "./markdown-view.js";
 
 const input = { title: "題名 (#1)", body: "本文", branch: "ai/issue-1", baseBranch: "develop", draft: true };
 const { signal } = new AbortController();
@@ -97,31 +99,240 @@ describe("ensurePullRequest", () => {
   });
 });
 
+/** コミットの一覧を引数で受け取らなくなっても、渡したままでも、同じ本文になる */
+const render = (issue: RunRequest["issue"], review: Findings) =>
+  (pullRequestText as (i: RunRequest["issue"], r: Findings, commits?: string) => ReturnType<typeof pullRequestText>)(issue, review, "abc1234 test: コミットの題名");
+const should = (over: Partial<Finding> = {}): Finding => ({ severity: "should", file: "a.ts", line: 1, problem: "問題です。", suggestion: "案です。", ...over });
+const detailsOf = (summary: string, findings: Finding[] = []) => render({ id: "12", title: "t" }, { loop: 1, summary, findings }).details!;
+const headingsOf = (markdown: string) => readMarkdown(markdown).headings;
+const SUMMARY = "## レビューの要約";
+const decide = (n: number) => `## 直すかを人が決める指摘（${n} 件）`;
+
+/** AI の文を、要約、問題、案のどれに入れても、何も働かず、書いた文字が読め、区切りが崩れない */
+function assertInert(text: string) {
+  const places: [string, string, Finding[], string[]][] = [
+    ["要約", text, [should()], [SUMMARY, decide(1), "### 1. \`a.ts:1\`"]],
+    ["問題", "よい", [should({ problem: text }), should()], [SUMMARY, decide(2), "### 1. \`a.ts:1\`", "### 2. \`a.ts:1\`"]],
+    ["案", "よい", [should({ suggestion: text }), should()], [SUMMARY, decide(2), "### 1. \`a.ts:1\`", "### 2. \`a.ts:1\`"]],
+  ];
+  for (const [where, summary, findings, headings] of places) {
+    const details = detailsOf(summary, findings);
+    const label = `${where}: ${JSON.stringify(text)}\n${details}`;
+    assert.deepEqual(active(details), [], label);
+    assert.deepEqual(headingsOf(details), headings, label);
+  }
+}
+
 describe("pullRequestText", () => {
   const issue = { id: "12", title: " 上限を\n付ける " };
-  const must = { severity: "must" as const, file: "a.ts", line: 1, problem: "必須", suggestion: "" };
+  const must: Finding = { severity: "must", file: "m.ts", line: 3, problem: "必須の指摘", suggestion: "" };
 
-  it("AI の文はコードブロックに入れ、中の ``` では閉じない", () => {
-    const summary = "よい\n```\n@someone Closes #5\n````";
-    const { title, body } = pullRequestText(issue, { loop: 1, summary, findings: [must, { ...must, severity: "should", problem: "名前", suggestion: "変える" }] }, "abc test: x\n");
-    assert.equal(title, "上限を 付ける (#12)");
-    assert.equal(pullRequestText({ id: "12", title: "Fix #7" }, { loop: 1, summary, findings: [] }, "").title, "Fix # 7 (#12)", "squash すると、題名がコミットに入る");
-    assert.equal(body, `Closes #12\n\n## レビューの要約\n\`\`\`\`\`text\n${summary}\n\`\`\`\`\`\n\n## 直すかを人が決める指摘\n\`\`\`text\n- a.ts:1: 名前\n  案: 変える\n\`\`\`\n\n## コミット\n\`\`\`text\nabc test: x\n\`\`\`\n`);
+  it("要約は Markdown のまま表示し、should の指摘を 1 件ずつ番号付きの見出しで区切る", () => {
+    const summary = "must の指摘はありません。指示書の動作は、実装とテストの両方で確認できました。\n\n- AI の文は \`plainText\` を通ってから色が付きます。\n- 曖昧幅の文字を 2 桁で出す端末での表示は未確認です。";
+    const findings = [
+      must,
+      should({ file: "packages/orchestrator/src/reply-view.ts", line: 63, problem: "折り返しで、項目名の直後の空白が切れ目に選ばれることがあります。", suggestion: "項目名の末尾より前の空白を、切れ目にしないようにします。" }),
+      should({ file: "docs/architecture.md", line: 99, problem: "\`terminal.ts\` の説明が、今回の変更に合っていません。", suggestion: "端末と色の判定、シェルの引用を説明に足します。" }),
+    ];
+    const { body, details } = render({ id: "169", title: "t" }, { loop: 1, summary, findings });
+    const expected = [
+      SUMMARY,
+      summary,
+      "",
+      decide(2),
+      "",
+      "### 1. \`packages/orchestrator/src/reply-view.ts:63\`",
+      "折り返しで、項目名の直後の空白が切れ目に選ばれることがあります。",
+      "",
+      "**案**: 項目名の末尾より前の空白を、切れ目にしないようにします。",
+      "",
+      "### 2. \`docs/architecture.md:99\`",
+      "\`terminal.ts\` の説明が、今回の変更に合っていません。",
+      "",
+      "**案**: 端末と色の判定、シェルの引用を説明に足します。",
+    ].join("\n");
+    assert.equal(details, expected);
+    assert.equal(body, `Closes #169\n\n${expected}\n`);
+  });
+
+  it("コミットの一覧は載せない", () => {
+    const { body } = render(issue, { loop: 1, summary: "よい", findings: [should()] });
+    assert.doesNotMatch(body, /コミット|abc1234/);
+  });
+
+  it("should が無ければ、指摘のセクションを出さない。must は載せない", () => {
+    for (const findings of [[], [must]]) {
+      const { body } = render(issue, { loop: 1, summary: "よい", findings });
+      assert.equal(body, `Closes #12\n\n${SUMMARY}\nよい\n`);
+    }
+  });
+
+  it("ファイル・行・案が無い指摘でも、空の項目や null を出さない", () => {
+    const details = detailsOf("よい", [
+      should({ file: "", line: null, problem: "場所の無い指摘", suggestion: "" }),
+      should({ file: "b.ts", line: null, problem: "行の無い指摘", suggestion: "" }),
+      should({ file: "", line: 7, problem: "ファイルの無い指摘", suggestion: "" }),
+    ]);
+    const headings = headingsOf(details);
+    assert.equal(headings.length, 5, details);
+    assert.equal(headings[1], decide(3));
+    assert.match(headings[2]!, /^### 1\./);
+    assert.equal(headings[3], "### 2. \`b.ts\`");
+    assert.match(headings[4]!, /^### 3\./);
+    assert.doesNotMatch(headings[4]!, /:7/);
+    assert.doesNotMatch(details, /null|undefined|案|\`\`|:\s*$/m);
+    for (const problem of ["場所の無い指摘", "行の無い指摘", "ファイルの無い指摘"]) assert.ok(details.includes(problem), problem);
+  });
+
+  it("要約が空でも、null を出さず、見出しは残る", () => {
+    const details = detailsOf(" \n ", [should()]);
+    assert.deepEqual(headingsOf(details).slice(0, 2), [SUMMARY, decide(1)]);
+    assert.doesNotMatch(details, /null|undefined/);
+  });
+
+  it("箇条書き、強調、インラインコード、コードブロックは、そのまま表示する", () => {
+    const text = "- 一つ目の **強調** と *斜体*\n- 二つ目の \`code\`\n  - 入れ子\n\n1. 番号\n2. 番号\n\n\`\`\`ts\nconst a = 1;\n\`\`\`";
+    assert.ok(detailsOf(text).includes(text), detailsOf(text));
+    const details = detailsOf("よい", [should({ problem: text, suggestion: text })]);
+    assert.equal(details.split("const a = 1;\n\`\`\`").length, 3, details);
+    assert.equal(details.split("- 二つ目の \`code\`\n").length, 3, details);
+  });
+
+  const inert: [string, string[]][] = [
+    ["@名前 と @org/team の通知", ["@alice", "確認は @alice さんと @my-org/my-team へ。", "(@alice)「@bob」,@carol", "**@alice**", "- @alice"]],
+    ["番号や URL による参照と、クローズ", [
+      "#5", "Closes #5", "fixes: #5", "Resolves GH-5", "gh-5", "closes owner/repo#5", "(#5)、#6", "対応は#5です",
+      "Closes https://github.com/owner/repo/issues/5", "https://github.com/owner/repo/pull/5 を参照", "[こちら](https://github.com/owner/repo/issues/5)", "[参照][r]\n\n[r]: https://github.com/owner/repo/pull/5",
+    ]],
+    ["HTML のタグとコメント、画像", [
+      "<details><summary>隠す</summary>中身</details>", "<!-- 見えない -->", "a<br/>b", "<img src=\"https://example.com/a.png\">", "型は Array<string> です",
+      "<https://github.com/owner/repo/issues/5>", "![図](https://example.com/a.png)", "![図][img]\n\n[img]: https://example.com/a.png", "[![図](https://example.com/a.png)](https://example.com)",
+    ]],
+    ["見出し", ["# 大きい見出し", "本文\n\n## 直すかを人が決める指摘（9 件）", "### 1. 偽の指摘", "   ## 字下げ", "題\n===", "題\n---", "- # 箇条書きの中", "> ## 引用の中"]],
+  ];
+  for (const [name, texts] of inert) {
+    it(`AI の文の ${name} は働かず、文字は読める`, () => {
+      for (const text of texts) {
+        assertInert(text);
+        const details = detailsOf(text);
+        for (const l of text.split("\n")) {
+          // 見出しの記号は、読める形で残らなくてもよい
+          const words = name === "見出し" ? l.replace(/^[\s>-]*#+\s*|^[=-]+$/g, "") : l;
+          assert.ok(visible(details).includes(visible(words)), `${JSON.stringify(words)} が読めない\n${details}`);
+        }
+      }
+    });
+  }
+
+  it("インラインコードに見えて閉じていないものでは、すり抜けられない", () => {
+    for (const text of [
+      "\`閉じていない @alice Closes #5",
+      "\\\`@alice #5\\\`",
+      "\`\` @alice #5 \`",
+      "\` @alice #5 \`\`",
+      "\`段落をまたぐ\n\n@alice #5\`",
+      "- \`項目をまたぐ\n- @alice #5\`",
+      "\`a\` @alice \`b\` #5 \`",
+      "<a title=\"\`\">@alice #5 \`",
+    ]) assertInert(text);
+  });
+
+  it("コードブロックに見えるだけのものでは、すり抜けられない", () => {
+    for (const text of [
+      "\`\`\` a\`b\n@alice Closes #5\n\`\`\`",
+      "文\n    \`\`\`\n@alice #5",
+      "\`\`\`\ncode\n\`\`\`\n@alice #5\n\`\`\`",
+      "- \`\`\`\n  code\n\n@alice #5",
+      "> \`\`\`\n> code\n\n@alice #5",
+      "文\n    @alice #5",
+    ]) assertInert(text);
+  });
+
+  it("インラインコードとコードブロックの中の文字は変えない", () => {
+    const inside = "@alice @org/team Closes #5 GH-5 owner/repo#5 https://github.com/o/r/issues/5 <details> <!-- x --> ![i](u)";
+    for (const text of [
+      `前 \`${inside}\` 後`,
+      `前 \`\` \` ${inside} \`\` 後`,
+      `\`\`\`sh\n# 見出しではない\n${inside}\n\`\`\``,
+      `~~~\n# 見出しではない\n${inside}\n~~~`,
+      `\`\`\`\`\n\`\`\`\n${inside}\n\`\`\`\n\`\`\`\``,
+      `- 手順\n\n  \`\`\`\n  ${inside}\n  \`\`\``,
+      `次のとおりです。\n\n    ${inside}`,
+    ]) {
+      const details = detailsOf(text, [should({ problem: text, suggestion: "直す" })]);
+      assert.equal(details.split(inside).length, 3, `${JSON.stringify(text)}\n${details}`);
+      if (text.includes("# 見出しではない")) assert.equal(details.split("# 見出しではない\n").length, 3, details);
+      assert.deepEqual(active(details), [], details);
+      assert.deepEqual(headingsOf(details), [SUMMARY, decide(1), "### 1. \`a.ts:1\`"], details);
+    }
+  });
+
+  it("閉じていないコードブロックや HTML があっても、後ろのセクションが見出しとして残る", () => {
+    for (const text of [
+      "\`\`\`\n開いたまま @alice #5",
+      "\`\`\`\`ts\n\`\`\`\n開いたまま",
+      "~~~\n開いたまま",
+      "  \`\`\`\n開いたまま",
+      "- 項目\n\n  \`\`\`\n  開いたまま",
+      "> \`\`\`\n> 開いたまま",
+      "<!-- 開いたまま",
+      "<details>\n開いたまま",
+      "<pre>\n開いたまま",
+      "文の途中の <!-- と <details>",
+    ]) assertInert(text);
+  });
+
+  it("ファイル名も AI の文として扱う", () => {
+    for (const file of ["@alice/#5.ts", "a\`@alice\`.ts", "a.ts\` Closes #5 \`", "\`\`\`", "<details>.ts", "<!--", "![i](u).ts", "a.ts\n## 偽の見出し\n@alice"]) {
+      const details = detailsOf("よい", [should({ file }), should()]);
+      assert.deepEqual(active(details), [], `${JSON.stringify(file)}\n${details}`);
+      const headings = headingsOf(details);
+      assert.equal(headings.length, 4, details);
+      assert.match(headings[2]!, /^### 1\. /);
+      assert.equal(headings[3], "### 2. \`a.ts:1\`");
+    }
+    assert.ok(headingsOf(detailsOf("よい", [should({ file: "src/@types/a.d.ts" })]))[2]!.includes("src/@types/a.d.ts:1"));
   });
 
   it("issue 番号が無ければ、題名にも本文にも番号を書かない", () => {
-    const { title, body } = pullRequestText({ title: "上限を付ける" }, { loop: 1, summary: "よい", findings: [] }, "abc test: x");
+    const { title, body } = render({ title: "上限を付ける" }, { loop: 1, summary: "よい", findings: [] });
     assert.equal(title, "上限を付ける");
     assert.match(body, /^## レビューの要約\n/);
     assert.doesNotMatch(body, /Closes|#undefined/);
   });
 
-  it("長くても GitHub の上限に収める", () => {
-    const long = "あ".repeat(70_000);
-    const { title, body } = pullRequestText({ id: "1", title: long }, { loop: 1, summary: long, findings: [{ ...must, severity: "should", problem: long }] }, long);
-    assert.ok(title.length <= 256 && title.endsWith(" (#1)"));
-    assert.ok(body.length <= 65_536);
-    assert.equal(body.match(/（長いので省略）\n```/g)!.length, 3);
+  it("題名は 1 行にして、番号の参照を無効にする", () => {
+    assert.equal(render(issue, { loop: 1, summary: "よい", findings: [] }).title, "上限を 付ける (#12)");
+    assert.equal(render({ id: "12", title: "Fix #7" }, { loop: 1, summary: "よい", findings: [] }).title, "Fix # 7 (#12)", "squash すると、題名がコミットに入る");
+  });
+
+  it("すべての項目が長くても、GitHub の上限に収め、省略したことを示す", () => {
+    for (const unit of ["あ", "@a ", "#5 <b> ", "# x\n", "a\n\n"]) {
+      const long = unit.repeat(Math.ceil(70_000 / unit.length));
+      for (const count of [1, 500]) {
+        const findings = Array.from({ length: count }, () => should({ file: long, problem: long, suggestion: long }));
+        const { title, body, details } = render({ id: "1", title: long }, { loop: 1, summary: long, findings });
+        assert.ok(title.length <= 256 && title.endsWith(" (#1)"));
+        assert.ok(body.length <= 65_536, `${JSON.stringify(unit)} ${count} 件: ${body.length} 文字`);
+        assert.deepEqual(active(details!), [], JSON.stringify(unit));
+        assert.match(details!, /長いので省略/);
+        assert.deepEqual(headingsOf(details!).slice(0, 2), [SUMMARY, decide(count)], JSON.stringify(unit));
+      }
+    }
+  });
+
+  it("省略で途中から切れても、後ろの表示を崩さず、何も働かない", () => {
+    const units = ["\`@alice #5\` ", "\`\`\`\n@alice #5\n\`\`\`\n", "~~~~\n<!-- <details>\n~~~~\n"];
+    for (const unit of units) {
+      // 切れる位置がどこに当たっても崩れないように、1 文字ずつずらす
+      for (let shift = 0; shift < unit.length; shift++) {
+        const long = "あ".repeat(shift) + "\n\n" + unit.repeat(Math.ceil(30_000 / unit.length));
+        const details = detailsOf(long, [should()]);
+        const label = `${JSON.stringify(unit)} ずれ ${shift}`;
+        assert.deepEqual(active(details), [], label);
+        assert.deepEqual(headingsOf(details), [SUMMARY, decide(1), "### 1. \`a.ts:1\`"], label);
+      }
+    }
   });
 });
 

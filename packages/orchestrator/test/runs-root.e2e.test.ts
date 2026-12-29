@@ -504,8 +504,8 @@ describe("持ち主の記録が無い、今ある runsRoot", { concurrency: 4 },
   });
 });
 
-/** --check の出力のうち、NG の項目（続きの行を含む） */
-const ngBlocks = (output: string) => output.split(/\n(?=OK |注意 |NG |\n)/).filter((b) => b.startsWith("NG "));
+/** --check の出力のうち、NG の項目（続きの行を含む）。末尾のまとめ（「NG が N 件あります」）は項目ではない */
+const ngBlocks = (output: string) => output.split(/\n(?=OK |注意 |NG |\n)/).filter((b) => b.startsWith("NG ") && !b.startsWith("NG が "));
 
 describe("snpa start --check", { concurrency: 4 }, () => {
   /** doctor が通る sandbox.cli を使う設定 */

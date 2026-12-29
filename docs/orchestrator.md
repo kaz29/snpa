@@ -56,7 +56,7 @@ GITHUB_TOKEN=... snpa start --check <config.json>
 | ラベル | `labels.*` がリポジトリにある。`labels.ready` が無い、または大文字と小文字が違えば NG（GitHub は区別しないが、オーケストレーターは区別する） | `labels.ready` 以外が無いときは注意。付けるときに GitHub が作る |
 | cloneUrl | 認証情報が埋め込まれていない。読めて、`baseBranch` がある | |
 | push | 空のコミットを新しいブランチに `git push --dry-run` できる | ブランチの保護などの規則 |
-| runsRoot | 一時ディレクトリを作れる（すぐ消す）。まだ無ければ、作れる親があるか | |
+| runsRoot | 一時ディレクトリを作れる（すぐ消す）。まだ無ければ、作れる親があるか。別のリポジトリのものでないか（「runsRoot の占有と持ち主」） | 同じ `runsRoot` を使う `snpa start` が動いていれば、注意に留める |
 | sandbox.cli | `doctor` が通る。`defaultStack` があれば `--stack` で渡し、無ければすべてのスタックを見る | `doctor` の注意は、そのまま注意として表示する |
 | proposer.command | `--check` を付けて実行すると 0 で終わる | AI の認証 |
 
@@ -327,7 +327,28 @@ flowchart TD
 ## 再起動復旧（recover）
 `listStates` で全 `state.json` を読み（読めないものは分けて扱い、他の run の復旧を止めない。上記）、`running`（プロセスは失われている）は即時、`retry_wait` は `retryAt` で再試行キューに積む。`waiting_human` と `done` は再開しない。`status` によらず、`lastClosed` と `receipts/` から `closed.json` などの不足を補い、`pendingLabel` と `pendingComment` のやり直しを予約する。
 
-前回のオーケストレーターが強制終了され、sandbox が残っていることがある。`out/sandbox.pid` のプロセスが動いていて、コマンドラインにその run の `request.json` のパスがあれば（PID の使い回しと区別するため）、SIGTERM を送り、`killGraceMs` を過ぎたら SIGKILL する。消えるまで、その run の再開・着手・回答の適用をしない。確かめられないとき（`ps` が無いなど）も起動せず、ログに残して tick ごとにやり直す。このため、同じ `runsRoot` で 2 つのオーケストレーターを同時に動かしてはいけない（後から起動したほうが、先のほうの sandbox を止める）。
+前回のオーケストレーターが強制終了され、sandbox が残っていることがある。`out/sandbox.pid` のプロセスが動いていて、コマンドラインにその run の `request.json` のパスがあれば（PID の使い回しと区別するため）、SIGTERM を送り、`killGraceMs` を過ぎたら SIGKILL する。消えるまで、その run の再開・着手・回答の適用をしない。確かめられないとき（`ps` が無いなど）も起動せず、ログに残して tick ごとにやり直す。同じ `runsRoot` を使う別の `snpa start` が動いている間は、ここまで進まない（下記）。
+
+## runsRoot の占有と持ち主
+`snpa start` は `recover` より前に次を確かめ、当てはまれば、`runsRoot` の場所、相手、直し方を示して終了コード 1 で終わる（`src/orchestrator/runs-root.ts`、D50）。相手の run、記録、sandbox には触らない。
+
+| 順 | 起動しない条件 | `--check` |
+|---|---|---|
+| 1 | 同じ `runsRoot` を使う `snpa start` が動いている。動いているかを確かめられないときも含む | 注意 |
+| 2 | `runsRoot` が別のリポジトリのもの。持ち主の記録が壊れているときも含む | NG |
+
+**動いているかの見分け方**。起動するときに `<runsRoot>/.snpa-start-<乱数>.json` に PID とプロセスの起動した時刻を書き、終わるときに消す。
+
+- 自分の記録を書いてから他の記録を調べるので、同時に起動しても両方は通らない。両方が止まることはある
+- PID と起動した時刻の両方が合うプロセスがあれば、動いているとする。起動した時刻は、Linux では `/proc` の値と `boot_id`、ほかでは `ps` で調べる。強制終了や電源断で残った記録は、次の起動で消す
+- 同じマシン、同じ PID 名前空間の中でだけ検出する。共有ディスクを複数のマシンやコンテナから使う場合は、検出できない
+
+**持ち主**。`<runsRoot>/snpa-owner.json` に `apiBase` / `owner` / `name` を書く。
+
+- 無ければ起動時に書き、あれば書き換えない。`runsRetentionDays` では消えない。`--check` は読むだけ
+- 3 つがすべて同じなら同じリポジトリ。大文字と小文字、`apiBase` の末尾の `/` は区別しない。`cloneUrl` は比べない
+- 記録が無い `runsRoot` は、各 run の `out/request.json` の `github` で判断する。別のリポジトリの run が 1 件でもあれば起動しない。分からない run は、今の設定のものとみなす。`apiBase` が無ければ `owner` と `name` だけを比べる
+- リポジトリの名前変更や移管の後は、`snpa start` を止めて、人がこのファイルを書き換える
 
 最後の停止が未解決なら、`status` が `running` / `retry_wait` でも再開せず、停止の記録を続ける（`continueStop`）。順序は [human-loop.md](human-loop.md)「再起動時の復旧」。
 

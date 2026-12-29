@@ -54,6 +54,10 @@ function parseOrigin(url: string): { owner: string; name: string } {
     } catch {
       throw unreadable();
     }
+    // 直した URL を案内する前に確かめる。? や # の後にも認証情報がありうる
+    if (parsed.search || parsed.hash) throw new InitError("origin の URL に ? や # があるので、owner と name を読み取れません。git remote set-url origin で直してください");
+    // エンコードしていない / があると、ユーザー名やパスワードの一部がホストやパスに見える。それも表示しない
+    if (parsed.pathname.includes("@")) throw unreadable();
     // ssh のユーザー名（git@）は、認証情報ではない
     const ssh = parsed.protocol === "ssh:";
     if (parsed.password || (!ssh && parsed.username)) {
@@ -61,14 +65,11 @@ function parseOrigin(url: string): { owner: string; name: string } {
       if (!ssh) parsed.username = "";
       throw credentials(parsed.href);
     }
-    if (parsed.search || parsed.hash) throw new InitError("origin の URL に ? や # があるので、owner と name を読み取れません。git remote set-url origin で直してください");
-    // エンコードしていない / があると、ユーザー名がホストに見える。そのホストも表示しない
-    if (parsed.pathname.includes("@")) throw unreadable();
     host = parsed.hostname;
     path = parsed.pathname;
   } else {
     const secret = /^[^/@:]*:[^/]*@(.*)$/s.exec(url);
-    if (secret) throw credentials(secret[1]!);
+    if (secret) throw secret[1]!.includes("@") ? unreadable() : credentials(secret[1]!);
     // scp の形（[user@]host:path）。最初の : より前に / があれば、手元のパス
     const scp = /^(?:[^/@:]+@)?([^/:]+):(.*)$/s.exec(url);
     if (!scp) throw unreadable();
@@ -156,12 +157,12 @@ async function create(file: string | undefined, stack: string | undefined): Prom
   const path = file === undefined ? join(root, DEFAULT_CONFIG) : resolve(file);
   const present = () => new InitError(`すでにあるので、上書きしません: ${path}\n作り直すなら、このファイルを消してから実行してください`);
   if (exists(path)) throw present();
-  // 既定の場所は、追跡されていると、作っても snpa start が読まない。別の場所に作るときも、runsRoot の場所はリポジトリに決めさせない
-  const atDefault = path === join(root, DEFAULT_CONFIG);
-  if (atDefault ? isDefaultConfigTracked(root) : isRunsRootTracked(root)) {
-    const target = atDefault ? `${dirname(DEFAULT_CONFIG)} か ${DEFAULT_CONFIG}` : `${dirname(DEFAULT_CONFIG)} か ${RUNS_ROOT}`;
-    throw new InitError(`${target} が Git に追跡されているので、作りません。git rm -r --cached で追跡から外してから実行してください`);
-  }
+  const tracked = (target: string) =>
+    new InitError(`${dirname(DEFAULT_CONFIG)} か ${target} が Git に追跡されているので、作りません。git rm -r --cached で追跡から外してから実行してください`);
+  // どこに作るときも、runsRoot の場所はリポジトリに決めさせない
+  if (isRunsRootTracked(root)) throw tracked(RUNS_ROOT);
+  // 既定の場所の設定は、追跡されていると、作っても snpa start が読まない
+  if (path === join(root, DEFAULT_CONFIG) && isDefaultConfigTracked(root)) throw tracked(DEFAULT_CONFIG);
 
   const origin = gitConfig(root, "--get-all", "remote.origin.url")?.split("\n")[0];
   if (!origin) throw new InitError("origin がありません。git remote add origin https://github.com/<owner>/<name>.git で追加してから実行してください");

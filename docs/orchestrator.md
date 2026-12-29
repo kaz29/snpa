@@ -22,8 +22,8 @@ GITHUB_TOKEN=... snpa start [-f <path> | <config>]
 ### 設定の形式と場所
 - 設定は YAML として読む。JSON も読める
 - 場所は `-f <path>` か位置引数で指定する。指定が無ければ、リポジトリの直下の `.snpa/config.yaml`
-- 指定なしで読む `.snpa/config.yaml` が Git に追跡されていたら、読まずに終了コード 2 で終える。`.snpa` や設定が追跡されたシンボリックリンクやサブモジュールの場合、リンクの先が追跡されている場合も同じ（`src/default-config.ts`、[D201](decisions/D201-init-and-yaml-config.md)）。指定した場所の設定は、追跡されていても読む
-- `snpa init`（`src/init.ts`）は、`origin`、`git ls-remote --symref origin HEAD`、`git config` から設定を作る。既定の場所に作るときは、上の条件で追跡されていたら作らない。`-f` で別の場所に作るときは、`.snpa` 自体か `.snpa/runs` が追跡されている場合だけ作らない（`runsRoot` の場所をリポジトリに決めさせない）。使い方は [packages/cli/README.md](../packages/cli/README.md)
+- 指定なしで読む `.snpa/config.yaml` が Git に追跡されていたら、読まずに終了コード 2 で終える。`.snpa` や設定が追跡されたシンボリックリンクやサブモジュールの場合、リンクの先が追跡されている場合、OS が同じ名前とみなす別の文字（macOS の `.ſnpa` など）で追跡されている場合も同じ（`src/default-config.ts`、[D201](decisions/D201-init-and-yaml-config.md)）。指定した場所の設定は、追跡されていても読む
+- `snpa init`（`src/init.ts`）は、`origin`、`git ls-remote --symref origin HEAD`、`git config` から設定を作る。`.snpa` 自体か `.snpa/runs` が追跡されていたら、`-f` があっても作らない（`runsRoot` の場所をリポジトリに決めさせない）。既定の場所に作るときは、上の条件で設定が追跡されている場合も作らない。使い方は [packages/cli/README.md](../packages/cli/README.md)
 
 ### GitHub のトークン（`GITHUB_TOKEN`）に必要な権限
 対象のリポジトリだけを選んだ fine-grained PAT なら、次の権限を付ける。オーケストレーターと sandbox（PR の作成）で同じトークンを使う。

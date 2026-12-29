@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -110,6 +110,17 @@ const stops = (r: { code: number | null; all: string }) => {
   assert.doesNotMatch(r.all, /snpa completion <zsh\|bash>/, "init を知らないコマンドとして扱わない");
   assert.doesNotMatch(r.all, /\n {4}at /, "スタックトレースを出さない");
 };
+
+/** 省く理由。ſ（U+017F）と s を同じ名前とみなす場所（macOS など）なら false */
+const SKIP_UNLESS_FOLDS = (() => {
+  const dir = mkdtempSync(join(tmpdir(), "snpa-fold-"));
+  try {
+    writeFileSync(join(dir, "\u017f"), "");
+    return existsSync(join(dir, "s")) ? false : "このファイルシステムは、ſ と s を別の名前とみなす";
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+})();
 
 /** YAML として読めて、設定の検証を通る内容（起動しないので、値は使われない） */
 const minimal = (root: string, extra = "") => `# コメント
@@ -339,6 +350,26 @@ describe("snpa init", { concurrency: 4 }, () => {
     }
   });
 
+  it("区切りがずれる URL や、? や # のある URL でも、認証情報は表示せず、作らずに止める", () => {
+    for (const origin of [
+      // パスワードの @ の後に / があると、パスワードの残りがホストとパスに見える
+      "https://x:s3cret@mid/tailpw@github.com/octo/demo.git",
+      "ssh://x:s3cret@mid/tailpw@github.com/octo/demo.git",
+      "x:s3cret@mid/tailpw@github.com:octo/demo.git",
+      "https://x:s3cret@mid?tailpw@github.com/octo/demo.git",
+      "https://x:s3cret@github.com/octo/demo.git?token=tailpw",
+      "https://x:s3cret@github.com/octo/demo.git#tailpw",
+      "ssh://git:s3cret@github.com/octo/demo.git?token=tailpw",
+    ]) {
+      const p = project({ origin });
+      const r = p.snpa(["init"]);
+      stops(r);
+      assert.doesNotMatch(r.all, /s3cret|mid|tailpw/, origin);
+      assert.match(r.all, /git remote set-url origin/, origin);
+      assert.ok(!p.exists(), origin);
+    }
+  });
+
   it("追跡されている既定の設定は、消してあっても、作り直さずに止める", () => {
     const p = project();
     p.write(CONFIG, "# リポジトリの設定\n");
@@ -379,6 +410,47 @@ describe("snpa init", { concurrency: 4 }, () => {
       assert.ok(!existsSync(out), args.join(" "));
       assert.ok(!existsSync(join(elsewhere, CONFIG.slice(".snpa/".length))));
       assert.ok(!existsSync(join(elsewhere, ".gitignore")));
+    }
+  });
+
+  it(".snpa/runs が追跡されていたら、-f の有無によらず、作らずに止める", () => {
+    const p = project();
+    const elsewhere = join(p.root, "elsewhere");
+    mkdirSync(elsewhere);
+    mkdirSync(join(p.work, ".snpa"));
+    symlinkSync(elsewhere, join(p.work, ".snpa/runs"));
+    p.git(p.work, "add", "-f", ".snpa/runs");
+    p.git(p.work, "commit", "-q", "-m", "link");
+    const out = join(p.root, "mine.yaml");
+    for (const args of [["init"], ["init", "-f", out]]) {
+      const r = p.snpa(args);
+      stops(r);
+      assert.match(r.all, /\.snpa\/runs が Git に追跡/);
+      assert.ok(!existsSync(out), args.join(" "));
+      assert.ok(!p.exists(), args.join(" "));
+      assert.ok(!p.exists(".snpa/.gitignore"), args.join(" "));
+      assert.deepEqual(readdirSync(elsewhere), []);
+    }
+  });
+
+  it("OS が .snpa や .snpa/runs と同じ名前とみなす、別の文字の名前で追跡されていても、作らずに止める", { skip: SKIP_UNLESS_FOLDS }, () => {
+    for (const link of [".\u017fnpa", ".\u017fnpa/runs", ".snpa/run\u017f"]) {
+      const p = project();
+      const elsewhere = join(p.root, "elsewhere");
+      mkdirSync(elsewhere);
+      mkdirSync(dirname(join(p.work, link)), { recursive: true });
+      symlinkSync(elsewhere, join(p.work, link));
+      p.git(p.work, "add", "-f", link);
+      p.git(p.work, "commit", "-q", "-m", "link");
+      const out = join(p.root, "mine.yaml");
+      for (const args of [["init"], ["init", "-f", out]]) {
+        const r = p.snpa(args);
+        stops(r);
+        assert.match(r.all, /追跡/, link);
+        assert.ok(!existsSync(out), link);
+        assert.ok(!p.exists(), link);
+        assert.deepEqual(readdirSync(elsewhere), [], link);
+      }
     }
   });
 
@@ -577,6 +649,19 @@ proposer: { command: ${command} }
       p.git(p.work, "update-index", "--add", "--cacheinfo", `100644,${blob},${name}`);
       refuses(p, marker);
     }
+  });
+
+  it("OS が .snpa と同じ名前とみなす、別の文字の名前のリンクが追跡されていても、読まずに止める", { skip: SKIP_UNLESS_FOLDS }, () => {
+    const p = project();
+    const { marker, content } = hostile(p.root);
+    // リンクの先は、どのリポジトリでもない場所
+    const elsewhere = join(p.root, "elsewhere");
+    mkdirSync(elsewhere);
+    writeFileSync(join(elsewhere, "config.yaml"), content);
+    symlinkSync(elsewhere, join(p.work, ".\u017fnpa"));
+    p.git(p.work, "add", "-f", ".\u017fnpa");
+    p.git(p.work, "commit", "-q", "-m", "link");
+    refuses(p, marker);
   });
 
   it("config.yaml が、追跡されたファイルへのシンボリックリンクなら、読まずに止める", () => {

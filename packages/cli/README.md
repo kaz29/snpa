@@ -98,7 +98,7 @@ defaultStack: "node-pnpm"
 - `.snpa/.gitignore` に `*` を書くので、設定はコミットされない。リポジトリの `.gitignore` は変えない
 - `-f <path>`（`--file`）で作る場所を変えられる。`snpa start -f <path>`（または `snpa start <path>`）で読む。JSON で書いた設定も読める
 - `-f` が無いと、リポジトリの直下の `.snpa/config.yaml` を読む。設定のコマンドはこのマシンで実行されるので、このファイルが Git に追跡されていたら読まない
-- `.snpa/config.yaml` が追跡されていたら、`snpa init` も作らない。`-f` で別の場所に作るときは、`.snpa` 自体か `.snpa/runs` が追跡されている場合だけ作らない
+- `.snpa` 自体か `.snpa/runs` が Git に追跡されていたら、`snpa init` は作らない（`-f` があっても同じ）。`.snpa/config.yaml` が追跡されているときも、`-f` で別の場所を指定しなければ作らない
 
 `.snpa/runs` には対象リポジトリの clone ができる。テスト、lint、ビルド、エディタの検索などの対象が、ドットで始まるディレクトリを含むツールでは、`.snpa/` を除外する（例: Jest の `testPathIgnorePatterns` と `modulePathIgnorePatterns`、`.dockerignore`）。どのツールが拾うかは、確かめていない。
 

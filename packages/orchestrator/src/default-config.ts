@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { plainText } from "@snpa/common";
 
@@ -38,12 +38,46 @@ const trackedUnder = (dir: string, path: string): string[] =>
   localGit(dir, "ls-files", "-z", "--", `:(literal,icase)${path}`).split("\0").filter(Boolean);
 
 /**
+ * dir の中の path の名前。渡した名前と、ディスク上の名前（macOS は .ſnpa も .snpa として開くが、Git の icase では一致しない）。
+ * リンク自身の名前が要るので、realpath は使わない。確かめられなければ例外
+ */
+function namesOf(dir: string, path: string): string[] {
+  let actual = "";
+  for (const part of path.split("/")) {
+    const parent = join(dir, actual);
+    const stat = lstatSync(join(parent, part), { throwIfNoEntry: false, bigint: true });
+    let name: string | undefined = part;
+    if (stat) {
+      const entries = readdirSync(parent);
+      if (!entries.includes(part)) {
+        name = entries.find((e) => {
+          const s = lstatSync(join(parent, e), { throwIfNoEntry: false, bigint: true });
+          return s?.ino === stat.ino && s.dev === stat.dev;
+        });
+      }
+      if (name === undefined) throw new Error(`ディスク上の名前を確かめられません: ${join(parent, part)}`);
+    }
+    actual = actual ? `${actual}/${name}` : name;
+  }
+  return [...new Set([path, actual])];
+}
+
+/** path の親のディレクトリ自体（リンクやサブモジュール）か、path（とその下）が追跡されているか */
+const isTracked = (root: string, path: string): boolean =>
+  namesOf(root, path).some((name) => {
+    const target = name.toLowerCase();
+    const parent = dirname(target);
+    return trackedUnder(root, dirname(name))
+      .map((p) => p.toLowerCase())
+      .some((p) => p === parent || p === target || p.startsWith(`${target}/`));
+  });
+
+/**
  * root の .snpa/config.yaml が、Git に追跡されたものか。.snpa や設定が、追跡されたシンボリックリンクやサブモジュールの場合と、
  * リンクの先が追跡されている場合も含む。確かめられなければ例外
  */
 export function isDefaultConfigTracked(root: string): boolean {
-  const names = [dirname(DEFAULT_CONFIG), DEFAULT_CONFIG];
-  if (trackedUnder(root, names[0]!).some((p) => names.includes(p.toLowerCase()))) return true;
+  if (isTracked(root, DEFAULT_CONFIG)) return true;
   const path = join(root, DEFAULT_CONFIG);
   if (!existsSync(path)) return false;
   const real = realpathSync.native(path);
@@ -58,9 +92,4 @@ export function isDefaultConfigTracked(root: string): boolean {
 }
 
 /** .snpa 自体（リンクやサブモジュール）か、runsRoot が追跡されているか。確かめられなければ例外 */
-export function isRunsRootTracked(root: string): boolean {
-  const dir = dirname(RUNS_ROOT);
-  return trackedUnder(root, dir)
-    .map((p) => p.toLowerCase())
-    .some((p) => p === dir || p === RUNS_ROOT || p.startsWith(`${RUNS_ROOT}/`));
-}
+export const isRunsRootTracked = (root: string): boolean => isTracked(root, RUNS_ROOT);

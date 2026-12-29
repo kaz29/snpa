@@ -174,6 +174,8 @@ export class Orchestrator {
   private readonly pendingLabels = new Map<string, PendingLabel>();
   /** runId → issue にまだ投稿できていない完了のコメント（次の tick でやり直す） */
   private readonly pendingComments = new Map<string, { issueId: string; body: string }>();
+  /** runId → まだ Draft を外していない、完了した run の PR（次の tick でやり直す） */
+  private readonly pendingReadies = new Map<string, { issueId: string; prNumber: number }>();
   /** ワークスペースの準備に失敗し、次に試す時刻を待っている issue。ラベルは ready のままなので、再起動で忘れてもよい */
   private readonly prepareRetries = new Map<string, { failures: number; at: number }>();
   /** runId → 反映に失敗した回答、失敗した回数、やり直してよい時刻(epoch ms) */
@@ -214,7 +216,7 @@ export class Orchestrator {
   }
 
   /**
-   * 再起動後の復旧: state.json から「実行中だったもの」「再試行待ち」「反映できていないラベル」「投稿できていないコメント」を拾い直す。
+   * 再起動後の復旧: state.json から「実行中だったもの」「再試行待ち」「反映できていないラベル」「投稿できていないコメント」「外していない Draft」を拾い直す。
    * 以前の版で処理中だった run が残っていれば LegacyStateError。
    */
   recover(): void {
@@ -253,6 +255,7 @@ export class Orchestrator {
   private recoverRun(runId: string, state: RunStateFile | null, unreadable: boolean): void {
     if (state?.pendingLabel) this.pendingLabels.set(runId, { issueId: state.issueId, ...state.pendingLabel });
     if (state?.pendingComment) this.pendingComments.set(runId, { issueId: state.issueId, body: state.pendingComment });
+    if (state?.pendingReady !== undefined) this.pendingReadies.set(runId, { issueId: state.issueId, prNumber: state.pendingReady });
     if (state) this.settleClosed(state);
     this.closeAccepted(runId);
 
@@ -320,6 +323,7 @@ export class Orchestrator {
     for (const runId of [...this.orphans]) if (!this.orphanAlive(runId)) this.orphans.delete(runId);
     for (const step of [
       this.flushLabels,
+      this.flushReadies,
       this.flushComments,
       this.stopUnreadableRuns,
       this.checkRecoveredStops,
@@ -423,6 +427,7 @@ export class Orchestrator {
   private forgetRun(runId: string): void {
     this.keepUntil.delete(runId);
     this.replyRetries.delete(runId);
+    this.pendingReadies.delete(runId); // 保持期間を過ぎても外せていなければ、あきらめる
     this.recoveredStops.delete(runId);
     this.unreadableRuns.delete(runId);
     this.events.forget(runId);
@@ -615,6 +620,9 @@ export class Orchestrator {
     state.issueTitle ??= issue.title;
     state.status = "running";
     state.needsClean = true;
+    // 前の完了の分は取りやめる。次に完了したときに外す
+    state.pendingReady = undefined;
+    this.pendingReadies.delete(state.runId);
     state.pendingLabel = { label: this.cfg.labels.running, since: this.now().toISOString() };
   }
 
@@ -797,8 +805,10 @@ export class Orchestrator {
           status?.pr
             ? `実装が完了し、PRを作成しました。レビューをお願いします: ${status.pr.url}`
             : `実装が完了しました（PR URLが取得できていません。ブランチ \`${state.branch}\` を確認してください）。`,
+          status?.pr?.number,
         );
         await this.applyLabel(runId);
+        await this.markReady(runId);
         await this.postComment(runId);
         break;
       }
@@ -923,6 +933,7 @@ export class Orchestrator {
     this.unreadableRuns.delete(runId);
     this.replyRetries.delete(runId);
     this.prepareRetries.delete(runId);
+    this.cancelReady(runId);
 
     let stop: Stop | null = null;
     let created = false;
@@ -1298,15 +1309,17 @@ export class Orchestrator {
     return runDir(this.cfg.runsRoot, runId);
   }
 
-  /** run を終える state を保存する。ラベルは続けて applyLabel で、コメントは postComment で反映する。 */
-  private finishRun(state: RunStateFile, label: string | null, comment?: string): void {
+  /** run を終える state を保存する。ラベルは続けて applyLabel で、Draft は markReady で、コメントは postComment で反映する。 */
+  private finishRun(state: RunStateFile, label: string | null, comment?: string, prNumber?: number): void {
     state.status = "done";
     state.instructions = undefined;
     state.pendingLabel = { label, since: this.now().toISOString() };
     if (comment) state.pendingComment = comment;
+    if (prNumber !== undefined) state.pendingReady = prNumber;
     saveState(this.cfg.runsRoot, state);
     this.pendingLabels.set(state.runId, { issueId: state.issueId, ...state.pendingLabel });
     if (comment) this.pendingComments.set(state.runId, { issueId: state.issueId, body: comment });
+    if (prNumber !== undefined) this.pendingReadies.set(state.runId, { issueId: state.issueId, prNumber });
   }
 
   /** 解決した停止の記録（receipts/ と closed.json）を、無ければ書く。 */
@@ -1395,6 +1408,7 @@ export class Orchestrator {
           // ラベルを決めた後に付いた ready は、人の仕切り直し。それ以前のものは実行中などに付いたものなので、一緒に外す
           if (Date.parse(at) > Date.parse(p.since)) {
             await this.moveTo(p.issueId, L.ready); // 他の状態ラベルだけを外し、dispatchReady に任せる
+            this.cancelReady(runId);
             this.clearPendingLabel(runId);
             continue;
           }
@@ -1413,6 +1427,59 @@ export class Orchestrator {
     this.pendingLabels.delete(runId);
     this.updateState(runId, (s) => {
       s.pendingLabel = undefined;
+    });
+  }
+
+  /**
+   * 完了した run の PR の Draft を外す。`ai:review` を付けられるまでは外さない。
+   * 失敗したら次の tick（再起動後も含む）でやり直す。権限の不足は直らないのでやめる（人が手で外せるので、終了はしない）。
+   */
+  private async markReady(runId: string): Promise<void> {
+    const p = this.pendingReadies.get(runId);
+    if (!p || this.denied || this.pendingLabels.has(runId)) return;
+    try {
+      await this.d.tracker.markReadyForReview(p.prNumber);
+    } catch (e) {
+      const error = (e as Error).message;
+      if (!(e instanceof TrackerPermissionError)) {
+        this.log("error", "failed to mark pull request ready for review; will try again", { runId, pr: p.prNumber, error });
+        return;
+      }
+      const { owner, name } = this.cfg.repo;
+      this.log(
+        "error",
+        `権限がないため、PR ${owner}/${name}#${p.prNumber} の Draft を外せません。手で「Ready for review」を押してください。次からは外せるように、トークンに Pull requests: Read and write の権限があるかを確かめてください。`,
+        { runId, error },
+      );
+    }
+    this.actions++;
+    this.cancelReady(runId);
+  }
+
+  /** 前回までに外せなかった Draft をやり直す */
+  private async flushReadies(): Promise<void> {
+    for (const [runId, p] of [...this.pendingReadies]) {
+      if (this.denied) return;
+      if (this.pendingLabels.has(runId)) continue;
+      try {
+        // 完了のラベルを付けるときに ai:ready は外すので、付いていれば人が付け直したもの
+        if ((await this.d.tracker.getIssue(p.issueId)).labels.includes(this.cfg.labels.ready)) {
+          this.cancelReady(runId);
+          continue;
+        }
+      } catch (e) {
+        this.log("error", "failed to get issue; will try again", { runId, error: (e as Error).message });
+        continue;
+      }
+      await this.markReady(runId);
+    }
+  }
+
+  /** Draft を外す予定を消す（外し終えた、または取りやめた） */
+  private cancelReady(runId: string): void {
+    if (!this.pendingReadies.delete(runId)) return;
+    this.updateState(runId, (s) => {
+      s.pendingReady = undefined;
     });
   }
 

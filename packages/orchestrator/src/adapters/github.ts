@@ -39,7 +39,7 @@ const RATE_LIMIT_DEFAULT_MS = 60_000;
 /** GitHub の枠は 1 時間ごとに戻る。応答の時刻がおかしくても、これより長くは待たない */
 const RATE_LIMIT_MAX_MS = 60 * 60_000;
 
-/** GitHub Issues を Tracker として使うアダプタ（REST API）。 */
+/** GitHub Issues を Tracker として使うアダプタ（REST API。REST でできないことは GraphQL）。 */
 export class GitHubTracker implements Tracker {
   private readonly base: string;
   private readonly graphqlUrl: string;
@@ -111,16 +111,26 @@ export class GitHubTracker implements Tracker {
     return out;
   }
 
-  /** GraphQL は、失敗しても 200 で返し、errors に理由を入れる */
+  /** GraphQL は、失敗しても 200 で返し、errors に理由を入れる。権限の不足も 200 で返ることがある */
+  private async graphqlData<T>(query: string, variables: Record<string, unknown>): Promise<T> {
+    const res = await this.send("POST", this.graphqlUrl, { query, variables });
+    if (!res.ok) throw await this.failure(res, "GraphQL");
+    const json = JSON.parse(await res.text()) as { data?: T | null; errors?: { type?: string; message: string }[] };
+    if (json.errors?.length) {
+      const denied = json.errors.some((e) => e.type === "FORBIDDEN" || e.type === "INSUFFICIENT_SCOPES");
+      throw new (denied ? TrackerPermissionError : Error)(`GitHub GraphQL -> ${json.errors.map((e) => e.message).join("; ")}`);
+    }
+    if (!json.data) throw new Error("GitHub GraphQL -> 応答に data がありません");
+    return json.data;
+  }
+
+  /** 対象のリポジトリを読む query */
   private async graphql<T>(selection: string, variables: Record<string, unknown> = {}, params = ""): Promise<T> {
     const { owner, repo } = this.o;
     const query = `query($owner:String!,$repo:String!${params}){repository(owner:$owner,name:$repo){${selection}}}`;
-    const res = await this.send("POST", this.graphqlUrl, { query, variables: { owner, repo, ...variables } });
-    if (!res.ok) throw await this.failure(res, "GraphQL");
-    const json = JSON.parse(await res.text()) as { data?: { repository?: T | null }; errors?: { message: string }[] };
-    if (json.errors?.length) throw new Error(`GitHub GraphQL -> ${json.errors.map((e) => e.message).join("; ")}`);
-    if (!json.data?.repository) throw new Error("GitHub GraphQL -> リポジトリを読めません");
-    return json.data.repository;
+    const data = await this.graphqlData<{ repository?: T | null }>(query, { owner, repo, ...variables });
+    if (!data.repository) throw new Error("GitHub GraphQL -> リポジトリを読めません");
+    return data.repository;
   }
 
   /** GraphQL を使えるか試す。使えなければ例外。 */
@@ -189,6 +199,18 @@ export class GitHubTracker implements Tracker {
       await this.req("DELETE", `/issues/${id}/labels/${encodeURIComponent(name)}`, undefined, [404]); // 無いラベルは無視
     }
     if (change.add?.length) await this.req("POST", `/issues/${id}/labels`, { labels: change.add });
+  }
+
+  /** REST の PR の更新では Draft を外せないので、GraphQL を使う */
+  async markReadyForReview(prNumber: number): Promise<void> {
+    const { pullRequest: pr } = await this.graphql<{ pullRequest: { id: string; isDraft: boolean; state: "OPEN" | "CLOSED" | "MERGED" } | null }>(
+      "pullRequest(number:$number){id isDraft state}",
+      { number: prNumber },
+      ",$number:Int!",
+    );
+    if (!pr) throw new Error(`GitHub GraphQL -> PR #${prNumber} を読めません`);
+    if (!pr.isDraft || pr.state !== "OPEN") return;
+    await this.graphqlData("mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id}){pullRequest{isDraft}}}", { id: pr.id });
   }
 
   /**

@@ -31,6 +31,8 @@ export const RunStateFile = z.object({
   pendingLabel: z.object({ label: z.string().nullable(), since: IsoDateTime }).optional(),
   /** issue にまだ投稿できていない完了のコメント。投稿できたら消す。 */
   pendingComment: z.string().min(1).optional(),
+  /** 完了した run の、まだ Draft を外していない PR の番号。ラベルを反映できた後に外し、外せたら消す。 */
+  pendingReady: z.number().int().optional(),
   /** 承認済みの解消内容。再開のたびに sandbox へ渡す。 */
   resolutions: z.array(Resolution).default([]),
   /** 起動した後、まだ片付けていない（sandbox の volume が残っていることがある）。issue が閉じたら片付けて false に戻す。 */

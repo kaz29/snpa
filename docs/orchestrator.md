@@ -10,6 +10,14 @@ GITHUB_TOKEN=... snpa start <config.json>
 
 `start.ts` は config を検証し、依存（`GitHubTracker` / `CommandProposer` / `GitOps` / `ProcessRunner`）を組み立てて `recover()` → `tick()` を `pollIntervalMs` ごとに回す。SIGINT/SIGTERM を受けると新しい sandbox の起動をやめ、動いている sandbox に SIGTERM を送り、すべて終わるまで待って終了する（`killGraceMs` を過ぎたものは SIGKILL。止めた run は次回起動時の `recover()` で再開）。起動の直前でラベルの更新を待っていた run も起動しない（state は `running` で保存済みなので、同じく `recover()` で再開する）。処理中の tick は 3 秒だけ待つ。常駐の仕組み（systemd など）の停止の猶予は `killGraceMs` より長くする。`node` が Volta の shim だと、shim に送った SIGTERM は本体に届かず、本体が動き続ける。`snpa` を Volta で入れたときの `snpa` も shim なので同じ。常駐させるときは、`snpa doctor` が示す `node` と CLI の絶対パスで起動し、本体に直接シグナルを送る。動いている間に `snpa` や `node` を更新すると、次に起動する sandbox が前の場所を見つけられないことがあるので、止めてから更新する。
 
+常駐を始めるときは、issue を待ち始めたことを示す info のログを 1 回だけ出す。着手できる issue が無くても出るので、待機していることが分かる。`recover()` の後、最初に issue を確認する前に出す。`--check` や、起動時のエラーで終わるときは出さない。
+
+```json
+{"ts":"...","level":"info","message":"started; waiting for issues","repo":"your-org/your-repo","label":"ai:ready","runsRoot":"/path/to/runs"}
+```
+
+`repo` は `<owner>/<name>`、`label` は `labels.ready`、`runsRoot` は絶対パス。
+
 ### GitHub のトークン（`GITHUB_TOKEN`）に必要な権限
 対象のリポジトリだけを選んだ fine-grained PAT なら、次の権限を付ける。オーケストレーターと sandbox（PR の作成）で同じトークンを使う。
 
@@ -57,7 +65,7 @@ GITHUB_TOKEN=... snpa start --check <config.json>
 - run は clone の中で sandbox CLI を動かすので、`sandbox.cli` の相対パスは見つからない。点検では `runsRoot` に作った一時ディレクトリで動かし、これを見つける
 
 ### herdr への状態の報告
-`snpa start` を [herdr](https://herdr.dev/) のペインの中で動かすと、全 run をまとめた 1 つの状態を herdr に伝える（`src/herdr.ts`、D48）。設定は要らない。**本物の herdr では未確認**（コマンドの書式は herdr 0.9.5 の `--help` で確かめ、テストは引数を記録する偽のコマンドで行った）。
+`snpa start` を [herdr](https://herdr.dev/) のペインの中で動かすと、全 run をまとめた 1 つの状態を herdr に伝える（`src/herdr.ts`、D49）。設定は要らない。**本物の herdr では未確認**（コマンドの書式は herdr 0.9.5 の `--help` で確かめ、テストは引数を記録する偽のコマンドで行った）。
 
 上から順に調べ、最初に当てはまったものを伝える。
 

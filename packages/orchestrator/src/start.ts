@@ -138,6 +138,11 @@ export async function start(argv: string[], { self }: { self?: string[] } = {}):
       void stop(0);
     });
   }
+  log("info", "started; waiting for issues", {
+    repo: `${config.repo.owner}/${config.repo.name}`,
+    label: config.labels.ready,
+    runsRoot: config.runsRoot,
+  });
   void loop();
   return stopped;
 }

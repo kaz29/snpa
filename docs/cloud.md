@@ -1,0 +1,187 @@
+# クラウドで動かす・複数のリポジトリを扱う（設計案）
+
+snpa を手元のマシンではなく Azure で動かし、マイクロサービスのように複数のリポジトリに分かれたサービスを扱うための方針。
+今の構成は [architecture.md](architecture.md)、コンテナと通信の制限は [container.md](container.md) と [egress.md](egress.md)。
+
+> **状態**: 案。何も実装していない。Azure の仕様は 2026-12-29 に公式の資料を読んで確かめたもので、**実機では未確認**。基盤は「実機での確認」の結果で決め、決めたら [decisions.md](decisions.md) に足す。
+
+## 要点
+1. 第一候補は **Azure Container Apps（ACA）Sandboxes**。run ごとに microVM を 1 つ作り、その中で今の sandbox CLI と Docker をそのまま動かす
+2. microVM の中で Docker が動くかは、資料では断定できない。**動かなければ、VM で今の構成のまま動かす**
+3. 複数のリポジトリは、**1 run = 1 リポジトリ = 1 PR のまま**、issue の依存関係でつなぐ
+4. 認証情報の隔離、`.git` の保護、通信の制限（D11、D21、D25、D32）は緩めない
+
+## 実行基盤
+
+### 比較
+
+| 案 | 判断 | 理由 |
+|---|---|---|
+| 通常の ACA（App / Job）だけで動かす | 不採用 | 特権コンテナを使えない。snpa に要る Docker 28.0 以上を、中で動かせない |
+| **ACA Sandboxes の中で、sandbox CLI と Docker を動かす** | **第一候補** | 隔離の仕組みを作り直さずに済む。run が microVM ごとに分かれるので、ほかの run も巻き込まない |
+| Docker の代わりに、ACA Sandboxes の API を使う | 見送り | 下記 |
+| VM と Docker | 代替 | 今のまま動く見込み。OS の更新と、待機中の費用がかかる |
+
+Docker を API に置き換えない理由は次のとおり。
+
+| 今の仕組み | ACA Sandboxes の機能だけで作る場合 |
+|---|---|
+| 中継の本文の検査（[egress.md](egress.md)） | 出口の規則は宛先、パス、メソッドなどで判定する。本文を見る機能は資料に無い |
+| `allowHosts` 以外は経路ごと無い（D32） | 宛先ごとに断れるが、HTTP 以外の TCP、UDP、DNS をどう扱うかは資料に無い |
+| `services` の DB に TCP でつなぐ（D38） | sandbox どうしの TCP 通信は資料に無い |
+
+### ACA Sandboxes について分かったこと
+
+| 項目 | 資料の内容 |
+|---|---|
+| 隔離 | 1 つごとに microVM。独自のカーネルを持つ |
+| Docker | 動くとは明記されていない。用意されたイメージ `azure-dev` の道具の一覧に Docker がある |
+| 大きさ | 最大 16 コア、メモリ 32 GiB、ディスク 320 GiB |
+| リージョン | 東日本と西日本がある |
+| 自動停止 | 既定は 300 秒の無操作。変更できる。長いコマンドの実行中を操作とみなすかは、はっきりしない |
+| 実行時間の上限 | 記載なし |
+| 提供の段階 | 専用サイトでは GA。SDK などにはプレビュー版の表記が残る。SLA の記載は見つからない |
+| 操作 | CLI のほか、TypeScript の SDK（`@azure/containerapps-sandbox`）がある |
+
+## 第一候補の構成
+
+```mermaid
+flowchart LR
+  GH["GitHub<br/>issue / ブランチ / PR"]
+  subgraph App["ACA の App（常に 1 つ）"]
+    O["orchestrator"]
+    L["遠隔実行のラッパー<br/>（新しく作る）"]
+    R[("runs/<br/>永続ストレージ")]
+  end
+  subgraph VM["ACA Sandbox（run ごとの microVM）"]
+    S["sandbox CLI"]
+    subgraph D["Docker（今と同じ）"]
+      W["作業用コンテナ"]
+      P["中継 / 出口"]
+      V["DB など"]
+    end
+  end
+  O -- "ポーリング、ラベル" --> GH
+  O -- "sandbox.cli として起動" --> L
+  O --- R
+  L -- "clone と request.json" --> S
+  S -- "status.json / events.jsonl" --> L
+  S --> D
+  S -- "push、Draft PR" --> GH
+```
+
+認証情報は、今のホストにあたる **microVM の中の、作業用コンテナの外**に置く。AI の書いたコードから見える範囲は、今と変わらない。
+
+orchestrator と sandbox は CLI とファイルだけでつながっている（D3）。`sandbox.cli` に書くコマンドを差し替えれば、orchestrator の変更を小さくできる。
+
+### ラッパーの役割
+
+| 場面 | すること |
+|---|---|
+| `run --request` | microVM を用意し、`work/` と `out/` を送って、中で `snpa run --request` を動かす。終了コードをそのまま返す |
+| 実行中 | `status.json` と `events.jsonl` を書き戻す。止まると、orchestrator が無応答とみなす（既定 5 分） |
+| SIGTERM | 中の `snpa` に伝え、終わるのを待つ。`killGraceMs`（既定 10 秒）で足りるかを確かめる |
+| 終了 | `out/` と、`work/` のコミットを書き戻す |
+| `clean --output-dir` | microVM を消す。orchestrator は 60 秒で打ち切る |
+| `doctor` | `snpa start --check` から呼ばれる。Azure の権限も点検する |
+
+特に気をつけること:
+
+- **コミットを失わない**。中断した run は push しない（[container.md](container.md)「実行の流れ」）。microVM を先に消すと、そのコミットは失われる。書き戻せたことを確かめてから消す
+- **残った run を止める**。ラッパーが SIGKILL されても、microVM の中の run は動き続ける。orchestrator が止められるのは手元のプロセスだけなので、ラッパーは起動のたびに、同じ run の残りを止めてから始める
+- **パスをそろえる**。`request.json` には絶対パスが入り、コンテナや volume の名前も `outputDir` から作る（D22）。microVM の中でも同じパスに置く
+
+### そのほかに決めること
+
+| 項目 | 方針 |
+|---|---|
+| `runs/` の置き場所 | App のディスクは作り直しで消えるので、永続ストレージが要る。中で git を動かすため、NFS の Azure Files を候補として試す（VNet が要る） |
+| orchestrator の二重起動 | App の更新中に、新旧の 2 つが重なりうる。別のコンテナのプロセスは PID では見分けられないので、#177 とは別に、期限付きのロックなどの排他が要る |
+| Claude の認証 | チームで使うなら API キー。サブスクリプションのトークンは使い回さない（[container.md](container.md)「Claude の認証」） |
+| GitHub の認証 | 複数のリポジトリでは、GitHub App が候補。トークンは 1 時間で切れるので、run の途中で更新する仕組みが要る。今は起動時の環境変数だけを使う |
+| 停止への回答 | 当面は、App のコンテナに入って `snpa reply` を使う。「`runs/` に入れる人だけが答える」（D8）は変わらない。Web などの入口を作るなら、本人の確認を含めて別に設計する |
+| イメージとキャッシュ | microVM が空だと、毎回イメージと依存を取得する。取得済みのディスクイメージから始める案がある。共通キャッシュを run の間で共有するかは、改ざんのリスク（D17）と合わせて決める |
+| microVM から外への通信 | sandbox CLI の通信も、Azure の出口の規則で絞れる。今の制限の代わりではなく、重ねて使う |
+
+## 実機での確認
+
+実装の前に、手動で確かめる。Claude は偽物を使うので、利用枠は使わない。Azure の費用はかかるので、終わったら sandbox group ごと消す。
+
+| # | 確かめること | 合格の条件 |
+|---|---|---|
+| 1 | Docker | root でないユーザーから、Docker 28.0 以上を使える |
+| 2 | 通信の制限 | `gateway_mode=isolated` のネットワークを作れて、中のコンテナから外、microVM、Azure の内部のアドレス（`169.254.169.254` を含む）に届かない |
+| 3 | snpa 全体 | リポジトリの clone で `pnpm test:real` が通る |
+| 4 | 長い実行 | 30 分間、出力の無いコマンドが止まらずに終わり、終了コードを取れる |
+| 5 | 停止と再開 | 実行中に microVM を止めて再開した後、同じ `request.json` で続きから動く |
+| 6 | 時間と費用 | 起動から `setup` の終わりまでの時間と、1 run あたりの費用を記録する |
+
+```mermaid
+flowchart TB
+  A["1〜3 を確かめる"] --> B{"すべて合格？"}
+  B -- いいえ --> V["VM で動かす"]
+  B -- はい --> C["4〜6 を確かめる"]
+  C --> D{"4、5 も合格？"}
+  D -- "いいえ（設定でも避けられない）" --> V
+  D -- はい --> E["ラッパーを作り、<br/>1 つのリポジトリで試す"]
+```
+
+2 が通らないときに、制限を緩めて続けることはしない。
+
+VM にする場合は、1 台で orchestrator と Docker を動かす。ラッパーは要らず、`runs/` も VM のディスクに置く。
+
+## 複数のリポジトリ
+
+### 原則: 1 run = 1 リポジトリ = 1 PR
+1 つの run で複数のリポジトリを変更する案は採らない。
+
+- 複数の PR を同時にマージする方法が無い。どの順でマージしても壊れないように、互換性を保つ変更に分ける必要は残る
+- 途中で落ちたときの再開、レビュー、push の権限が、リポジトリの数だけ複雑になる
+- 契約（`request.json`）は、1 つのブランチと 1 つの PR を前提にしている
+
+### 段階
+
+| 段階 | できること | 必要な変更 |
+|---|---|---|
+| 1. 並べる | 各リポジトリの issue を、別々に処理する | ほぼ無し。リポジトリごとに設定と `runsRoot` を分けて `snpa start` を動かす。`concurrency` は合算されない |
+| 2. 順序をつなぐ | 別のリポジトリの issue が閉じるまで待つ | `blocked by <owner>/<repo>#N` を読む。今は同じリポジトリの `#N` だけ。相手の issue を読む権限も要る |
+| 3. 参照する | ほかのサービスの API 定義やコードを読んで実装する | 人が設定したリポジトリを、コミットを固定し、読み取り専用で作業用コンテナに見せる |
+| 4. 分ける | 1 つの要求から、各リポジトリの issue の案を作る | AI が案と依存関係を出し、人が承認してから起票する |
+
+1 と 2 を先に行う。3 と 4 は、実案件で必要になってから、それぞれ設計する。
+
+### 例: 注文に「配送希望日」を足す
+
+```mermaid
+flowchart LR
+  A["api-spec #12<br/>API 定義に項目を足す<br/>（省略可）"] --> B["order-service #34<br/>項目を受け取り、保存する"]
+  B --> C["web #56<br/>入力欄を足す"]
+```
+
+`order-service #34` の本文に `blocked by your-org/api-spec#12` と書く。人が `api-spec` の PR をマージして #12 が閉じると、#34 に着手する。
+
+待つのは issue が閉じるまでで、デプロイやパッケージの公開までは待たない。それが要るときは、済んでから人が issue を閉じる。
+
+### 安全
+- **段階 3 は、情報の漏れる範囲を広げる**。参照先のコードも、`allowHosts` の宛先を通して持ち出されうる（[egress.md](egress.md)「残るリスク」）。Claude の API にも送られる。作る前に、設計を文書にして承認を得る
+- 参照先は、issue の本文ではなく、人がマシンに置く設定で決める。issue の作者が、見せるリポジトリを増やせないようにするため
+- GitHub のトークンは、run ごとに対象のリポジトリだけに絞る
+
+### サービスをまたぐテスト
+相手が 1〜2 個なら、スタックの `services` に相手のイメージを書いて動かせる（[services.md](services.md)）。全体を通すテストは、対象リポジトリの CI か検証環境に任せる。
+
+## 進める順
+1. 実機での確認を行い、基盤を決める
+2. 1 つのリポジトリをクラウドで動かす
+3. 複数のリポジトリの段階 1、2 を作る。クラウドに依存しないので、先に手元で始めてもよい
+
+## 未決事項
+- 使うのは 1 人か、チームか（Claude の認証と、回答の入口が変わる）
+- 複数のリポジトリで先に要るのは、段階 2 の「順に実装する」か、段階 4 の「1 つの要求から分ける」か
+- 確認に使う Azure のサブスクリプションと、費用の上限
+
+## 参考
+- https://learn.microsoft.com/en-us/azure/container-apps/containers （特権コンテナの制約）
+- https://learn.microsoft.com/en-us/azure/container-apps/storage-mounts （Azure Files のマウント）
+- https://learn.microsoft.com/en-us/azure/container-apps/sandboxes-overview （ACA Sandboxes の概要）
+- https://sandboxes.azure.com/docs/sandboxes （専用の資料。[通信の規則](https://sandboxes.azure.com/docs/sandboxes/sandbox/egress)、[イメージ](https://sandboxes.azure.com/docs/sandboxes/disk-images)、[リージョン](https://sandboxes.azure.com/docs/sandboxes/regions)、[ライフサイクル](https://sandboxes.azure.com/docs/sandboxes/sandbox/lifecycle)）

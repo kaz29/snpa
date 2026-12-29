@@ -365,7 +365,7 @@ describe("status --follow: 端末", { skip: noPty }, () => {
   it("幅の狭い端末でも、スピナーの行が折り返さない", async () => {
     const run = makeRun([started, { ...phaseStarted("finalize"), ts: ago(10 * MINUTE) }], { phase: "finalize" });
     const f = follow(run.dir, { tty: true, cols: 40 });
-    const rows = (out: string) => plain(out).split("\n").filter((l) => l.includes("push と PR"));
+    const rows = (out: string) => plain(out).split("\n").filter((l) => l.includes("push と PR の作成中"));
     // 最後の行は、書いている途中のことがある
     await f.waitFor((o) => rows(o).filter((l) => l.includes("ループ 1/3")).length >= 5, "スピナー");
     for (const row of rows(f.out())) {

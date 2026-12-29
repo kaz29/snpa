@@ -22,12 +22,17 @@ function writeAtomic(runsRoot: string, name: string, value: unknown): void {
   const tmp = join(runsRoot, `.tmp-${randomUUID()}`);
   const fd = openSync(tmp, "wx");
   try {
-    writeFileSync(fd, JSON.stringify(value, null, 2));
-    fsyncSync(fd);
-  } finally {
-    closeSync(fd);
+    try {
+      writeFileSync(fd, JSON.stringify(value, null, 2));
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(tmp, join(runsRoot, name));
+  } catch (e) {
+    rmSync(tmp, { force: true }); // 書きかけを残さない
+    throw e;
   }
-  renameSync(tmp, join(runsRoot, name));
 }
 
 /** ファイルが無ければ null。ほかの理由で読めなければ例外 */
@@ -126,16 +131,34 @@ const unverifiable = (runsRoot: string, e: unknown) =>
 export function lockRunsRoot(runsRoot: string): () => void {
   const own = `.snpa-start-${randomUUID()}.json`;
   const release = () => rmSync(join(runsRoot, own), { force: true });
-  let others: number[];
+  const cannotWrite = (e: unknown) =>
+    new RunsRootError(`runsRoot に書き込めません。場所と権限を確かめてください: ${runsRoot}: ${(e as Error).message}`);
+  const cannotVerify = (e: unknown) => new RunsRootError(`${unverifiable(runsRoot, e)}\n確かめられないので、起動しません`);
+
   try {
     mkdirSync(runsRoot, { recursive: true });
-    const identity = identityOf(process.pid);
-    if (identity === null) throw new Error("自分のプロセスの情報を読めません");
+  } catch (e) {
+    throw cannotWrite(e);
+  }
+  let identity: string;
+  try {
+    const found = identityOf(process.pid);
+    if (found === null) throw new Error("自分のプロセスの情報を読めません");
+    identity = found;
+  } catch (e) {
+    throw cannotVerify(e);
+  }
+  try {
     writeAtomic(runsRoot, own, { pid: process.pid, process: identity });
+  } catch (e) {
+    throw cannotWrite(e);
+  }
+  let others: number[];
+  try {
     others = runningPids(runsRoot, { own, removeStale: true });
   } catch (e) {
     release();
-    throw new RunsRootError(`${unverifiable(runsRoot, e)}\n確かめられないので、起動しません`);
+    throw cannotVerify(e);
   }
   if (others.length) {
     release();

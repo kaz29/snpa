@@ -1,6 +1,7 @@
 import type { RunRequest } from "@snpa/common";
 import type { Finding, Findings } from "./findings.js";
 import { RunFailure } from "./flow.js";
+import { inertMarkdown } from "./markdown.js";
 import { issueTitle } from "./work-tree.js";
 
 /* Draft PR の作成（docs/finalize.md） */
@@ -9,6 +10,8 @@ const REQUEST_TIMEOUT_MS = 30_000;
 /** GitHub の上限は、題名 256 文字、本文 65,536 文字 */
 const TITLE_CHARS = 200;
 const SECTION_CHARS = 15_000;
+const PLACE_CHARS = 300;
+const OMITTED = "（長いので省略）";
 
 export interface GitHubAccess {
   owner: string;
@@ -138,23 +141,60 @@ export const earlyPullRequestText = (issue: RunRequest["issue"]): Pick<PullReque
   body: pullRequestBody(issue, PENDING),
 });
 
-export function pullRequestText(issue: RunRequest["issue"], review: Findings, commits: string): Pick<PullRequestInput, "title" | "body" | "details"> {
+export function pullRequestText(issue: RunRequest["issue"], review: Findings): Pick<PullRequestInput, "title" | "body" | "details"> {
   const should = review.findings.filter((f) => f.severity === "should");
+  const summary = fit(review.summary, SECTION_CHARS);
   const details = [
-    `## レビューの要約\n${codeBlock(review.summary)}`,
-    should.length > 0 && `## 直すかを人が決める指摘\n${codeBlock(should.map(line).join("\n"))}`,
-    `## コミット\n${codeBlock(commits)}`,
+    `## レビューの要約\n${summary.text || "（なし）"}${summary.cut ? `\n\n${OMITTED}` : ""}`,
+    should.length > 0 && `## 直すかを人が決める指摘（${should.length} 件）\n\n${findingList(should)}`,
   ].filter(Boolean).join("\n\n");
   return { title: issueTitle(issue, TITLE_CHARS), body: pullRequestBody(issue, details), details };
 }
 
-const line = (f: Finding) => `- ${f.file ? `${f.file}${f.line ? `:${f.line}` : ""}: ` : ""}${f.problem}${f.suggestion ? `\n  案: ${f.suggestion}` : ""}`;
+/** 全体が上限を超える分は、途中で切るか載せない */
+function findingList(findings: Finding[]): string {
+  const blocks: string[] = [];
+  let rest = SECTION_CHARS;
+  let cut = false;
+  for (const [i, f] of findings.entries()) {
+    if (cut || rest <= 0) {
+      cut = true;
+      break;
+    }
+    const heading = `### ${i + 1}. ${place(f)}`.trimEnd();
+    const problem = fit(f.problem, rest - heading.length);
+    const suggestion = fit(f.suggestion, rest - heading.length - problem.text.length);
+    cut = problem.cut || suggestion.cut;
+    // コードブロックや箇条書きは、行頭から始めないと形が変わる
+    const label = BLOCK_START.test(suggestion.text) ? "**案**:\n\n" : "**案**: ";
+    const block = [[heading, problem.text].filter(Boolean).join("\n"), suggestion.text && label + suggestion.text].filter(Boolean).join("\n\n");
+    blocks.push(block);
+    rest -= block.length;
+  }
+  return [...blocks, cut && OMITTED].filter(Boolean).join("\n\n");
+}
 
-/** AI が書いた文で、人への通知や、別の issue を閉じることが起きないようにする。中の ` では閉じられない長さで囲む。 */
-function codeBlock(text: string): string {
-  const body = text.trim();
-  const shown = body.length > SECTION_CHARS ? `${body.slice(0, SECTION_CHARS)}\n（長いので省略）` : body;
-  const longest = Math.max(2, ...[...shown.matchAll(/`+/g)].map((m) => m[0].length));
-  const fence = "`".repeat(longest + 1);
-  return `${fence}text\n${shown || "（なし）"}\n${fence}`;
+const BLOCK_START = /^(?:\s|[-+*](?:\s|$)|>|\d{1,9}[.)](?:\s|$)|`{3}|~{3}|[-*_](?:\s*[-*_]){2,}\s*$|\\[=|:-])/;
+
+/** ファイル名も AI の文なので、インラインコードにする */
+function place({ file, line }: Finding): string {
+  const name = file.replace(/\s+/g, " ").trim();
+  if (!name) return "";
+  const text = `${name.slice(0, PLACE_CHARS)}${name.length > PLACE_CHARS ? "…" : ""}${line ? `:${line}` : ""}`;
+  const fence = "`".repeat(Math.max(0, ...[...text.matchAll(/`+/g)].map((m) => m[0].length)) + 1);
+  const pad = text.startsWith("`") || text.endsWith("`") ? " " : "";
+  return `${fence}${pad}${text}${pad}${fence}`;
+}
+
+/** 働かない形にした文を、max 文字に収める。元の文を切ってから変換するので、途中で切れても形は崩れない */
+function fit(source: string, max: number): { text: string; cut: boolean } {
+  // 先頭の行の字下げは、コードブロックの指定なので残す
+  const body = source.replace(/^(?:[ \t]*\r?\n)+/, "").trimEnd();
+  let length = Math.min(body.length, Math.max(0, max));
+  let text = inertMarkdown(body.slice(0, length));
+  while (text.length > max && length > 0) {
+    length = Math.floor((length * Math.max(0, max)) / text.length);
+    text = inertMarkdown(body.slice(0, length));
+  }
+  return { text, cut: length < body.length };
 }

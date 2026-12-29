@@ -20,7 +20,7 @@ snpa（GitHub Issues を起点に、Docker サンドボックス内の Claude �
 | [contract-test.md](contract-test.md) | 契約適合テスト。オーケストレーターの e2e を実 CLI で通す | 実装済み（#20） |
 | [human-cli.md](human-cli.md) | 人用コマンド（`run --spec` / `run --issue` / `status` / `doctor`） | 実装済み（#19、#154） |
 | [release.md](release.md) | npm への公開の手順。初回の公開と、Trusted Publishing の設定 | 手順 |
-| [decisions.md](decisions.md) | 決定済みの方針とその理由 | — |
+| [decisions/](decisions/)、[decisions.md](decisions.md) | 決定済みの方針とその理由。新しいものは `decisions/` に 1 件 1 ファイルで書き、D1〜D55 は `decisions.md` の表にある | — |
 | [roadmap.md](roadmap.md) | 未決事項・既知の課題・残作業 | 作業の起点 |
 
 読む順: architecture → contract → orchestrator → human-loop → cli-spec → container。作業を始めるときは roadmap から。

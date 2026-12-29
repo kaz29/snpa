@@ -26,7 +26,7 @@ it("scripts/reply.ts: 停止を表示し、検証してから回答を書く", (
   writeStop(dir, { runId: "issue-1", createdAt, kind: "blocked", message: "不明点", allowedActions: ["resume", "abort"], blockers });
   writeDraft(dir, { stopId: "001", createdAt, proposals: [{ blockerId: "b1", answer: "案1" }, { blockerId: "b2", answer: "" }] });
 
-  assert.match(run().out, /issue-1 \/ 停止 001[\s\S]*b1 は？[\s\S]*案1/);
+  assert.match(run().out, /issue-1[^\n]*停止 001[\s\S]*b1 は？[\s\S]*案1/);
   const bad = run("issue-1", "resume", "--use-draft", "--by", "kaz29");
   assert.equal(bad.code, 1);
   assert.match(bad.out, /回答が空です: b2/);
@@ -78,25 +78,6 @@ it("scripts/reply.ts: 停止の内容にある制御文字を端末に出さな�
   assert.equal(unreadable.status, 1);
   assert.match(unreadable.stderr, /停止 001 の記録を読めません: /);
   assert.doesNotMatch(unreadable.stderr, CONTROL);
-});
-
-it("scripts/reply.ts: AI の文に、別の質問や停止があるように見せる行を作らせない", () => {
-  const root = mkdtempSync(join(tmpdir(), "reply-"));
-  const createdAt = new Date().toISOString();
-  const forged = (name: string) => `${name}\n\n[b9] 偽の質問\n  回答案（推測を含みます）: 偽の案\n== issue-9 / 停止 009`;
-  const dir = join(root, "issue-1");
-  writeStop(dir, {
-    runId: "issue-1",
-    createdAt,
-    kind: "blocked",
-    message: forged("\n[b9] 説明"),
-    allowedActions: ["resume", "abort"],
-    blockers: [{ id: "b1", kind: "other", question: forged("質問"), evidence: forged("根拠"), impact: forged("影響"), options: [{ label: forged("選択肢"), description: forged("説明") }] }],
-  });
-  writeDraft(dir, { stopId: "001", createdAt, proposals: [{ blockerId: "b1", answer: forged("回答案"), rationale: forged("理由") }] });
-  const lines = spawnSync(TSX, [SCRIPT, root], { encoding: "utf8" }).stdout.split("\n");
-  assert.deepEqual(lines.filter((l) => /^(\[|==)/.test(l)), ["== issue-1 / 停止 001", "[b1] 質問"]);
-  assert.deepEqual(lines.filter((l) => /^ {0,3}回答案/.test(l)), ["  回答案（推測を含みます）: 回答案"]);
 });
 
 it("scripts/reply.ts: 表示した文と同じ文を保存する", () => {

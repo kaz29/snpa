@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { text } from "node:stream/consumers";
 import { describe, it } from "node:test";
 import { diagnose, formatChecks, type Check, type CheckOptions } from "../src/check.js";
@@ -197,6 +197,106 @@ describe("起動前の点検", { concurrency: true }, () => {
       assert.ok(!existsSync(config.runsRoot));
     } finally {
       server.close();
+    }
+  });
+});
+
+/** env を差し替えて fn を動かし、元に戻す。process.env はプロセス全体に効くので、並行しないテストだけで使う */
+async function withEnv<T>(env: Record<string, string>, fn: () => Promise<T>): Promise<T> {
+  const saved = Object.keys(env).map((k) => [k, process.env[k]] as const);
+  Object.assign(process.env, env);
+  try {
+    return await fn();
+  } finally {
+    for (const [k, v] of saved) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+}
+
+/** 別名の URL。dir の下に git dir があるときだけ、ローカルの bare リポジトリに読み替わる */
+const ALIAS = "snpa-test://r";
+function includeIfGitdir(root: string, remote: string, dir: string) {
+  const included = join(root, "included.gitconfig");
+  writeFileSync(included, `[url "${remote}"]\n\tinsteadOf = ${ALIAS}\n`);
+  const global = join(root, "gitconfig");
+  writeFileSync(global, `[includeIf "gitdir:${realpathSync(dir)}/"]\n\tpath = ${included}\n`);
+  // 空の TMPDIR にして、残った一時ディレクトリを見つける
+  const tmp = join(root, "tmp");
+  mkdirSync(tmp);
+  return { env: { GIT_CONFIG_GLOBAL: global, TMPDIR: tmp }, tmp };
+}
+
+const remoteChecks = (checks: Check[]) => [...of(checks, "cloneUrl"), ...of(checks, "push")];
+
+describe("起動前の点検: git の設定と一時リポジトリ", () => {
+  it("runsRoot の下だけに効く includeIf の認証でも、cloneUrl と push は OK。一時リポジトリは残らない", async () => {
+    const { config, root } = base({}, { cloneUrl: ALIAS });
+    mkdirSync(config.runsRoot);
+    const { env, tmp } = includeIfGitdir(root, join(root, "remote.git"), config.runsRoot);
+    const checks = await withEnv(env, () => run(config));
+    assert.ok(checks.every((c) => c.level === "ok"), formatChecks(checks));
+    assert.deepEqual(remoteChecks(checks).map((c) => c.name), ["cloneUrl", "push"]);
+    assert.deepEqual(readdirSync(config.runsRoot), []);
+    assert.deepEqual(readdirSync(tmp), []);
+    assert.equal(sh(root, "--git-dir", join(root, "remote.git"), "for-each-ref", "--format=%(refname)"), "refs/heads/main");
+  });
+
+  it("runsRoot が無ければ、いちばん近い親の下で git を点検し、runsRoot も一時ディレクトリも残さない", async () => {
+    const s = base({}, { cloneUrl: ALIAS });
+    const parent = join(s.root, "parent");
+    mkdirSync(parent);
+    const config = { ...s.config, runsRoot: join(parent, "missing", "runs") };
+    const { env, tmp } = includeIfGitdir(s.root, join(s.root, "remote.git"), parent);
+    const checks = await withEnv(env, () => run(config));
+    assert.ok(checks.every((c) => c.level === "ok"), formatChecks(checks));
+    assert.deepEqual(readdirSync(parent), []);
+    assert.deepEqual(readdirSync(tmp), []);
+  });
+
+  it("cloneUrl か push が NG でも、一時リポジトリは残らない", async () => {
+    const { config, root } = base();
+    mkdirSync(config.runsRoot);
+    const tmp = join(root, "tmp");
+    mkdirSync(tmp);
+    // 読めるが、push はできないリモート
+    const global = join(root, "gitconfig");
+    writeFileSync(global, `[url "/nonexistent/"]\n\tpushInsteadOf = ${config.repo.cloneUrl}\n`);
+    for (const [c, expected] of [
+      [config, ["ok", "ng"]],
+      [{ ...config, repo: { ...config.repo, cloneUrl: "/nonexistent/r.git" } }, ["ng"]],
+      [{ ...config, repo: { ...config.repo, baseBranch: "develop" } }, ["ng"]],
+    ] as const) {
+      const checks = await withEnv({ GIT_CONFIG_GLOBAL: global, TMPDIR: tmp }, () => run(c));
+      assert.deepEqual(levels(remoteChecks(checks)), expected, formatChecks(checks));
+      assert.deepEqual(readdirSync(config.runsRoot), []);
+      assert.deepEqual(readdirSync(tmp), []);
+    }
+  });
+
+  it("相対パスの cloneUrl は、起動した場所から見る", async () => {
+    const { config, root } = base();
+    mkdirSync(config.runsRoot);
+    const cloneUrl = relative(process.cwd(), join(root, "remote.git"));
+    const checks = await run({ ...config, repo: { ...config.repo, cloneUrl } });
+    assert.deepEqual(levels(remoteChecks(checks)), ["ok", "ok"], formatChecks(checks));
+  });
+
+  it("runsRoot の下に書き込めなければ、$TMPDIR で git を点検し、何も残さない", async () => {
+    const { config, root } = base({}, { cloneUrl: ALIAS });
+    const file = join(root, "file");
+    writeFileSync(file, "");
+    const readonly = join(root, "readonly");
+    mkdirSync(readonly);
+    chmodSync(readonly, 0o555);
+    // includeIf は root の下に効く。$TMPDIR も root の下なので、そこに作れば OK になる
+    const { env, tmp } = includeIfGitdir(root, join(root, "remote.git"), root);
+    for (const runsRoot of [join(file, "runs"), ...(process.getuid?.() === 0 ? [] : [readonly, join(readonly, "runs")])]) {
+      const checks = await withEnv(env, () => run({ ...config, runsRoot }));
+      assert.deepEqual(levels(of(checks, "runsRoot")), ["ng"], formatChecks(checks));
+      assert.deepEqual(levels(remoteChecks(checks)), ["ok", "ok"], formatChecks(checks));
+      assert.deepEqual(readdirSync(tmp), []);
     }
   });
 });

@@ -52,6 +52,14 @@ snpa run --spec docs/spec/paging.md --stack node-pnpm
 snpa run --issue 12 --stack node-pnpm
 ```
 
+### 進み具合を見る
+```bash
+snpa status <dir>            # 今の状態を表示する。<dir> は run の出力先（out）か、その親
+snpa status --follow <dir>   # 出来事を流し続ける。Ctrl+C で終わる。run には影響しない
+```
+
+`--follow` は、直近の起動の出来事を最初から表示し、端末では最後の行に今のフェーズと経過時間を出す。run が止まると結果を表示して待ち、再開すると続きを表示する。
+
 ## GitHub Issues から動かす
 `config.json` を作る。
 

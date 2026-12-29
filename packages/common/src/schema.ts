@@ -216,6 +216,12 @@ export const RunEvent = z.discriminatedUnion("type", [
     loop: z.number().int().min(0),
     /** テストのコマンドが成功したか（終了コードが 0 か） */
     ok: z.boolean(),
+    /** 実行したコマンド */
+    command: z.string().optional(),
+    /** 失敗の理由。コマンドの終了コード。時間切れのときは無い */
+    exitCode: z.number().int().optional(),
+    /** 失敗の理由。時間内に終わらず打ち切った */
+    timedOut: z.boolean().optional(),
     /** 件数。数えられる実装だけが入れる */
     passed: z.number().int().min(0).optional(),
     failed: z.number().int().min(0).optional(),

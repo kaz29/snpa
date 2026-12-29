@@ -49,6 +49,12 @@ describe("補完の候補", () => {
     assert.deepEqual([...offered].sort(), [...flags(help)].sort());
   });
 
+  it("status は --follow を補完でき、その後もディレクトリを補完する", () => {
+    assert.deepEqual(complete("status", "-"), ["--follow"]);
+    assert.deepEqual(complete("status", "--follow", ""), [":dirs"]);
+    assert.ok(!complete("status", "--follow", "-").includes("--follow"));
+  });
+
   it("指定済みのオプションは出さない。何度も書けるものは出す", () => {
     assert.ok(!complete("run", "--spec", "a.md", "-").includes("--spec"));
     assert.ok(complete("run", "--spec", "a.md", "").includes("--stack"));

@@ -114,7 +114,7 @@ describe("run --spec", () => {
     const { events, errors } = parseEventsJsonl(readFileSync(join(run.out, "events.jsonl"), "utf8"));
     assert.deepEqual(errors, []);
     assert.deepEqual(events.flatMap((e) => (e.type === "spec_commit" ? [[e.sha, e.files]] : [])), [[run.head(), [SPEC]]]);
-    assert.match(r.output, /起点       main（[^]*\d\d:\d\d:\d\d  実装を始めます\n\d\d:\d\d:\d\d  警告: 気になる点\n[^]*完了しました[^]*次にすること\n[^]*snpa clean --output-dir /);
+    assert.match(r.output, /起点       main（[^]*\n\d\d:\d\d:\d\d [^\n]*実装[^\n]*\n\d\d:\d\d:\d\d [^\n]*気になる点\n[^]*完了しました[^]*次にすること\n[^]*snpa clean --output-dir /);
   });
 
   it("具体例 2・3・4: 終わり方と指示書の変更から、続ける位置を決める。人の push は取り込む", async () => {
@@ -466,8 +466,8 @@ describe("run --spec（偽の Claude と実際の Docker）", { skip: noDocker }
     assert.deepEqual([pull!.title, pull!.draft, pull!.base, pull!.head.ref], ["ページング", true, "main", `ai/${RUN_ID}`]);
     assert.doesNotMatch(pull!.body, /Closes/);
     assert.deepEqual(run.log(), ["docs(spec): ページング", "docs(spec): ページング", "test: ページング", "feat: ページング"]);
-    assert.equal(second.output.match(/^\d\d:\d\d:\d\d  test: (成功|失敗)/gm)?.length, 3, "始める前、テストの後、実装の後。1 回につき 1 行");
-    assert.doesNotMatch(second.output, /  テスト: /);
+    assert.equal(second.output.match(/^\d\d:\d\d:\d\d [^\n]*テスト: (成功|失敗)/gm)?.length, 3, "始める前、テストの後、実装の後。1 回につき 1 行");
+    assert.doesNotMatch(second.output, /  test: (成功|失敗)/);
     assert.match(second.output, /PR を作りました: https[^]*PR         https/);
 
     s.put(SPEC, "# ページング\n上限は 100\n");

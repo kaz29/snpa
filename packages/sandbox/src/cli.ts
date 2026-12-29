@@ -9,9 +9,10 @@ import { diagnose, type Check } from "./doctor.js";
 import { RunFailure } from "./flow.js";
 import { prepareRun, type Prepared, type SpecRunOptions } from "./prepare.js";
 import { createRedactor, type Redact } from "./redact.js";
+import { followRun } from "./follow.js";
 import { executeRun, type RunOptions } from "./run.js";
 import { describeStackErrors, formatStack, listStacks, loadStack, originLabel } from "./stack.js";
-import { formatEvent, formatReport, loadReport, nextSteps, shellQuote } from "./status.js";
+import { createEventFormatter, formatReport, loadReport, nextSteps, shellQuote, useColor } from "./status.js";
 
 export const USAGE = `usage:
   snpa run --spec <path> --stack <name>
@@ -20,6 +21,7 @@ export const USAGE = `usage:
                                       issue の本文を指示書にして実装する。対象リポジトリの clone の中で実行する
   snpa run --request <request.json>   オーケストレーターからの依頼を実行する
   snpa status <dir>                   run の状態を表示する（outputDir か、その親を指定する）
+  snpa status --follow <dir>          run の出来事を流し続ける（Ctrl+C で終わる。run には影響しない）
   snpa stacks list                    スタック定義の一覧を表示する
   snpa stacks validate [name]         スタック定義を検証する（省略時はすべて）
   snpa stacks show <name>             継承後のスタック定義を、項目ごとの出所を付けて表示する
@@ -46,7 +48,7 @@ const DEFAULT_MAX_LOOPS = 5;
 const text = { type: "string" } as const;
 const OPTIONS = {
   request: text, "stacks-dir": text, "output-dir": text, stack: text, spec: text, issue: text, "max-loops": text, base: text, name: text,
-  github: text, "github-api": text, "runs-root": text, help: { type: "boolean", short: "h" },
+  github: text, "github-api": text, "runs-root": text, help: { type: "boolean", short: "h" }, follow: { type: "boolean" },
 } as const;
 type Values = ReturnType<typeof parseArgs<{ options: typeof OPTIONS }>>["values"];
 
@@ -84,7 +86,8 @@ export async function main(argv: string[], opts: Partial<RunOptions> = {}): Prom
       if (!accepts(0, "stack", "stacks-dir")) return fail(USAGE);
       return doctorCommand(await diagnose({ stacksDir, stack: values.stack }), print);
     case "status":
-      if (!accepts(1)) return fail(USAGE);
+      if (!accepts(1, "follow")) return fail(USAGE);
+      if (values.follow) return followCommand(args[0]!, redact, fail);
       return statusCommand(args[0]!, print, fail);
     case "stacks":
       if (!accepts(args.length, "stacks-dir")) return fail(USAGE);
@@ -173,6 +176,7 @@ async function runSpec(o: SpecRunOptions, opts: RunOverrides, print: (m: string)
   ].join("\n"));
   const log = join(outputDir, "cli.log");
   const flow = opts.flow ?? containerFlow({ stacksDir: o.stacksDir, ident, onLine: (line) => appendFileSync(log, `${opts.redact(line)}\n`) });
+  const format = createEventFormatter(outputDir, { redact: opts.redact, color: useColor() });
   const code = await execute(req, {
     signal: o.signal,
     ...opts,
@@ -181,8 +185,8 @@ async function runSpec(o: SpecRunOptions, opts: RunOverrides, print: (m: string)
       return flow(ctx);
     },
     onEvent: (e) => {
-      const line = formatEvent(e);
-      if (line) print(line);
+      const line = format(e);
+      if (line) console.log(line); // 秘密情報は、色を付ける前に伏せてある
     },
   });
   try {
@@ -208,6 +212,14 @@ function statusCommand(dir: string, print: (m: string) => void, fail: (m: string
   try {
     print(formatReport(loadReport(dir)));
     return 0;
+  } catch (e) {
+    return fail((e as Error).message);
+  }
+}
+
+async function followCommand(dir: string, redact: Redact, fail: (m: string) => number): Promise<number> {
+  try {
+    return await followRun(dir, redact);
   } catch (e) {
     return fail((e as Error).message);
   }

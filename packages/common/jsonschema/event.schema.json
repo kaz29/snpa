@@ -194,6 +194,17 @@
         "ok": {
           "type": "boolean"
         },
+        "command": {
+          "type": "string"
+        },
+        "exitCode": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "timedOut": {
+          "type": "boolean"
+        },
         "passed": {
           "type": "integer",
           "minimum": 0,

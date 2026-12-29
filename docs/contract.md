@@ -87,7 +87,7 @@ CLI が追記する 1 行 1 JSON。共通項目 `schemaVersion, runId, seq, ts`�
 | `run_started` | `stack`, `maxLoops` |
 | `phase_started` | `phase`, `loop` |
 | `phase_finished` | `phase`, `loop`, `ok`, `durationMs` |
-| `tests_ran` | `loop`（0 は実装を始める前の確認）, `ok`（テストのコマンドの終了コードが 0 か）, `passed?`, `failed?`（件数。数えられる実装だけが入れる） |
+| `tests_ran` | `loop`（0 は実装を始める前の確認）, `ok`（テストのコマンドの終了コードが 0 か）, `command?`（実行したコマンド）, `exitCode?` / `timedOut?`（失敗の理由。終了コードか時間切れ）, `passed?`, `failed?`（件数。数えられる実装だけが入れる）。テストの結果は、このイベントだけで伝える（`log` には出さない） |
 | `review_result` | `loop`, `verdict`, `openFindings`, `summary` |
 | `blocked` | `blockerIds[]` |
 | `spec_commit` | `sha`, `files[]`, `blockerIds[]`（仕様修正コミット。実装コミットとは分ける） |

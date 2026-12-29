@@ -132,7 +132,7 @@ if (isMainThread && mode && (!only || process.argv[2] === only)) {
 type Form = "direct" | "A" | "B";
 const ENTRY = realpathSync(BIN);
 /** 注意が示す、代わりに使うコマンド */
-const INSTEAD = `${process.execPath} ${ENTRY} start <config.json>`;
+const INSTEAD = `${process.execPath} ${ENTRY} start [-f <path>]`;
 
 function writeFakeShim(dir: string) {
   const path = join(dir, "fake-shim.cjs");

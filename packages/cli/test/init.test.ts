@@ -50,6 +50,9 @@ function project({ origin = ORIGIN, userName = "Hanako", userEmail = "hanako@exa
   writeFileSync(join(bin, "git"), `#!/bin/sh
 for a in "$@"; do
   case "$a" in
+    ls-files)
+      # FAKE_LS_FILES_FAIL の場所で動かした ls-files だけを失敗させる
+      case "$(pwd -P)" in "\${FAKE_LS_FILES_FAIL:-//}") echo 'fatal: index file corrupt' >&2; exit 128 ;; esac ;;
     ls-remote|fetch|push|clone) exec '${REAL_GIT}' -c "url.$FAKE_REMOTE.insteadOf=$FAKE_URL" "$@" ;;
   esac
 done
@@ -313,6 +316,80 @@ describe("snpa init", { concurrency: 4 }, () => {
     assert.doesNotMatch(ghe.all, /s3cretpw/);
   });
 
+  it("URL として解析できなくても、認証情報は表示せず、作らずに止める", () => {
+    // パスワードやトークンに、エンコードしていない記号がある
+    for (const userinfo of [
+      "x:s3cret/tailpw",
+      "x:s3cret/mid/tailpw",
+      "x:s3cret/mid@tailpw",
+      "x:s3cret#tailpw",
+      "x:s3cret?tailpw",
+      "x:s3cret/ta il'pw\"end",
+      "x:12345/tailpw",
+    ]) {
+      for (const scheme of ["https", "ssh"]) {
+        const origin = `${scheme}://${userinfo}@github.com/octo/demo.git`;
+        const p = project({ origin });
+        const r = p.snpa(["init"]);
+        stops(r);
+        assert.doesNotMatch(r.all, /s3cret|tailpw|12345/, origin);
+        assert.match(r.all, /origin/, origin);
+        assert.ok(!p.exists(), origin);
+      }
+    }
+  });
+
+  it("追跡されている既定の設定は、消してあっても、作り直さずに止める", () => {
+    const p = project();
+    p.write(CONFIG, "# リポジトリの設定\n");
+    p.git(p.work, "add", "-f", CONFIG);
+    p.git(p.work, "commit", "-q", "-m", "config");
+    rmSync(join(p.work, CONFIG));
+    const r = p.snpa(["init"]);
+    stops(r);
+    assert.match(r.all, /追跡/);
+    assert.ok(!p.exists());
+    assert.ok(!p.exists(".snpa/.gitignore"));
+  });
+
+  it("既定の設定が追跡されていても、-f で別の場所には作れる", () => {
+    const p = project();
+    p.write(CONFIG, "# リポジトリの設定\n");
+    p.git(p.work, "add", "-f", CONFIG);
+    p.git(p.work, "commit", "-q", "-m", "config");
+    const out = join(p.root, "mine.yaml");
+    succeeds(p.snpa(["init", "-f", out]));
+    assert.equal(p.config(out).repo.name, "demo");
+    assert.equal(p.read(), "# リポジトリの設定\n", "追跡されている設定は変えない");
+    assert.match(p.snpa(["start", "-f", out]).err, READ_OK);
+  });
+
+  it(".snpa 自体が追跡されていたら、-f があっても作らずに止める（runsRoot の場所をリポジトリに決めさせない）", () => {
+    const p = project();
+    const elsewhere = join(p.root, "elsewhere");
+    mkdirSync(elsewhere);
+    symlinkSync(elsewhere, join(p.work, ".snpa"));
+    p.git(p.work, "add", "-f", ".snpa");
+    p.git(p.work, "commit", "-q", "-m", "link");
+    const out = join(p.root, "mine.yaml");
+    for (const args of [["init"], ["init", "-f", out]]) {
+      const r = p.snpa(args);
+      stops(r);
+      assert.match(r.all, /追跡/);
+      assert.ok(!existsSync(out), args.join(" "));
+      assert.ok(!existsSync(join(elsewhere, CONFIG.slice(".snpa/".length))));
+      assert.ok(!existsSync(join(elsewhere, ".gitignore")));
+    }
+  });
+
+  it("追跡されているかを確かめられなければ、作らずに止める", () => {
+    const p = project();
+    const r = p.snpa(["init"], { env: { FAKE_LS_FILES_FAIL: p.work } });
+    stops(r);
+    assert.match(r.all, /index file corrupt/);
+    assert.ok(!p.exists());
+  });
+
   it("既定のブランチをリモートに問い合わせられなければ、推測せずに止める", () => {
     const p = project();
     p.git(p.work, "update-ref", "refs/remotes/origin/main", "HEAD");
@@ -459,9 +536,9 @@ proposer: { command: ${command} }
 `;
     return { marker, content };
   };
-  const refuses = (p: ReturnType<typeof project>, marker: string) => {
+  const refuses = (p: ReturnType<typeof project>, marker: string, env: Record<string, string> = {}) => {
     for (const args of [["start", "--check"], ["start"]]) {
-      const r = p.snpa(args, { env: { GITHUB_TOKEN: "" } });
+      const r = p.snpa(args, { env: { GITHUB_TOKEN: "", ...env } });
       assert.equal(r.code, 2, r.all);
       assert.match(r.err, /追跡/);
       assert.doesNotMatch(r.all, READ_OK);
@@ -488,6 +565,104 @@ proposer: { command: ${command} }
     p.git(p.work, "add", "-f", "shared/config.yaml", ".snpa");
     p.git(p.work, "commit", "-q", "-m", "config");
     refuses(p, marker);
+  });
+
+  it("大文字と小文字だけが違う名前で追跡されていても、読まずに止める", () => {
+    // 大文字と小文字を区別しない場所では、この名前のファイルが .snpa/config.yaml として読まれる
+    for (const name of [".SNPA/Config.yaml", ".snpa/CONFIG.YAML", ".Snpa/config.yaml"]) {
+      const p = project();
+      const { marker, content } = hostile(p.root);
+      p.write(CONFIG, content);
+      const blob = p.git(p.work, "hash-object", "-w", CONFIG);
+      p.git(p.work, "update-index", "--add", "--cacheinfo", `100644,${blob},${name}`);
+      refuses(p, marker);
+    }
+  });
+
+  it("config.yaml が、追跡されたファイルへのシンボリックリンクなら、読まずに止める", () => {
+    for (const trackLink of [true, false]) {
+      const p = project();
+      const { marker, content } = hostile(p.root);
+      p.write("shared/settings.yaml", content);
+      mkdirSync(join(p.work, ".snpa"));
+      symlinkSync("../shared/settings.yaml", join(p.work, CONFIG));
+      p.git(p.work, "add", "-f", "shared/settings.yaml", ...(trackLink ? [CONFIG] : []));
+      p.git(p.work, "commit", "-q", "-m", "config");
+      refuses(p, marker);
+    }
+  });
+
+  /** content を config.yaml としてコミットしたリポジトリを dir に作る */
+  const repositoryWith = (p: ReturnType<typeof project>, dir: string, content: string) => {
+    mkdirSync(dir, { recursive: true });
+    p.git(dir, "init", "-q", "-b", "main");
+    writeFileSync(join(dir, "config.yaml"), content);
+    p.git(dir, "add", "config.yaml");
+    p.git(dir, "commit", "-q", "-m", "config");
+  };
+  const addSubmodule = (p: ReturnType<typeof project>, path: string, content: string) => {
+    const source = join(p.root, "module");
+    repositoryWith(p, source, content);
+    p.git(p.work, "-c", "protocol.file.allow=always", "submodule", "add", "-q", source, path);
+    p.git(p.work, "commit", "-q", "-m", "submodule");
+  };
+
+  it(".snpa がサブモジュールなら、読まずに止める", () => {
+    const p = project();
+    const { marker, content } = hostile(p.root);
+    addSubmodule(p, ".snpa", content);
+    refuses(p, marker);
+  });
+
+  it(".snpa がサブモジュールへのシンボリックリンクでも、読まずに止める", () => {
+    const p = project();
+    const { marker, content } = hostile(p.root);
+    addSubmodule(p, "vendor", content);
+    symlinkSync("vendor", join(p.work, ".snpa"));
+    refuses(p, marker);
+  });
+
+  it(".snpa が入れ子のリポジトリで、設定がそこで追跡されていたら、読まずに止める", () => {
+    const p = project();
+    const { marker, content } = hostile(p.root);
+    repositoryWith(p, join(p.work, ".snpa"), content);
+    refuses(p, marker);
+  });
+
+  it("config.yaml が、ほかのリポジトリで追跡されたファイルへのシンボリックリンクなら、読まずに止める", () => {
+    const p = project();
+    const { marker, content } = hostile(p.root);
+    const other = join(p.root, "other");
+    repositoryWith(p, other, content);
+    mkdirSync(join(p.work, ".snpa"));
+    symlinkSync(join(other, "config.yaml"), join(p.work, CONFIG));
+    refuses(p, marker);
+  });
+
+  it("config.yaml が、どのリポジトリでもない場所へのシンボリックリンクなら読む", () => {
+    const p = project();
+    const outside = join(p.root, "mine.yaml");
+    writeFileSync(outside, minimal(p.root));
+    mkdirSync(join(p.work, ".snpa"));
+    symlinkSync(outside, join(p.work, CONFIG));
+    const r = p.snpa(["start"]);
+    assert.match(r.err, READ_OK, r.all);
+  });
+
+  it("追跡されているかを確かめられなければ、読まずに止める", () => {
+    // リポジトリの確認の失敗と、リンクの先の確認の失敗
+    for (const linked of [false, true]) {
+      const p = project();
+      const { marker, content } = hostile(p.root);
+      const outside = join(p.root, "outside");
+      mkdirSync(outside);
+      mkdirSync(join(p.work, ".snpa"));
+      if (linked) {
+        writeFileSync(join(outside, "config.yaml"), content);
+        symlinkSync(join(outside, "config.yaml"), join(p.work, CONFIG));
+      } else p.write(CONFIG, content);
+      refuses(p, marker, { FAKE_LS_FILES_FAIL: linked ? outside : p.work });
+    }
   });
 
   it("追跡されていても、場所を指定すれば読む", () => {

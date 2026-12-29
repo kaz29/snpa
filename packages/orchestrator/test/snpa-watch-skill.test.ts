@@ -18,6 +18,14 @@ function assertLine(text: string, ...patterns: RegExp[]) {
   );
 }
 
+/** 見出しが heading で始まる節（次の見出しまで） */
+function section(heading: string): string {
+  const found = skill().split(/^#{2,4} /m).find((s) => s.startsWith(heading));
+  assert.ok(found, `「${heading}」の節がありません`);
+  return found;
+}
+
+const RUN = /run（`issue-\d+`/;
 const TEXT_MODE = /文章/;
 const DEFER = /あとで決める/;
 
@@ -27,8 +35,8 @@ describe("snpa-watch のスキル: 質問ダイアログ", () => {
     assertLine(skill(), /AskUserQuestion/, /使えない/, TEXT_MODE);
   });
 
-  it("質問の文に、質問の ID、決めること、影響を書く", () => {
-    assertLine(skill(), /質問の文/, /ID/, /影響/);
+  it("質問の文に、run、質問の ID、決めること、影響を書く", () => {
+    assertLine(section("ダイアログで聞く"), /質問の文/, RUN, /ID/, /何を決めるか/, /影響/);
   });
 
   it("回答案には「AI の回答案」と付けて推測を含むことを書き、回答案が無いか空なら出さない", () => {
@@ -52,17 +60,23 @@ describe("snpa-watch のスキル: 候補の数と、文章への切り替え", 
     assertLine(skill(), /Other/, /「あとで」/);
   });
 
+  // 条件の行だけでは、当てはまったときの扱いが消えても気づけないので、切り替えの指示より後ろに並ぶことを見る
+  const switchConditions = () => {
+    const [, conditions] = section("ダイアログか文章かを決める").split(/^.*ダイアログを使わず.*全体を文章に切り替える.*$/m);
+    assert.ok(conditions, "停止全体を文章に切り替える指示がありません");
+    return conditions;
+  };
+
   it("候補が 0 個の質問があれば、停止全体を文章にする", () => {
-    assertLine(skill(), /0\s*個/);
-    assert.match(skill(), TEXT_MODE);
+    assertLine(switchConditions(), /^- .*候補が\s*0\s*個/);
   });
 
   it("候補が 5 個以上の質問があれば、停止全体を文章にする", () => {
-    assertLine(skill(), /5\s*個以上/);
+    assertLine(switchConditions(), /^- .*候補が\s*5\s*個以上/);
   });
 
   it("質問が 5 件以上の停止は、ダイアログを分けずに文章にする", () => {
-    assertLine(skill(), /5\s*(件|問)以上/);
+    assertLine(switchConditions(), /^- .*質問が\s*5\s*(件|問)以上/);
     assert.doesNotMatch(skill(), /5\s*(件|問)以上[^。\n]*分けて(出す|聞く)/);
   });
 
@@ -90,6 +104,10 @@ describe("snpa-watch のスキル: 渡す全文と確認", () => {
     assertLine(skill(), /もう一度|再度/, /確認/);
   });
 
+  it("確認の質問の文に、run、resume / abort、全文、指示をすべて書く", () => {
+    assertLine(section("確認と書き換え"), /質問の文/, RUN, /resume/, /abort/, /全文/, /指示/);
+  });
+
   it("確認を省けるのは、ダイアログを使わず文章で返事をしたときだけ", () => {
     const lines = skill().split("\n").filter((l) => /確認(を重ねなくて|を省いて|は省いて|を省け|は不要|は要らない)/.test(l));
     assert.ok(lines.length > 0, "確認を省ける条件が書かれていません");
@@ -106,7 +124,11 @@ describe("snpa-watch のスキル: 渡す全文と確認", () => {
   });
 
   it("質問の無い停止は、使える回答と「あとで決める」を選択肢にする", () => {
-    assertLine(skill(), /使える回答/, DEFER);
+    assertLine(section("質問の無い停止"), /使える回答/, DEFER);
+  });
+
+  it("質問の無い停止でも、質問の文に run と止まった理由を書く", () => {
+    assertLine(section("質問の無い停止"), /質問の文/, RUN, /止まった理由/);
   });
 
   it("停止の PushNotification は、ダイアログより先に送る", () => {

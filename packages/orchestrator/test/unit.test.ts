@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import { GitHubTracker, nextLink } from "../src/adapters/github.js";
 import { Config } from "../src/orchestrator/config.js";
+import { TrackerPermissionError } from "../src/orchestrator/ports.js";
 import { isSafeSpecPath, parseDependencies, resolveSpecFile } from "../src/orchestrator/orchestrator.js";
 import { renderSpecAddendum } from "../src/orchestrator/proposal.js";
 import { LegacyStateError, assertNoLegacyStates } from "../src/orchestrator/state.js";
@@ -261,6 +262,49 @@ describe("GitHubTracker（fetchをモック）", () => {
       }
       assert.deepEqual(await t.listLabels(), [], name);
     }
+  });
+
+  /** 1 つの応答だけを返す Tracker */
+  const answering = (status: number, headers: Record<string, string> = {}, text = "") =>
+    new GitHubTracker({ owner: "o", repo: "r", token: "t", fetch: (async () => new Response(text, { status, headers })) as unknown as typeof fetch });
+  const failure = (p: Promise<unknown>) => p.then(() => assert.fail("失敗するはず"), (e: unknown) => e as Error);
+  const denied = JSON.stringify({ message: "Resource not accessible by personal access token" });
+  const operations = [
+    ["ラベルを外す", (t: GitHubTracker) => t.setLabels("1", { remove: ["ai:ready"] })],
+    ["ラベルを付ける", (t: GitHubTracker) => t.setLabels("1", { add: ["ai:running"] })],
+    ["コメントする", (t: GitHubTracker) => t.addComment("1", "x")],
+    ["一覧を読む", (t: GitHubTracker) => t.listLabels()],
+  ] as const;
+
+  it("rate limit ではない 403 は、権限の不足として区別できるエラーにする", async () => {
+    for (const [name, run] of operations) {
+      const e = await failure(run(answering(403, { "x-ratelimit-remaining": "10" }, denied)));
+      assert.ok(e instanceof TrackerPermissionError, `${name}: ${e.constructor.name} ${e.message}`);
+      assert.match(e.message, /403/, name);
+    }
+  });
+
+  it("rate limit の 403 や 429、ほかの失敗は、権限の不足として扱わない", async () => {
+    for (const [name, status, headers, text] of [
+      ["上限に達した 403", 403, { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "9999999999" }, denied],
+      ["retry-after のある 403", 403, { "retry-after": "30" }, ""],
+      ["secondary rate limit の 403", 403, {}, "You have exceeded a secondary rate limit"],
+      ["429", 429, {}, ""],
+      ["401", 401, {}, "Bad credentials"],
+      ["422", 422, {}, "Validation Failed"],
+      ["500", 500, {}, ""],
+      ["502", 502, {}, ""],
+    ] as const) {
+      for (const [op, run] of operations) {
+        const t = answering(status, headers, text);
+        const e = await failure(run(t));
+        assert.ok(!(e instanceof TrackerPermissionError), `${name} / ${op}: ${e.message}`);
+        // rate limit の後、要求を送らずに断るときも同じ
+        assert.ok(!((await failure(run(t))) instanceof TrackerPermissionError), `${name} / ${op}（2 回目）`);
+      }
+    }
+    const offline = new GitHubTracker({ owner: "o", repo: "r", token: "t", fetch: (async () => { throw new TypeError("fetch failed"); }) as typeof fetch });
+    assert.ok(!((await failure(offline.setLabels("1", { add: ["x"] }))) instanceof TrackerPermissionError), "通信の失敗");
   });
 
   /** Link ヘッダー付きのページングを返す fetch */

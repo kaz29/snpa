@@ -9,6 +9,8 @@ import { plainText } from "@snpa/common";
  */
 
 export const DEFAULT_CONFIG = ".snpa/config.yaml";
+/** snpa init が runsRoot に書く場所 */
+export const RUNS_ROOT = ".snpa/runs";
 
 /** 利用者に見せる文にする。URL の認証情報を伏せ、制御文字を除く */
 export const printable = (text: string): string => plainText(text).replace(/(?<=:\/\/)[^\s/'"]*@/g, "***@");
@@ -53,4 +55,12 @@ export function isDefaultConfigTracked(root: string): boolean {
     if ((e as Error).message.includes("not a git repository")) return false;
     throw e;
   }
+}
+
+/** .snpa 自体（リンクやサブモジュール）か、runsRoot が追跡されているか。確かめられなければ例外 */
+export function isRunsRootTracked(root: string): boolean {
+  const dir = dirname(RUNS_ROOT);
+  return trackedUnder(root, dir)
+    .map((p) => p.toLowerCase())
+    .some((p) => p === dir || p === RUNS_ROOT || p.startsWith(`${RUNS_ROOT}/`));
 }

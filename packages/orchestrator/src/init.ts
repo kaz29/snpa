@@ -2,7 +2,7 @@ import { existsSync, lstatSync, mkdirSync, realpathSync, writeFileSync } from "n
 import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { shellQuote } from "@snpa/common";
-import { DEFAULT_CONFIG, isDefaultConfigTracked, localGit, printable, repositoryRoot } from "./default-config.js";
+import { DEFAULT_CONFIG, isDefaultConfigTracked, isRunsRootTracked, localGit, printable, repositoryRoot, RUNS_ROOT } from "./default-config.js";
 import { Config } from "./orchestrator/config.js";
 import { GitOps } from "./orchestrator/git.js";
 
@@ -37,8 +37,9 @@ function gitConfig(root: string, ...args: string[]): string | undefined {
 
 /** origin の URL から、owner と name を読み取る。認証情報がある、github.com でない、読み取れないときは止める */
 function parseOrigin(url: string): { owner: string; name: string } {
+  // 読み取れない URL は、どこまでが認証情報か分からない（パスワードの / などで区切りがずれる）。@ があれば表示しない
   const unreadable = () =>
-    new InitError(`origin の URL から owner と name を読み取れません: ${printable(url)}\ngit remote set-url origin https://github.com/<owner>/<name>.git のように直してください`);
+    new InitError(`origin の URL から owner と name を読み取れません${url.includes("@") ? "（認証情報が含まれるかもしれないので、URL は表示しません）" : `: ${printable(url)}`}\ngit remote set-url origin https://github.com/<owner>/<name>.git のように直してください`);
   const credentials = (fixed: string) =>
     new InitError(
       `origin の URL に認証情報が含まれているので、設定ファイルは作りません（clone はコンテナから読めます）。\n` +
@@ -61,6 +62,8 @@ function parseOrigin(url: string): { owner: string; name: string } {
       throw credentials(parsed.href);
     }
     if (parsed.search || parsed.hash) throw new InitError("origin の URL に ? や # があるので、owner と name を読み取れません。git remote set-url origin で直してください");
+    // エンコードしていない / があると、ユーザー名がホストに見える。そのホストも表示しない
+    if (parsed.pathname.includes("@")) throw unreadable();
     host = parsed.hostname;
     path = parsed.pathname;
   } else {
@@ -153,9 +156,11 @@ async function create(file: string | undefined, stack: string | undefined): Prom
   const path = file === undefined ? join(root, DEFAULT_CONFIG) : resolve(file);
   const present = () => new InitError(`すでにあるので、上書きしません: ${path}\n作り直すなら、このファイルを消してから実行してください`);
   if (exists(path)) throw present();
-  // 追跡されていると、作っても snpa start が読まない。リンクなら、書く先もリポジトリが決めることになる
-  if (isDefaultConfigTracked(root)) {
-    throw new InitError(`${dirname(DEFAULT_CONFIG)} か ${DEFAULT_CONFIG} が Git に追跡されているので、作りません。git rm --cached で追跡から外してから実行してください`);
+  // 既定の場所は、追跡されていると、作っても snpa start が読まない。別の場所に作るときも、runsRoot の場所はリポジトリに決めさせない
+  const atDefault = path === join(root, DEFAULT_CONFIG);
+  if (atDefault ? isDefaultConfigTracked(root) : isRunsRootTracked(root)) {
+    const target = atDefault ? `${dirname(DEFAULT_CONFIG)} か ${DEFAULT_CONFIG}` : `${dirname(DEFAULT_CONFIG)} か ${RUNS_ROOT}`;
+    throw new InitError(`${target} が Git に追跡されているので、作りません。git rm -r --cached で追跡から外してから実行してください`);
   }
 
   const origin = gitConfig(root, "--get-all", "remote.origin.url")?.split("\n")[0];
@@ -164,7 +169,7 @@ async function create(file: string | undefined, stack: string | undefined): Prom
   const userName = gitConfig(root, "--get", "user.name") || undefined;
   const userEmail = gitConfig(root, "--get", "user.email") || undefined;
   const baseBranch = await defaultBranch(root, Config.shape.git.parse({ userName, userEmail }));
-  const content = render({ repo: { owner, name, cloneUrl: origin, baseBranch }, runsRoot: join(root, ".snpa/runs"), userName, userEmail, stack });
+  const content = render({ repo: { owner, name, cloneUrl: origin, baseBranch }, runsRoot: join(root, RUNS_ROOT), userName, userEmail, stack });
 
   const snpaDir = join(root, dirname(DEFAULT_CONFIG));
   mkdirSync(snpaDir, { recursive: true });

@@ -7,6 +7,8 @@ const USAGE = `${SANDBOX_USAGE}
   snpa init [-f <path>] [--stack <name>]  対象リポジトリの中で実行し、start の設定を作る
   snpa start [--check] [-f <path>]    常駐して、issue ごとに run を動かす。--check は、起動せずに前提を点検する
                                       設定は、指定が無ければリポジトリの .snpa/config.yaml。-f は --file と同じ
+  snpa start --all [--check] [--projects-dir <dir>] [--max-runs <n>]
+                                      ~/.snpa/projects の各プロジェクトを、まとめて常駐させる。--max-runs は合計の上限（既定 3）
   snpa reply <runsRoot> [...]         止まった run の質問を表示し、回答する（詳しくは snpa reply --help）
   snpa report [--json] <runsRoot>     run の結果、時間、止まった理由などを数える。指示書や質問などの文章は出さない
   snpa watch <runsRoot> [--since <ISO 時刻>]

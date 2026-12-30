@@ -71,4 +71,4 @@
 - [x] テストに必要な付随サービス（DB など）。詳細は [services.md](services.md)（D38） (#97, #98)
 - [ ] GHES での動作確認（`repo.apiBase`）。使う環境が出てきたら (#89)
 - [ ] クラウドで動かす。設計案は [cloud.md](cloud.md)
-- [ ] 複数リポジトリ対応。設計案は [cloud.md](cloud.md)「複数のリポジトリ」
+- [ ] 複数リポジトリ対応。設計案は [cloud.md](cloud.md)「複数のリポジトリ」（段階 1 の `snpa start --all` は実装済み）

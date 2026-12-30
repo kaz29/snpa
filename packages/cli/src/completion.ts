@@ -51,7 +51,17 @@ const COMMANDS: Record<string, Command> = {
   clean: { about: "run のコンテナと専用 volume を消す", options: { "--output-dir": ["dirs", "run の出力先"] } },
   doctor: { about: "Docker や認証などの前提を点検する", options: { "--stack": ["stack", "スタック"], "--stacks-dir": stacksDir } },
   init: { about: "start の設定を作る", options: { "--file": ["files", "作る場所"], "--stack": ["stack", "defaultStack に書くスタック"] } },
-  start: { about: "常駐して、issue ごとに run を動かす", args: ["files"], options: { "--check": ["flag", "起動せずに前提を点検する"], "--file": ["files", "設定"] } },
+  start: {
+    about: "常駐して、issue ごとに run を動かす",
+    args: ["files"],
+    options: {
+      "--check": ["flag", "起動せずに前提を点検する"],
+      "--file": ["files", "設定"],
+      "--all": ["flag", "プロジェクトをまとめて動かす"],
+      "--projects-dir": ["dirs", "プロジェクトの置き場"],
+      "--max-runs": ["any", "同時に動かす run の合計の上限"],
+    },
+  },
   reply: {
     about: "止まった run の質問を表示し、回答する",
     args: ["dirs", "run", { resume: "再開する", abort: "中止する" }],
@@ -122,11 +132,15 @@ function candidates(words: string[]): Candidate[] {
   };
   if (pending) return values(command.options?.[pending]?.[0] ?? "any");
 
-  // stacks list は名前を取らない。start は、--file があれば設定を位置引数で取らない
-  const none = (name === "stacks" && args[0] === "list") || (name === "start" && given.has("--file"));
+  // stacks list は名前を取らない。start は、--file か --all があれば設定を位置引数で取らない
+  const none = (name === "stacks" && args[0] === "list") || (name === "start" && (given.has("--file") || given.has("--all")));
   const arg = none ? undefined : command.args?.[args.length];
   if (arg && !current.startsWith("-")) return values(arg);
-  return Object.entries(command.options ?? {}).flatMap(([option, [, about]]): Candidate[] => (given.has(option) && !REPEATABLE.includes(option) ? [] : [[option, about]]));
+  // --all と --file は、一緒に使えない
+  const excluded = (option: string) => (option === "--file" && name === "start" && given.has("--all")) || (option === "--all" && given.has("--file"));
+  return Object.entries(command.options ?? {}).flatMap(([option, [, about]]): Candidate[] =>
+    (given.has(option) && !REPEATABLE.includes(option)) || excluded(option) ? [] : [[option, about]],
+  );
 }
 
 /** 候補を「値<Tab>説明」で 1 行ずつ出す。打っている途中の行を乱さないよう、失敗しても何も言わない */

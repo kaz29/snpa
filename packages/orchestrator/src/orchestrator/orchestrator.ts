@@ -23,6 +23,7 @@ import {
   type StopKind,
 } from "@snpa/common";
 import type { Config } from "./config.js";
+import type { SlotQueue } from "./slots.js";
 import { OrchestratorEvents } from "./events.js";
 import { GitTimeoutError, type GitOps } from "./git.js";
 import { TrackerPermissionError, type Issue, type Logger, type Proposer, type Tracker } from "./ports.js";
@@ -54,6 +55,8 @@ export interface Deps {
   now?: () => Date;
   /** 状態ラベルを変える権限が無いと分かったときに 1 回だけ呼ぶ。呼び出し側は shutdown して終える */
   onPermissionDenied?: () => void;
+  /** `--all` の全体の枠。省略すれば、config.concurrency だけが上限 */
+  slots?: SlotQueue;
 }
 
 const runIdFor = (issue: Pick<Issue, "number">) => `issue-${issue.number}`;

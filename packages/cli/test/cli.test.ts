@@ -73,6 +73,23 @@ describe("snpa コマンドの振り分け", () => {
     assert.doesNotMatch(r.err, /sandbox/, "sandbox は省略できる");
   });
 
+  it("start --all: 使い方に載っていて、各プロジェクトの sandbox.cli は省略でき、proposer の snpa は自身になる", () => {
+    assert.match(snpa(["--help"]).out, /snpa start --all/);
+    const dir = tmp();
+    const claude = fakeClaude(`console.log("9.9.9 (fake)")`);
+    for (const name of ["order-api", "user-api"]) {
+      mkdirSync(join(dir, name));
+      writeFileSync(join(dir, name, "config.yaml"), JSON.stringify({
+        repo: { owner: "o", name, cloneUrl: join(dir, "none"), apiBase: "http://127.0.0.1:9" },
+        proposer: { command: ["snpa", "propose", "claude", "--claude-bin", claude] },
+      }));
+    }
+    const r = snpa(["start", "--all", "--projects-dir", dir, "--check"], { env: { CLAUDE_CODE_OAUTH_TOKEN: "", ANTHROPIC_API_KEY: "" } });
+    assert.equal(r.code, 1, r.err);
+    assert.equal(r.out.match(/^OK {3}proposer\.command: .*claude 9\.9\.9/gm)?.length, 2, r.out);
+    assert.equal(r.out.match(/^NG {3}sandbox\.cli: doctor が通りません/gm)?.length, 2, r.out);
+  });
+
   it("start --check: sandbox.cli を省略し、proposer に snpa と書くと、動いている snpa 自身を使う", () => {
     const dir = tmp();
     const claude = fakeClaude(`console.log("9.9.9 (fake)")`);

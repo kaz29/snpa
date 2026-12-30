@@ -69,3 +69,18 @@ CakePHP 5 の `cakephp/app` のひな形に沿っていること。
 - snpa が Dockerfile をビルドする機能
 - npm の配布物にサンプルを入れること
 - MySQL 用のサンプルと、CakePHP 4 以前
+
+
+## 確定事項（Issue #214 / 承認: kaz）
+
+### sample-composer-lock: `pnpm test:stacks` で使う小さな CakePHP アプリには、`composer.lock` をコミットしますか。コミットする場合、実装環境で作れないときは、誰がどうやって用意しますか（例: 人が Docker と Composer を使える環境で生成して足す）。
+
+`pnpm test:stacks` で使う小さな CakePHP アプリには、`composer.lock` をコミットする。
+
+- 実装では `composer.json`、アプリのコード、マイグレーション、テストを作る。`composer.lock` は手で書かず、無いことと下の生成手順を PR に書く。
+- `composer.lock` は、Docker を使える環境を持つ人が、マージの前に生成して同じ PR に足す。サンプルの Dockerfile からビルドしたイメージ（PHP 8.4）を使い、アプリのディレクトリで次を実行する。
+  ```bash
+  docker run --rm -v "$PWD":/app -w /app my-cakephp:8.4 composer update --no-install --no-scripts
+  ```
+- lock を足した後に `pnpm test:stacks` が通ることを、マージの条件にする。
+- 依存を更新するときも、同じ手順で lock を作り直してコミットする。

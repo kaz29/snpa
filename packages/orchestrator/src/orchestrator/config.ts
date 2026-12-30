@@ -6,6 +6,9 @@ import { z } from "zod";
 const request = RunRequest.shape;
 const github = request.github.unwrap().shape;
 
+/** proposer.timeoutMs の既定値 */
+export const PROPOSER_TIMEOUT_MS = 5 * 60_000;
+
 export const Labels = z.object({
   ready: z.string().default("ai:ready"), // 人が付ける: 着手してよい
   running: z.string().default("ai:running"),
@@ -63,7 +66,7 @@ export const Config = z.object({
     monitorIntervalMs: z.number().int().positive().default(1_000),
   }),
   /** ブロッカー解消案を作る AI。stdin に JSON、stdout に JSON 配列。 */
-  proposer: z.object({ command: z.array(z.string()).min(1), timeoutMs: z.number().int().default(5 * 60_000) }).optional(),
+  proposer: z.object({ command: z.array(z.string()).min(1), timeoutMs: z.number().int().default(PROPOSER_TIMEOUT_MS) }).optional(),
   /** このプロジェクトだけで使う認証情報（auth.ts）。書かなければ、起動した環境の共通の値を使う */
   auth: Auth.optional(),
   labels: Labels.prefault({}),

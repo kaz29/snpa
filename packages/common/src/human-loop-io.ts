@@ -3,7 +3,7 @@ import { closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readFi
 import { join } from "node:path";
 import { z } from "zod";
 import { Receipt, Reply, SeqId, Stop, StopClosed, StopDraft } from "./human-loop.js";
-import { SCHEMA_VERSION } from "./schema.js";
+import { OrchestratorEvent, SCHEMA_VERSION } from "./schema.js";
 
 /* stops / replies / receipts の読み書き。runDir は runs/<runId>。書いたファイルは変更も上書きもしない。 */
 
@@ -174,4 +174,22 @@ export function readReceipts(runDir: string): ReceiptEntry[] {
       replyId: id,
       receipt: matching(validate(readJson(join(dir, `${id}.json`)), Receipt), "replyId", (v) => v.replyId, id),
     }));
+}
+
+/** orchestrator-events.jsonl を読む。表示に添えるためだけに使うので、壊れた行は飛ばし、読めなければ空にする */
+export function readOrchestratorEvents(runDir: string): OrchestratorEvent[] {
+  let text: string;
+  try {
+    text = readFileSync(join(runDir, "orchestrator-events.jsonl"), "utf8");
+  } catch {
+    return [];
+  }
+  return text.split("\n").flatMap((line) => {
+    try {
+      const r = OrchestratorEvent.safeParse(JSON.parse(line));
+      return r.success ? [r.data] : [];
+    } catch {
+      return [];
+    }
+  });
 }

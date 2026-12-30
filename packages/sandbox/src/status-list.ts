@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync, type Dirent } from "node:fs";
 import { basename, dirname, join, sep } from "node:path";
-import { isAlive, isTty, parseEventsJsonl, plainText, readStatus, readStops, type Status, type StopKind } from "@snpa/common";
+import { isAlive, isTty, parseEventsJsonl, plainText, readOrchestratorEvents, readStatus, readStops, type Status, type StopEntry, type StopKind } from "@snpa/common";
 import { fitWidth } from "./follow.js";
 import type { Redact } from "./redact.js";
 import { duration, PHASE, START_SYMBOL } from "./status.js";
@@ -179,6 +179,16 @@ function running(outputDir: string, status: Status, now: number): State {
   return row("running", phase ? START_SYMBOL[phase] : "⏳", round ? `${name}（${round}）` : name, `${since(phaseStartedAt(outputDir, status), now)}経過`);
 }
 
+/** 未解決の blocked に添える、回答案の状況。分からなければ何も添えない */
+function draftNote(runDir: string, { stopId, draft }: StopEntry, now: number): string {
+  if (draft) return draft.ok ? "、回答案あり" : "";
+  const last = readOrchestratorEvents(runDir)
+    .filter((e) => (e.type === "draft_started" || e.type === "draft_written" || e.type === "draft_failed") && e.stopId === stopId)
+    .at(-1);
+  if (last?.type === "draft_failed") return "、回答案は作れませんでした";
+  return last?.type === "draft_started" && now < Date.parse(last.expiresAt) ? "、回答案を作成中" : "";
+}
+
 /** 上から順に当てはめる */
 function classify(runDir: string, now: number): State {
   const outputDir = join(runDir, "out");
@@ -191,7 +201,10 @@ function classify(runDir: string, now: number): State {
   const stop = last?.stop.ok ? last.stop.value : null;
   const closed = last?.closed?.ok ? last.closed.value : null;
 
-  if (stop && !closed) return row("waiting", "🙋", stoppedBy(stop.kind, stop.blockers.length), `${since(stop.createdAt, now)}前に停止`);
+  if (stop && !closed) {
+    const note = stop.kind === "blocked" ? draftNote(runDir, last!, now) : "";
+    return row("waiting", "🙋", stoppedBy(stop.kind, stop.blockers.length), `${since(stop.createdAt, now)}前に停止${note}`);
+  }
   if (!stop) {
     if (!status) return row("preparing", "⏳", LABEL.preparing);
     const { state } = status;

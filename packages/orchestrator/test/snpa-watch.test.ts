@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, it, type TestContext } from "node:test";
@@ -178,5 +178,162 @@ describe("snpa watch", () => {
     renameSync(root, `${root}-moved`);
     assert.equal(await w.exited, 1, w.out());
     assert.match(w.out(), /runsRoot が無くなりました/);
+  });
+});
+
+/* 回答案を作れなかった、作らなかったことの通知（docs/specs/issue-227.md） */
+
+let seq = 0;
+/** <root>/<runId>/orchestrator-events.jsonl に足す */
+function record(root: string, runId: string, ...events: object[]) {
+  mkdirSync(join(root, runId), { recursive: true });
+  appendFileSync(
+    join(root, runId, "orchestrator-events.jsonl"),
+    events.map((e) => `${JSON.stringify({ schemaVersion: SCHEMA_VERSION, runId, seq: seq++, ts: ago(0), ...e })}\n`).join(""),
+  );
+}
+const recorded = (stopId = "001") => ({ type: "stop_recorded", stopId, kind: "blocked" });
+const started = (stopId = "001") => ({ type: "draft_started", stopId, round: 1, expiresAt: ago(-5) });
+const failed = (stopId = "001") => ({ type: "draft_failed", stopId, message: "秘密の理由" });
+const written = (stopId = "001") => ({ type: "draft_written", stopId, round: 1 });
+const limit = { type: "proposal_round_limit", round: 4 };
+const putDraft = (root: string, runId: string, stopId = "001") => writeDraft(join(root, runId), { stopId, createdAt: ago(0), proposals: [] });
+/** 見回り 1 回より長く待つ */
+const nextRound = () => sleep(3_000);
+
+const PENDING = /停止 001（blocked、質問 1 件、回答案はまだ無い）/;
+const FAILED_STOP = /停止 001（blocked、質問 1 件、回答案は作れなかった）/;
+const FAILED_LINE = /停止 001 の回答案を作れなかった/;
+const NONE = /停止 001（blocked、質問 1 件、回答案なし）/;
+
+describe("snpa watch: 回答案を作れなかった、作らなかった", () => {
+  it("停止を知らせた後に作成が失敗したら 1 回だけ知らせ、作り直せたら「回答案ができた」を出す", async (t) => {
+    const root = newRoot();
+    const w = watch(t, root);
+    await w.until(/監視開始/);
+    stop(root, "issue-1");
+    record(root, "issue-1", recorded(), started());
+    await w.until(PENDING);
+    record(root, "issue-1", failed());
+    await w.until(/issue-1: 停止 001 の回答案を作れなかった$/m);
+    // 再起動して、もう一度失敗する
+    record(root, "issue-1", started(), failed());
+    await nextRound();
+    assert.equal(w.count(FAILED_LINE), 1, w.out());
+    // もう一度作り直して、成功する
+    record(root, "issue-1", started());
+    putDraft(root, "issue-1");
+    record(root, "issue-1", written());
+    await w.until(/issue-1: 停止 001 の回答案ができた/);
+    await nextRound();
+    for (const re of [PENDING, FAILED_LINE, /回答案ができた/]) assert.equal(w.count(re), 1, `${re}\n${w.out()}`);
+    assert.doesNotMatch(w.out(), /秘密/);
+  });
+
+  it("停止を見つけたとき、もう失敗していたら、停止の行で知らせ、2 行目は出さない。後で作り直せたら知らせる", async (t) => {
+    const root = newRoot();
+    stop(root, "issue-1");
+    record(root, "issue-1", recorded(), started(), failed());
+    const w = watch(t, root);
+    await w.until(FAILED_STOP);
+    await nextRound();
+    assert.equal(w.count(FAILED_LINE), 0, w.out());
+    putDraft(root, "issue-1");
+    record(root, "issue-1", started(), written());
+    await w.until(/issue-1: 停止 001 の回答案ができた/);
+    assert.equal(w.count(/停止 001（/), 1, w.out());
+    assert.doesNotMatch(w.out(), /秘密/);
+  });
+
+  it("失敗の後の作り直し中に見つけたら「まだ無い」とし、また失敗したら知らせる", async (t) => {
+    const root = newRoot();
+    stop(root, "issue-1");
+    record(root, "issue-1", recorded(), started(), failed(), started());
+    const w = watch(t, root);
+    await w.until(PENDING);
+    record(root, "issue-1", failed());
+    await w.until(FAILED_LINE);
+  });
+
+  it("失敗の記録があっても、回答案があれば「回答案あり」", async (t) => {
+    const root = newRoot();
+    stop(root, "issue-1");
+    record(root, "issue-1", recorded(), started(), failed());
+    putDraft(root, "issue-1");
+    const w = watch(t, root);
+    await w.until(/停止 001（blocked、質問 1 件、回答案あり）/);
+    await nextRound();
+    assert.equal(w.count(/作れなかった/), 0, w.out());
+  });
+
+  it("往復の上限で回答案を作らない停止は「回答案なし」にする（停止の記録の前後とも）", async (t) => {
+    const root = newRoot();
+    const w = watch(t, root);
+    await w.until(/監視開始/);
+    record(root, "issue-1", limit);
+    stop(root, "issue-1");
+    record(root, "issue-1", recorded());
+    record(root, "issue-2", limit);
+    stop(root, "issue-2");
+    await w.until(/issue-1: 停止 001（blocked、質問 1 件、回答案なし）/);
+    await w.until(/issue-2: 停止 001（blocked、質問 1 件、回答案なし）/);
+  });
+
+  it("2 件目の停止が上限に達したら「回答案なし」。stop_recorded がまだ無くても同じ", async (t) => {
+    const root = newRoot();
+    stop(root, "issue-1");
+    record(root, "issue-1", recorded(), started(), written());
+    putDraft(root, "issue-1");
+    writeClosed(join(root, "issue-1"), { stopId: "001", closedAt: ago(0), reason: "resumed", replyId: "001" });
+    await sleep(20);
+    record(root, "issue-1", limit);
+    stop(root, "issue-1");
+    const w = watch(t, root);
+    await w.until(/停止 002（blocked、質問 1 件、回答案なし）/);
+  });
+
+  it("前の停止の上限や失敗の記録を、次の停止と取り違えない", async (t) => {
+    const root = newRoot();
+    for (const [runId, ...events] of [["issue-1", limit, recorded()], ["issue-2", recorded(), started(), failed()]] as const) {
+      record(root, runId, ...events);
+      stop(root, runId);
+      writeClosed(join(root, runId), { stopId: "001", closedAt: ago(0), reason: "restarted" });
+      await sleep(20);
+      stop(root, runId);
+    }
+    const w = watch(t, root);
+    await w.until(/issue-1: 停止 002（blocked、質問 1 件、回答案はまだ無い）/);
+    await w.until(/issue-2: 停止 002（blocked、質問 1 件、回答案はまだ無い）/);
+    await nextRound();
+    assert.equal(w.count(/作れなかった|回答案なし/), 0, w.out());
+  });
+
+  it("壊れた行が混ざっていても、失敗と上限を見分ける", async (t) => {
+    const root = newRoot();
+    for (const [runId, event] of [["issue-1", failed()], ["issue-2", limit]] as const) {
+      mkdirSync(join(root, runId), { recursive: true });
+      const path = join(root, runId, "orchestrator-events.jsonl");
+      appendFileSync(path, "{ broken\nnull\n");
+      record(root, runId, event);
+      stop(root, runId);
+      appendFileSync(path, '{"type":"draft_');
+    }
+    const w = watch(t, root);
+    await w.until(/issue-1: 停止 001（blocked、質問 1 件、回答案は作れなかった）/);
+    await w.until(/issue-2: 停止 001（blocked、質問 1 件、回答案なし）/);
+  });
+
+  it("記録が無い、読めない、壊れているときも、今までの通知は出る", async (t) => {
+    const root = newRoot();
+    stop(root, "issue-1");
+    stop(root, "issue-2");
+    mkdirSync(join(root, "issue-2", "orchestrator-events.jsonl"));
+    stop(root, "issue-3");
+    writeFileSync(join(root, "issue-3", "orchestrator-events.jsonl"), "{ broken\n");
+    const w = watch(t, root);
+    for (const n of [1, 2, 3]) await w.until(new RegExp(`issue-${n}: 停止 001（blocked、質問 1 件、回答案はまだ無い）`));
+    for (const n of [1, 2, 3]) putDraft(root, `issue-${n}`);
+    for (const n of [1, 2, 3]) await w.until(new RegExp(`issue-${n}: 停止 001 の回答案ができた`));
+    assert.doesNotMatch(w.out(), NONE);
   });
 });

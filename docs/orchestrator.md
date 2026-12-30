@@ -32,6 +32,8 @@ GITHUB_TOKEN=... snpa start --all [--json] [--projects-dir <dir>] [--max-runs <n
 
 run が完了したら、次の info のログを 1 回出す。PR の URL を取得できなければ `pr` は `null`。
 
+回答案を作るときは、始めに `drafting answers`、書けたら `drafted answers` の info のログを出す（項目は `runId` と `stopId`。再起動後の作り直しも同じ）。
+
 ```json
 {"ts":"...","level":"info","message":"run succeeded","runId":"issue-12","pr":"https://github.com/your-org/your-repo/pull/41"}
 ```
@@ -44,6 +46,9 @@ run が完了したら、次の info のログを 1 回出す。PR の URL を�
 12/30 14:03:22 🔨 issue-12  開始しました
 12/30 14:11:47 🙋 issue-12  質問があるので止まりました: 不明点があり、進められません。
                   回答する: snpa reply /path/to/runs
+12/30 14:11:49 💭 issue-12  回答案を作成しています
+12/30 14:12:31 💡 issue-12  回答案を作成しました
+                  回答する: snpa reply /path/to/runs
 12/30 14:20:05 🔨 issue-12  再開しました
 12/30 14:41:30 🍺 issue-12  完了しました: https://github.com/your-org/your-repo/pull/41
 12/30 14:42:00 ❌ issue-15  issue を取得できません。あとでやり直します: fetch failed
@@ -55,6 +60,8 @@ run が完了したら、次の info のログを 1 回出す。PR の URL を�
 | run の開始、再開 | 🔨 | 青 |
 | 完了 | 🍺 | 緑 |
 | 停止（種類によらない） | 🙋 | 黄 |
+| 回答案の作成の開始 | 💭 | 青 |
+| 回答案の作成の成功 | 💡 | 黄 |
 | 中止、issue が閉じたことによる終了 | 🚫 | 灰色 |
 | ほかの warn | ⚠️ | 黄 |
 | error | ❌ | 赤 |
@@ -396,7 +403,7 @@ GitHub の rate limit に達したら、応答が示す時刻（`retry-after` �
 ## 停止と回答
 形式と規則は [human-loop.md](human-loop.md)。ここでは実装の入口だけを示す。
 
-- **ブロッカーと回答案**（`stopBlocked`）: 停止を記録してから、proposer に指示書本文を渡して回答案を作り、`stops/<stopId>.draft.json` に書く。失敗しても、`spec:` が外を指していても `blocked` のまま残し、人が回答できるようにする。`round + 1 > maxProposalRounds` なら `proposal_round_limit` を記録し、回答案を作らない
+- **ブロッカーと回答案**（`stopBlocked`）: 停止を記録してから、`draft_started` を記録し、proposer に指示書本文を渡して回答案を作り、`stops/<stopId>.draft.json` に書く。失敗しても、`spec:` が外を指していても `blocked` のまま残し、人が回答できるようにする。`round + 1 > maxProposalRounds` なら `proposal_round_limit` を記録し、回答案を作らない
 - **検証**（`replies.ts` の `judgeReplies`）: 停止・回答・処理結果から「適用する 1 件」と「却下するものと理由」を返す。古い `resume` があれば、反映コミットがリモートにあるかを `findRemoteReplyCommit` で確かめてから判定する。副作用は無い。`snpa reply`（`src/reply.ts`）も書き込む前に同じ `checkReply` を使う
 - **適用**（`processReplies`）:
   1. `blocked` の `resume` なら、前回の途中で残ったものを捨て（`discardReplyLeftovers`）、`syncBranch` の後、`Reply-Key: <停止の uid>/<replyId>` のコミットを探す。無ければ仕様に `renderSpecAddendum`（`## 確定事項（Issue #N / 承認: X）`）を追記し、`Approved-by:` / `AI-Proposed: true` / `Reply-Key:` を付けてコミット・push する。それ以外の `resume` は `syncBranch` だけ

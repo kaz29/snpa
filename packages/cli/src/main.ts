@@ -9,6 +9,8 @@ const USAGE = `${SANDBOX_USAGE}
                                       設定は、指定が無ければリポジトリの .snpa/config.yaml。-f は --file と同じ
   snpa start --all [--check] [--projects-dir <dir>] [--max-runs <n>]
                                       ~/.snpa/projects の各プロジェクトを、まとめて常駐させる。--max-runs は合計の上限（既定 3）
+  snpa status --all [--follow] [--projects-dir <dir>]
+                                      start --all と同じプロジェクトの run を、1 つの一覧にする
   snpa reply <runsRoot> [...]         止まった run の質問を表示し、回答する（詳しくは snpa reply --help）
   snpa report [--json] <runsRoot>     run の結果、時間、止まった理由などを数える。指示書や質問などの文章は出さない
   snpa watch <runsRoot> [--since <ISO 時刻>]
@@ -28,6 +30,10 @@ const USAGE = `${SANDBOX_USAGE}
  */
 export async function main(argv: string[], entry: string): Promise<number> {
   const [command, ...args] = argv;
+  // --all の対象はオーケストレーターの設定で決まるので、sandbox には渡さない
+  if (command === "status" && args.some((a) => a === "--all" || /^--projects-dir(=|$)/.test(a))) {
+    return (await import("./status-all.js")).statusAll(args, { self: [process.execPath, entry], usage: USAGE });
+  }
   switch (command) {
     case "init":
       return (await import("@snpa/orchestrator/init")).init(args);

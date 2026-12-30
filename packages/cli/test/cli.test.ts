@@ -29,6 +29,12 @@ describe("snpa コマンドの振り分け", () => {
     assert.deepEqual(snpa(["--version"]), { code: 0, out: `${version}\n`, err: "" });
   });
 
+  it("使い方には、status の <dir>... と --all、--projects-dir が出る", () => {
+    const { out } = snpa(["--help"]);
+    for (const part of [/snpa status[^\n]*<dir>\.\.\./, /snpa status --all/, /snpa status[^\n]*--follow/, /--projects-dir/]) assert.match(out, part);
+    assert.match(out, /snpa status[^\n]*--all[^\n]*--projects-dir|--projects-dir[^\n]*snpa status|snpa status[^]{0,120}--projects-dir/);
+  });
+
   it("使い方には、sandbox とオーケストレーターの両方のコマンドが出る", () => {
     const help = snpa(["--help"]);
     assert.equal(help.code, 0, help.err);

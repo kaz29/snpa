@@ -209,7 +209,7 @@ describe("status --follow: 流し続ける", () => {
 
   it("使い方の誤りは 30。--follow は status だけで使える", () => {
     const run = makeRun();
-    for (const args of [["status", "--follow"], ["status", "--follow", run.dir, "extra"], ["status", "--follow", run.dir, "--stack", "x"], ["stacks", "list", "--follow"], ["doctor", "--follow"]]) {
+    for (const args of [["status", "--follow"], ["status", "--follow", run.dir, "--stack", "x"], ["stacks", "list", "--follow"], ["doctor", "--follow"]]) {
       const r = snpa(...args);
       assert.equal(r.status, 30, args.join(" "));
       assert.match(r.stderr, /usage/, args.join(" "));

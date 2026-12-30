@@ -42,7 +42,15 @@ const COMMANDS: Record<string, Command> = {
       "--request": ["files", "オーケストレーターからの依頼"],
     },
   },
-  status: { about: "run の状態を表示する", args: ["dirs"], options: { "--follow": ["flag", "出来事を流し続ける"] } },
+  status: {
+    about: "run の状態を表示する",
+    args: ["dirs"],
+    options: {
+      "--follow": ["flag", "出来事や一覧を表示し続ける"],
+      "--all": ["flag", "プロジェクトの run をまとめて一覧にする"],
+      "--projects-dir": ["dirs", "プロジェクトの置き場"],
+    },
+  },
   stacks: {
     about: "スタック定義を調べる",
     args: [{ list: "一覧を表示する", validate: "検証する", show: "継承後の定義を表示する" }, "stack"],
@@ -133,11 +141,13 @@ function candidates(words: string[]): Candidate[] {
   if (pending) return values(command.options?.[pending]?.[0] ?? "any");
 
   // stacks list は名前を取らない。start は、--file か --all があれば設定を位置引数で取らない
-  const none = (name === "stacks" && args[0] === "list") || (name === "start" && (given.has("--file") || given.has("--all")));
-  const arg = none ? undefined : command.args?.[args.length];
+  const none = (name === "stacks" && args[0] === "list") || (name === "start" && (given.has("--file") || given.has("--all"))) || (name === "status" && given.has("--all"));
+  // status は、<dir> をいくつでも取る
+  const arg = none ? undefined : command.args?.[name === "status" ? 0 : args.length];
   if (arg && !current.startsWith("-")) return values(arg);
-  // --all と --file は、一緒に使えない
-  const excluded = (option: string) => (option === "--file" && name === "start" && given.has("--all")) || (option === "--all" && given.has("--file"));
+  // --all は、--file や status の <dir> と一緒に使えない
+  const excluded = (option: string) =>
+    (option === "--file" && name === "start" && given.has("--all")) || (option === "--all" && (given.has("--file") || (name === "status" && args.length > 0)));
   return Object.entries(command.options ?? {}).flatMap(([option, [, about]]): Candidate[] =>
     (given.has(option) && !REPEATABLE.includes(option)) || excluded(option) ? [] : [[option, about]],
   );

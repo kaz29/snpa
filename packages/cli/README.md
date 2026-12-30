@@ -62,6 +62,23 @@ snpa status --follow <dir>   # 出来事を流し続ける。Ctrl+C で終わる
 
 `--follow` は、直近の起動の出来事を最初から表示し、端末では最後の行に今のフェーズと経過時間を出す。run が止まると結果を表示して待ち、再開すると続きを表示する。
 
+複数の run は、一覧で見られる。`<dir>` に runsRoot を渡すか、`--all` を使う。
+
+```bash
+snpa status [--follow] <runsRoot>...   # その下の run の、回答待ち、実行中、完了などを一覧にする
+snpa status --all [--follow]           # start --all のプロジェクトの run をまとめる。--projects-dir で置き場を変えられる
+```
+
+```
+回答待ち 1 ・ 実行中 1 ・ 完了 1
+
+🙋 order-api/issue-12  質問 2 件           12 分 0 秒前に停止
+🔨 order-web/issue-15  実装（ループ 2/5）  8 分 12 秒経過
+🍺 order-api/issue-9   完了                https://github.com/your-org/order-api/pull/41
+```
+
+`<dir>` が 1 つで `status.json` がある run なら、詳細を表示する。`--follow` の一覧は 1 秒ごとに書き換わり、端末でだけ使える。区分の決め方は[人用コマンド](https://github.com/kaz29/snpa/blob/main/docs/human-cli.md)。
+
 ## GitHub Issues から動かす
 対象リポジトリの clone の中で、設定ファイルを作る。
 

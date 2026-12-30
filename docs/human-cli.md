@@ -1,4 +1,4 @@
-# 人用コマンド（`run --spec` / `run --issue` / `status` / `status --follow` / `doctor`）
+# 人用コマンド（`run --spec` / `run --issue` / `status` / `status --follow` / `status --all` / `doctor`）
 
 オーケストレーターを使わず、人が手元から 1 つの指示書を実装させるためのコマンドの設計（#19）。準備は `packages/sandbox/src/prepare.ts`。
 フローそのものは [impl-loop.md](impl-loop.md) と [finalize.md](finalize.md)、契約は [contract.md](contract.md)。
@@ -214,7 +214,64 @@ spec-paging-a6d676  不明点があり、止まっています（blocked）
 - run が終わるか止まったら、`status` と同じ内容を出して待つ。再開や再試行でまた動いたら、続きを出す
 - 始めたときに `status.json` が無いか壊れていれば 30。始めた後は、読めなくても待つ
 - Ctrl+C で終わる（終了コード 0）。run には影響しない
-- 複数の run の表示、失敗したテストの出力そのもの、オーケストレーターの出来事は出さない
+- 失敗したテストの出力そのもの、オーケストレーターの出来事は出さない。複数の run は、下の一覧で見る
+
+### run の一覧（`status [--follow] <dir>...` と `status --all`）
+
+`<dir>` に runsRoot を渡すと、その下の run を一覧にする（#204）。本体は `packages/sandbox/src/status-list.ts`。
+
+| `<dir>` | 動作 |
+|---|---|
+| 1 つで、直下か `out/` に `status.json` がある | その run の詳細（上の `status` と `status --follow`） |
+| それ以外 | その下の run の一覧。複数渡せば、まとめて 1 つにし、名前の前に `<dir>` を付ける |
+
+```
+$ snpa status ./runs
+回答待ち 1 ・ 実行中 2 ・ 完了 1
+
+🙋 issue-12  質問 2 件               12 分 0 秒前に停止
+🔨 issue-15  実装（ループ 2/5）      8 分 12 秒経過
+👀 issue-18  レビュー（ループ 1/5）  3 分 40 秒経過
+🍺 issue-9   完了                    https://github.com/your-org/your-repo/pull/41
+```
+
+**run の探し方**: `<dir>/<runId>`（`snpa start`）と `<dir>/<owner>/<repo>/<runId>`（`snpa run`）。`out/status.json` か `stops/` があるディレクトリを run とし、その中は探さない。`.` で始まるディレクトリとシンボリックリンクはたどらない。
+
+**区分**: 上から順に当てはめ、この順に並べる。
+
+| 区分 | 条件 |
+|---|---|
+| 回答待ち | `stops/` の最後の停止が未解決。`stops/` が無い run では、`status.json` が `blocked`、`loop_exceeded`、`failed`、`cancelled` |
+| 記録を読めません | `status.json` か最後の停止の記録が壊れている |
+| 応答なし | `running` で、heartbeat が 2 分より古い |
+| 実行中 | `running` |
+| 再開待ち | 最後の停止は `resumed`、`restarted`、`superseded` で解決済みだが、`status.json` は止まったときのままか、無い |
+| 完了 | `succeeded` |
+| 終了 | 最後の停止が `aborted` か `issue_closed` で解決済み |
+
+- 完了と終了は、合わせて新しい 5 件だけを出し、残りは件数を出す
+- 回答待ちと再開待ちで、未解決の停止が無く、`failed` で再試行できるものは「失敗（再試行できます）」と出す
+- 質問や理由など、AI の書いた文は出さない。詳細は `status <run のディレクトリ>` で見る
+- 一覧を出せたら、run の状態によらず 0
+- 次の場合は、一覧を出さずに理由を示して 30
+  - `<dir>` が無い
+  - `<dir>` 自体が run（`out/status.json` か `stops/` がある）
+  - `<dir>` どうしが重なる（同じ場所か入れ子。シンボリックリンクは解決して比べる）
+  - 全体で run が 0 件。一部の `<dir>` だけが 0 件なら「run がありません」と添えて、一覧を出す
+
+**`--follow`**
+- 端末の別画面に、1 秒ごとに書き換えて表示する。新しい run も加わる。run がすべて無くなっても待つ
+- 端末の幅を超える行は切り、高さを超える分は下から件数にまとめる
+- Ctrl+C で終わる（終了コード 0）。元の画面に戻るので、一覧は残らない
+- 端末でなければ 30。出力を受け取るときは `snpa watch` を使う
+
+**`--all`**（`status --all [--follow] [--projects-dir <dir>]`）
+- `snpa start --all` と同じプロジェクト（[orchestrator.md](orchestrator.md)「複数のプロジェクト」）の `runsRoot` を見て、`order-api/issue-12` の名前で 1 つの一覧にする
+- `GITHUB_TOKEN` は要らない。`snpa start` が動いていなくてもよい
+- 設定を読めないプロジェクトは「設定を読めません」と出し、ほかは表示する。`start` と違い、同じリポジトリや違う `apiBase` の組み合わせでは止めない
+- `runsRoot` がまだ無い、run が 0 件は、誤りにしない
+- プロジェクトが 1 つも無いとき、`runsRoot` が重なるとき、`<dir>` と併用したときは 30
+- `--follow` 中のプロジェクトの追加と削除は、反映しない
 
 ### `doctor`
 #19 で次の 2 つを足した。それまでは、足りなくても「前提はそろっています」と表示されていた。

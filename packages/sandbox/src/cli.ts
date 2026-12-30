@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -13,6 +13,7 @@ import { followRun } from "./follow.js";
 import { executeRun, type RunOptions } from "./run.js";
 import { describeStackErrors, formatStack, listStacks, loadStack, originLabel } from "./stack.js";
 import { createEventFormatter, formatReport, loadReport, nextSteps } from "./status.js";
+import { checkDirs, listRuns } from "./status-list.js";
 
 export const USAGE = `usage:
   snpa run --spec <path> --stack <name>
@@ -22,6 +23,7 @@ export const USAGE = `usage:
   snpa run --request <request.json>   オーケストレーターからの依頼を実行する
   snpa status <dir>                   run の状態を表示する（outputDir か、その親を指定する）
   snpa status --follow <dir>          run の出来事を流し続ける（Ctrl+C で終わる。run には影響しない）
+  snpa status [--follow] <dir>...     runsRoot の下の run を一覧にする。--follow は書き換え続ける（端末だけ）
   snpa stacks list                    スタック定義の一覧を表示する
   snpa stacks validate [name]         スタック定義を検証する（省略時はすべて）
   snpa stacks show <name>             継承後のスタック定義を、項目ごとの出所を付けて表示する
@@ -39,7 +41,8 @@ run --spec と run --issue の options:
   --github-api <url>      GitHub Enterprise Server の API の URL
   --runs-root <dir>       clone と結果の置き場所（既定: ~/.snpa/runs）`;
 
-export { listStacks };
+export { createRedactor, listStacks };
+export { findOverlaps, listRuns, type RunsRoot } from "./status-list.js";
 
 /** main が受け付けるコマンド */
 export const COMMANDS = ["run", "status", "stacks", "clean", "doctor"];
@@ -86,7 +89,8 @@ export async function main(argv: string[], opts: Partial<RunOptions> = {}): Prom
       if (!accepts(0, "stack", "stacks-dir")) return fail(USAGE);
       return doctorCommand(await diagnose({ stacksDir, stack: values.stack }), print);
     case "status":
-      if (!accepts(1, "follow")) return fail(USAGE);
+      if (!args.length || !accepts(args.length, "follow")) return fail(USAGE);
+      if (args.length > 1 || isRunList(args[0]!)) return listCommand(args, values.follow ?? false, redact, fail);
       if (values.follow) return followCommand(args[0]!, redact, fail);
       return statusCommand(args[0]!, print, fail);
     case "stacks":
@@ -220,6 +224,23 @@ function statusCommand(dir: string, print: (m: string) => void, fail: (m: string
 async function followCommand(dir: string, redact: Redact, fail: (m: string) => number): Promise<number> {
   try {
     return await followRun(dir, redact);
+  } catch (e) {
+    return fail((e as Error).message);
+  }
+}
+
+/** 1 つだけ渡した場所を、一覧にするか。無い場所は、今までどおり 1 件の run として理由を示す */
+function isRunList(dir: string): boolean {
+  if ([dir, join(dir, "out")].some((d) => existsSync(join(d, "status.json")))) return false;
+  return statSync(dir, { throwIfNoEntry: false })?.isDirectory() ?? false;
+}
+
+async function listCommand(dirs: string[], follow: boolean, redact: Redact, fail: (m: string) => number): Promise<number> {
+  try {
+    const reason = checkDirs(dirs);
+    if (reason) return fail(reason);
+    const roots = dirs.map((dir) => ({ name: dirs.length > 1 ? dir : "", dir }));
+    return await listRuns(roots, { redact, follow, noteEmpty: true });
   } catch (e) {
     return fail((e as Error).message);
   }

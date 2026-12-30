@@ -102,9 +102,11 @@ function mixedApiBases(projects: Project[]): string[] {
   ];
 }
 
-/** errors が空でなければ、1 つも起動してはいけない */
-export function loadProjects(projectsDir: string, opts: LoadOptions): { projects: Project[]; errors: string[] } {
-  const fail = (message: string) => ({ projects: [], errors: [printable(message)] });
+export type ProjectEntry = Loaded & { name: string };
+
+/** 置き場の下のプロジェクトを、誤りを分けて読む。置き場を読めないか、1 つも無ければ error */
+export function readProjects(projectsDir: string, opts: LoadOptions): { entries: ProjectEntry[] } | { error: string } {
+  const fail = (message: string) => ({ error: printable(message) });
   let dir = resolve(projectsDir);
   let names: { name: string; link: boolean }[];
   try {
@@ -117,14 +119,25 @@ export function loadProjects(projectsDir: string, opts: LoadOptions): { projects
     return fail(`プロジェクトの置き場を読めません: ${dir}: ${(e as Error).message}`);
   }
   if (!names.length) return fail(`プロジェクトがありません。${join(dir, "<名前>", "config.yaml")} を作ってください`);
+  return {
+    entries: names.map(({ name, link }) => ({
+      name,
+      ...(link
+        ? { errors: [`プロジェクトがシンボリックリンクです。実体のディレクトリを置いてください: ${join(dir, name)}`] }
+        : loadProject(join(dir, name), opts)),
+    })),
+  };
+}
+
+/** errors が空でなければ、1 つも起動してはいけない */
+export function loadProjects(projectsDir: string, opts: LoadOptions): { projects: Project[]; errors: string[] } {
+  const read = readProjects(projectsDir, opts);
+  if ("error" in read) return { projects: [], errors: [read.error] };
 
   const projects: Project[] = [];
   const withRuns: Project[] = [];
   const errors: string[] = [];
-  for (const { name, link } of names) {
-    const loaded: Loaded = link
-      ? { errors: [`プロジェクトがシンボリックリンクです。実体のディレクトリを置いてください: ${join(dir, name)}`] }
-      : loadProject(join(dir, name), opts);
+  for (const { name, ...loaded } of read.entries) {
     if (loaded.errors.length) errors.push(`${name}: ${loaded.errors.join("\n")}`);
     if (!loaded.config) continue;
     const project = { name, config: loaded.config };

@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "description": "snpa の sandbox を束ねるポーリング型オーケストレーター",
-  "exports": { "./init": "./src/init.ts", "./start": "./src/start.ts", "./reply": "./src/reply.ts", "./report": "./src/report.ts", "./watch": "./src/watch.ts", "./propose": "./src/propose.ts" },
+  "exports": { "./init": "./src/init.ts", "./start": "./src/start.ts", "./reply": "./src/reply.ts", "./report": "./src/report.ts", "./watch": "./src/watch.ts", "./propose": "./src/propose.ts", "./projects": "./src/projects.ts" },
   "scripts": {
     "start": "tsx src/main.ts",
     "reply": "tsx scripts/reply.ts",

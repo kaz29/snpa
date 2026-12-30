@@ -109,7 +109,7 @@ type Kind = "start" | "success" | "failure" | "expected" | "warning" | "question
 /** 色は、決まった値だけを付ける */
 const COLOR: Record<Kind, number> = { start: 34, success: 32, failure: 31, expected: 90, warning: 33, question: 33, plain: 90 };
 
-const START_SYMBOL: Record<Phase, string> = { spec_analysis: "🔍", test_impl: "🧪", prod_impl: "🔨", review: "👀", finalize: "📦" };
+export const START_SYMBOL: Record<Phase, string> = { spec_analysis: "🔍", test_impl: "🧪", prod_impl: "🔨", review: "👀", finalize: "📦" };
 
 const time = (iso: string) => {
   const d = new Date(iso);

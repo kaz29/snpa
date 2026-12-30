@@ -106,12 +106,15 @@ CLI が追記する 1 行 1 JSON。共通項目 `schemaVersion, runId, seq, ts`�
 |---|---|---|
 | `branch_created` | `branch`, `baseSha` | 新規着手時 |
 | `stop_recorded` | `stopId`, `kind` | 停止を `stops/` に記録 |
+| `draft_started` | `stopId`, `round`, `expiresAt` | 回答案を作り始めた（再起動後の作り直しも）。`expiresAt` は開始時刻 + `proposer.timeoutMs` で、これを過ぎたら作成中とみなさない |
 | `draft_written` | `stopId`, `round` | 回答案を書いた（`round` は往復の回数） |
 | `draft_failed` | `stopId`, `message` | 回答案の作成に失敗（停止は残る） |
 | `reply_accepted` | `replyId`, `stopId`, `action`, `repliedBy` | 回答を適用 |
 | `reply_rejected` | `replyId`, `stopId?`, `reason` | 回答を却下 |
 | `proposal_round_limit` | `round` | 往復の上限超過（回答案を作らずに停止） |
 | `resumed` | `fromSha` | 仕様コミット後の再開 |
+
+`snpa status` の一覧と `snpa watch` は、回答案の状況を添えるためにこのファイルを読む（`readOrchestratorEvents`。不正行は飛ばし、ファイルを読めなければ空にする）。
 
 ## 5. 終了コードと状態
 

@@ -172,6 +172,20 @@ describe("status --all", () => {
   });
 });
 
+describe("status --all: 回答案の状況", () => {
+  it("未解決の blocked に、回答案の状況を添える", () => {
+    const projects = tmp();
+    const api = project(projects, "order-api");
+    const dir = join(api.runs, "issue-12");
+    putStop(dir);
+    const event = { schemaVersion: 1, runId: "issue-12", seq: 0, ts: new Date().toISOString(), type: "draft_failed", stopId: "001", message: "失敗の理由の本文" };
+    write(join(dir, "orchestrator-events.jsonl"), `${JSON.stringify(event)}\n`);
+    const out = list(projects);
+    assert.match(row(out, "order-api/issue-12"), /前に停止、回答案は作れませんでした$/);
+    assert.ok(!out.includes("失敗の理由の本文"), out);
+  });
+});
+
 describe("status --all: runsRoot の重なり", () => {
   const cases: [string, (base: string) => [string, string]][] = [
     ["同じ場所", (base) => [join(base, "shared"), join(base, "shared")]],

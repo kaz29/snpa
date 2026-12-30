@@ -270,6 +270,8 @@ export const OrchestratorEvent = z.discriminatedUnion("type", [
     stopId: z.string(),
     kind: z.enum(["blocked", "loop_exceeded", "failed", "needs_human"]),
   }),
+  /** 回答案を作り始めた。expiresAt を過ぎても次の記録が無ければ、作成中に落ちたとみなす */
+  z.object({ ...EventBase, type: z.literal("draft_started"), stopId: z.string(), round: z.number().int().min(1), expiresAt: IsoDateTime }),
   /** round は何往復目の回答案か */
   z.object({ ...EventBase, type: z.literal("draft_written"), stopId: z.string(), round: z.number().int().min(1) }),
   z.object({ ...EventBase, type: z.literal("draft_failed"), stopId: z.string(), message: z.string() }),

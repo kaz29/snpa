@@ -59,7 +59,7 @@ describe("e2e: 停止と回答（stops / replies / receipts）", { concurrency: 
     assert.deepEqual(requestOf(s, 1).resolutions.map((r) => [r.blockerId, r.answer, r.approvedBy]), [["b1", "最大50、既定10", "kaz29"]]);
     assert.deepEqual(
       eventsOf(s, 1).map((e) => e.type),
-      ["branch_created", "stop_recorded", "draft_written", "reply_rejected", "reply_accepted", "resumed"],
+      ["branch_created", "stop_recorded", "draft_started", "draft_written", "reply_rejected", "reply_accepted", "resumed"],
     );
   });
 

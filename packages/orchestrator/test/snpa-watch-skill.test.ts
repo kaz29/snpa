@@ -205,3 +205,15 @@ describe("snpa-watch のスキル: 文書", () => {
     assert.match(rows, /書き換え/);
   });
 });
+
+describe("snpa-watch のスキル: 回答案が作られないとき（docs/specs/issue-227.md）", () => {
+  it("「回答案を作れなかった」と「回答案なし」では、待たずに、回答案なしで質問を人に伝える", () => {
+    const notify = section("2. 知らせる");
+    assertLine(notify, /回答案を作れなかった|回答案は作れなかった/, /回答案なし/, /待たず/, /手順 3|伝える/);
+  });
+
+  it("docs/human-loop.md の見張りの説明にも書く", () => {
+    const doc = read("docs/human-loop.md");
+    assertLine(doc, /作れなかった/, /待たず/);
+  });
+});

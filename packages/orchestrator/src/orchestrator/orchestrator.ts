@@ -22,7 +22,7 @@ import {
   type Stop,
   type StopKind,
 } from "@snpa/common";
-import type { Config } from "./config.js";
+import { PROPOSER_TIMEOUT_MS, type Config } from "./config.js";
 import type { SlotQueue } from "./slots.js";
 import { OrchestratorEvents } from "./events.js";
 import { GitTimeoutError, type GitOps } from "./git.js";
@@ -1085,12 +1085,16 @@ export class Orchestrator {
   private async draftAnswers(issue: Issue, state: RunStateFile, stop: Stop): Promise<void> {
     const { runId, round } = state;
     try {
+      const expiresAt = new Date(this.now().getTime() + (this.cfg.proposer?.timeoutMs ?? PROPOSER_TIMEOUT_MS)).toISOString();
+      this.emit(runId, { type: "draft_started", stopId: stop.stopId, round, expiresAt });
+      this.log("info", "drafting answers", { runId, stopId: stop.stopId });
       const specFile = resolveSpecFile(workDir(this.cfg.runsRoot, runId), state.specPath);
       if (!specFile) throw new Error(SPEC_OUTSIDE);
       const specText = existsSync(specFile) ? readFileSync(specFile, "utf8") : null;
       const proposals = await this.d.proposer.propose({ issue, blockers: stop.blockers, specText });
       writeDraft(this.dir(runId), { stopId: stop.stopId, createdAt: this.now().toISOString(), proposals });
       this.emit(runId, { type: "draft_written", stopId: stop.stopId, round });
+      this.log("info", "drafted answers", { runId, stopId: stop.stopId });
     } catch (e) {
       const message = (e as Error).message;
       this.log("error", "failed to draft answers", { runId, stopId: stop.stopId, error: message });

@@ -90,12 +90,17 @@ export function saveState(runsRoot: string, state: RunStateFile): void {
   renameSync(tmp, join(dir, "state.json"));
 }
 
-/** issue-<N> の run ディレクトリの runId を列挙する。 */
+/** issue-<N> の run ディレクトリの runId を列挙する。runsRoot が無ければ空。 */
 export function listRunIds(runsRoot: string): string[] {
-  if (!existsSync(runsRoot)) return [];
-  return readdirSync(runsRoot, { withFileTypes: true })
-    .filter((d) => d.isDirectory() && /^issue-\d+$/.test(d.name))
-    .map((d) => d.name);
+  try {
+    return readdirSync(runsRoot, { withFileTypes: true })
+      .filter((d) => d.isDirectory() && /^issue-\d+$/.test(d.name))
+      .map((d) => d.name);
+  } catch (e) {
+    // 先に有無を確かめても、読むまでの間に消えることがある
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw e;
+  }
 }
 
 /** 消す途中の run の置き場所。state.json を直下に持たないので、run としては読まれない。 */

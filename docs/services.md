@@ -102,8 +102,18 @@ Prisma のために許可する宛先と、止める利用統計は [egress.md](
 - `package.json` の `scripts` に `test` と `lint` がある。NestJS では `test:e2e` もある。`create-next-app` は `test` を作らないので、自分で足す
 - pnpm なら `extends: node-pnpm` に替え、`test` も `pnpm` のコマンドにする（この形は未確認）
 
+### マイグレーションを作れないとき
+`prisma migrate dev` は、次の場合に実装中の Claude では使えない（Prisma 7.10.1 で確認）。どちらも、直し方をサンプルの `conventions.md` に書いてある。
+
+| 場合 | 起きること | 直し方 |
+|---|---|---|
+| 適用済みのマイグレーションを編集した。前の CLI のテストで適用されたものを含む | reset を求めて止まる | 編集も削除もせず、新しいマイグレーションを足す |
+| 一意制約の追加など、データを失いうる変更をした | 端末が無いので確認を求められず、失敗する。`--create-only` でも同じ | `prisma migrate diff --script` で SQL を作り、新しいマイグレーションとして置く |
+
+`migrate diff` の指定は Prisma 7 のもの。Prisma 6 では違うので、写した `conventions.md` を直す。
+
 ### 確かめること
-`packages/sandbox/test/stacks/examples.test.ts`（`pnpm test:stacks`）は、2 つのサンプルの `stack.yaml` をそのまま使い、Prisma 7 の小さなアプリの `setup`、テスト、lint、依存の追加を、本物の PostgreSQL と制限付きの通信で動かす。断られた通信があれば失敗する。
+`packages/sandbox/test/stacks/examples.test.ts`（`pnpm test:stacks`）は、2 つのサンプルの `stack.yaml` をそのまま使い、Prisma 7 の小さなアプリの `setup`、テスト、lint、依存の追加、`migrate diff` によるマイグレーションの作成を、本物の PostgreSQL と制限付きの通信で動かす。断られた通信があれば失敗する。
 本物の Claude での run と、`next/font/google` を使うビルドは、確かめていない。
 
 ## いつ起動し、いつ作り直すか

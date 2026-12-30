@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { cpSync, existsSync, mkdirSync, mkdtempSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -82,7 +82,7 @@ describe("サンプルのスタック", { skip: noDocker }, () => {
   });
 
   for (const name of ["nestjs-prisma", "nextjs-prisma"]) {
-    it(`${name}: 小さなアプリの setup、テスト、lint、依存の追加が、PostgreSQL につないで制限の中で通る`, { timeout: 540_000 }, async () => {
+    it(`${name}: 小さなアプリの setup、テスト、lint、依存の追加、確認の要るマイグレーションの作成が、PostgreSQL につないで制限の中で通る`, { timeout: 540_000 }, async () => {
       const root = mkdtempSync(join(tmpdir(), "examples-real-"));
       const stacksDir = join(root, "stacks");
       cpSync(fileURLToPath(new URL(`../../../../examples/stacks/${name}`, import.meta.url)), join(stacksDir, name), { recursive: true });
@@ -127,11 +127,21 @@ describe("サンプルのスタック", { skip: noDocker }, () => {
         // 実装中の Claude と同じように依存を足し、setup からやり直す
         await run("npm install is-odd@3.0.1");
         for (const command of stack.setup) await run(command);
+        // 行が残った DB に一意制約を足すと、migrate dev は確認を求めて失敗する。規約に書いた代わりの手順で作る
+        const schema = join(workdir, "prisma/schema.prisma");
+        const before = readFileSync(schema, "utf8");
+        writeFileSync(schema, before.replace(/^  body String$/m, "  body String @unique"));
+        assert.notEqual(readFileSync(schema, "utf8"), before, "スキーマを変えた");
+        await run(
+          "npx prisma migrate deploy && dir=prisma/migrations/$(date -u +%Y%m%d%H%M%S)_add_unique && mkdir $dir && " +
+            "npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --script --output $dir/migration.sql",
+        );
         // CLI がテストの直前にするのと同じく、DB を空に戻す
         await sandbox.resetServices();
         assert.equal(hasTable(), "f", "作り直すと空に戻る");
         await run(stack.test);
         assert.equal(hasTable(), "t", "空の DB にもマイグレーションを適用できる");
+        assert.equal(query("SELECT indisunique FROM pg_index WHERE indexrelid = to_regclass('public.notes_body_key')"), "t", "代わりの手順で作ったマイグレーションも適用される");
         await sandbox.assertServicesRunning();
         assert.deepEqual(warnings, [], "断られた通信が無い");
       } finally {

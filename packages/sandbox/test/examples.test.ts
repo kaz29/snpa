@@ -205,6 +205,8 @@ for (const sample of PRISMA) {
       }
       assert.match(own, /npx prisma migrate dev --name/);
       assert.match(own, /書き換えない/);
+      assert.match(own, /自分が作った.*編集も削除もしない.*新しいマイグレーションを足す/);
+      assert.ok(own.includes("npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --script"), "migrate dev が確認を求めて失敗するときの、代わりの手順を書く");
       assert.match(own, /クライアント.*コミットしない/);
       assert.match(own, /空に戻る/);
       assert.match(own, /prisma migrate reset.*使わない/);

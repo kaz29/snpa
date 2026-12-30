@@ -225,6 +225,8 @@ limits: { memory: 8g, pids: 4096 }
 ### Claude の認証（D16）
 オーケストレーターを起動する環境に、どちらかの環境変数を設定する。
 
+`snpa start` のプロジェクトごとに認証情報を分けるときは、設定の `auth.claudeOauthTokenEnv` か `auth.anthropicApiKeyEnv` に、値の入った別の環境変数の名前を書く。指定したプロジェクトの sandbox には、その値だけを上の表の名前で渡し、共通の 2 つは渡さない（[orchestrator.md](orchestrator.md)「認証情報」）。
+
 | | `CLAUDE_CODE_OAUTH_TOKEN` | `ANTHROPIC_API_KEY` |
 |---|---|---|
 | 作り方 | `claude setup-token`（ブラウザーで承認。表示されるだけで保存はされない） | Claude Console |

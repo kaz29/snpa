@@ -9,6 +9,7 @@ GitHub Issues を起点に、Docker サンドボックスの中の Claude に実
 - macOS か Linux、Node.js 22 以上、git、Docker 28 以上
 - Claude の認証: 環境変数 `CLAUDE_CODE_OAUTH_TOKEN`（`claude setup-token` で作る）か `ANTHROPIC_API_KEY`
 - GitHub の認証: 環境変数 `GITHUB_TOKEN`。gh を使っているなら `export GITHUB_TOKEN=$(gh auth token)` で設定できる。clone と push には、手元の git の認証を使う
+- 認証情報をプロジェクトごとに分けるなら、[プロジェクトごとの認証情報](#プロジェクトごとの認証情報)
 
 `GITHUB_TOKEN` に fine-grained PAT を使うなら、対象のリポジトリに次の権限を付ける。
 
@@ -173,10 +174,41 @@ snpa start --all --check
 - 設定に誤りがあれば、すべてまとめて示して、1 つも起動しない。`config.yaml` が無いディレクトリ、シンボリックリンクのプロジェクト、同じリポジトリや `runsRoot` の重複も誤り
 - 同時に動く run の合計は `--max-runs`（既定 3）まで。各設定の `concurrency` も効く。空いた枠は、待ち始めたプロジェクトから順に使う
 - 1 つのプロジェクトの失敗では、ほかは止まらない。ラベルを変える権限が無いプロジェクトは、それだけを止めて、`snpa start` は最後に 1 で終わる
-- `GITHUB_TOKEN` は全体で 1 つ。すべてのリポジトリに権限を付ける
+- `GITHUB_TOKEN` は、すべてのリポジトリに権限を付ける。リポジトリごとに分けるなら「プロジェクトごとの認証情報」
 - `repo.apiBase` が違うプロジェクトは、まとめて動かせない（トークンを別のホストに送らないため）。github.com と GitHub Enterprise Server を併用するなら、置き場を分け、それぞれの `GITHUB_TOKEN` で `snpa start --all --projects-dir <dir>` を起動する
 - プロジェクトの追加や削除、設定の変更は、起動し直すと反映する
 - 回答と集計は、プロジェクトの `runs` を指定する（例: `snpa reply ~/.snpa/projects/order-api/runs`）
+
+#### プロジェクトごとの認証情報
+指定しなければ、全プロジェクトが起動した環境の `GITHUB_TOKEN` と Claude の認証情報を使う。分けるときは、`config.yaml` に、値の入った**環境変数の名前**を書く。値は書かない。1 件の `snpa start` でも同じように効く。
+
+```yaml
+auth:
+  githubTokenEnv: GITHUB_TOKEN_ORDER_API
+  anthropicApiKeyEnv: ANTHROPIC_API_KEY_ORDER_API   # サブスクリプションなら claudeOauthTokenEnv
+```
+
+```bash
+export GITHUB_TOKEN_ORDER_API=...
+export ANTHROPIC_API_KEY_ORDER_API=...
+snpa start --all
+```
+
+| 設定 | 使う認証情報 |
+|---|---|
+| `auth` が無い | 起動した環境の共通の値 |
+| `githubTokenEnv` だけ | GitHub は専用、Claude は共通 |
+| `claudeOauthTokenEnv` か `anthropicApiKeyEnv` | Claude は指定したものだけ。共通の 2 つは、どちらも渡さない |
+| Claude の 2 つを両方書いた | 設定の誤り |
+
+- 名前に使えるのは、大文字、数字、`_`（先頭は数字以外）
+- 指定した環境変数が無いか空なら起動しない。共通の値には戻さない。`--check` では、そのプロジェクトの NG にする
+- 全プロジェクトが `githubTokenEnv` を書いていれば、共通の `GITHUB_TOKEN` は無くてよい
+- 子プロセス（sandbox、proposer、git、`--check` の点検）には、そのプロジェクトの値を `GITHUB_TOKEN` などのいつもの名前で渡す。どれかのプロジェクトの `auth` に書いた名前の変数は渡さない。`githubTokenEnv` を指定したプロジェクトには、`GH_TOKEN`、`GH_ENTERPRISE_TOKEN`、`GITHUB_ENTERPRISE_TOKEN` も渡さない
+- Claude の認証情報を指定したプロジェクトには、`claude` がそれより優先する `ANTHROPIC_AUTH_TOKEN` と、提供元を切り替える `CLAUDE_CODE_USE_BEDROCK` などの変数も渡さない
+- 取り除けるのは、一緒に起動したプロジェクトの `auth` に書いた名前だけ。1 件の `snpa start` では、同じシェルにある別のプロジェクト用の変数が、子プロセスから見える。見せたくなければ、その変数を設定していないシェルで起動するか、`--all` でまとめて起動する
+- clone と push は、今と同じくホストの git の認証を使う（[docs/orchestrator.md](https://github.com/kaz29/snpa/blob/main/docs/orchestrator.md)「認証情報」）
+- `snpa status --all` は認証情報を使わないので、環境変数が無くても動く
 
 #### GitHub の API の要求数の目安
 偽の GitHub で数えた、確認 1 回（`pollIntervalMs`、既定 30 秒）あたりの、リポジトリ 1 つの要求数。

@@ -1,8 +1,7 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { isTty, launchedByShim, shimNote, useColor } from "@snpa/common";
-import { parse } from "yaml";
 import { z } from "zod";
 import { CommandProposer } from "./adapters/command-proposer.js";
 import { GitHubTracker, type RateLimit } from "./adapters/github.js";
@@ -11,6 +10,7 @@ import { DEFAULT_CONFIG, isDefaultConfigTracked, printable, repositoryRoot } fro
 import { Config } from "./orchestrator/config.js";
 import { reportToHerdr, takeHerdrPane } from "./herdr.js";
 import { createLogView } from "./log-view.js";
+import { authEntries, missingAuth, missingAuthMessage, projectEnv } from "./orchestrator/auth.js";
 import { GitOps } from "./orchestrator/git.js";
 import { Orchestrator } from "./orchestrator/orchestrator.js";
 import type { Logger } from "./orchestrator/ports.js";
@@ -19,11 +19,12 @@ import { RunsRootError, claimOwner, lockRunsRoot } from "./orchestrator/runs-roo
 import { Slots } from "./orchestrator/slots.js";
 import { LegacyStateError, assertNoLegacyStates } from "./orchestrator/state.js";
 import { defaultProjectsDir, loadProjects, type Project } from "./projects.js";
+import { readYaml } from "./yaml.js";
 
 /** `--all` の、同時に動かす run の合計の上限の既定 */
 const DEFAULT_MAX_RUNS = 3;
 
-const USAGE = `usage: snpa start [--check] [--json] [-f <path> | <config>]   (環境変数 GITHUB_TOKEN が必要)
+const USAGE = `usage: snpa start [--check] [--json] [-f <path> | <config>]   (環境変数 GITHUB_TOKEN か、設定の auth.githubTokenEnv に指定した変数が必要)
        snpa start --all [--check] [--json] [--projects-dir <dir>] [--max-runs <n>]
   指定が無ければ、リポジトリの直下の ${DEFAULT_CONFIG} を読む（snpa init で作る）
   -f, --file <path>     読む設定
@@ -96,7 +97,7 @@ function defaultConfigPath(): string {
 /** 設定は YAML として読む。JSON も読める */
 function readConfig(path: string): unknown {
   try {
-    return parse(readFileSync(path, "utf8"));
+    return readYaml(path);
   } catch (e) {
     stopReading(`設定を読めません: ${path}: ${printable((e as Error).message.trim())}`);
   }
@@ -124,7 +125,6 @@ type Herdr = ReturnType<typeof takeHerdrPane>;
 /** 常駐する本体。終了の合図で止まったら、終了コードを返す。呼び出し元はすぐにプロセスを終えること。self は、この snpa を起動するコマンド（snpa コマンドから呼ばれたときだけ） */
 export async function start(argv: string[], { self }: { self?: string[] } = {}): Promise<number> {
   const args = readArgs(argv);
-  const token = process.env.GITHUB_TOKEN;
   // 点検を含め、この後に起動する子プロセスに HERDR_ を渡さないよう、最初に取り除く
   const herdr = takeHerdrPane(process.env);
   const transform = (raw: unknown) => (self ? withSelf(raw, self) : raw);
@@ -133,17 +133,18 @@ export async function start(argv: string[], { self }: { self?: string[] } = {}):
   const shim: Check[] = note ? [{ level: "warn", name: "起動のしかた", detail: note }] : [];
 
   if (args.all) {
-    const { projects, errors } = loadProjects(args.projectsDir, { transform, requireProposer: !args.check });
+    const { projects, errors } = loadProjects(args.projectsDir, { transform, requireProposer: !args.check, authEnv: args.check ? undefined : process.env });
+    // 共通のトークンは、専用のトークンを指定していないプロジェクトがあるときだけ要る
+    if (!args.check && !process.env.GITHUB_TOKEN && projects.some((p) => p.config.auth?.githubTokenEnv === undefined)) {
+      errors.push("GITHUB_TOKEN が未設定です");
+    }
     if (errors.length) {
       console.error(errors.join("\n\n"));
       return 2;
     }
-    if (args.check) return checkAll(projects, token, shim);
-    if (!token) {
-      console.error("GITHUB_TOKEN が未設定です");
-      return 2;
-    }
-    return run(projects, { token, note, herdr, json: args.json, slots: new Slots(args.maxRuns) });
+    const targets = withEnv(projects);
+    if (args.check) return checkAll(targets, shim);
+    return run(targets, { note, herdr, json: args.json, slots: new Slots(args.maxRuns) });
   }
 
   const configPath = args.configPath ?? defaultConfigPath();
@@ -153,12 +154,18 @@ export async function start(argv: string[], { self }: { self?: string[] } = {}):
     return 2;
   }
   const config = parsed.data;
+  const [target] = withEnv([{ config }]);
   if (args.check) {
-    const checks = [...shim, ...(await diagnose({ config, token }))];
+    const checks = [...shim, ...(await check(target!))];
     console.log(formatChecks(checks));
     return checks.some((c) => c.level === "ng") ? 1 : 0;
   }
-  if (!token) {
+  const missing = missingAuth(config.auth, process.env);
+  if (missing.length) {
+    console.error(missing.map((e) => `${missingAuthMessage(e)}: ${configPath}`).join("\n"));
+    return 2;
+  }
+  if (!target!.env.GITHUB_TOKEN) {
     console.error("GITHUB_TOKEN が未設定です");
     return 2;
   }
@@ -166,15 +173,24 @@ export async function start(argv: string[], { self }: { self?: string[] } = {}):
     console.error("config.proposer が未設定です（ブロッカー解消案を作るコマンド）");
     return 2;
   }
-  return run([{ config }], { token, note, herdr, json: args.json });
+  return run([target!], { note, herdr, json: args.json });
 }
 
+/** 一緒に動かすプロジェクトのそれぞれに、子プロセスに渡す環境変数を付ける */
+function withEnv<T extends { config: Config }>(projects: T[]): (T & { env: NodeJS.ProcessEnv })[] {
+  const names = projects.flatMap((p) => authEntries(p.config.auth).map((e) => e.variable));
+  return projects.map((p) => ({ ...p, env: projectEnv(p.config.auth, names) }));
+}
+
+const check = ({ config, env }: Target) => diagnose({ config, env, token: env.GITHUB_TOKEN, missing: missingAuth(config.auth, process.env) });
+
 /** プロジェクトごとに、見出しを付けて順に点検する。NG が 1 件でもあれば 1 */
-async function checkAll(projects: Project[], token: string | undefined, shim: Check[]): Promise<number> {
+async function checkAll(projects: (Project & Target)[], shim: Check[]): Promise<number> {
   if (shim.length) console.log(`${formatChecks(shim)}\n`);
   let code = 0;
-  for (const { name, config } of projects) {
-    const checks = await diagnose({ config, token });
+  for (const project of projects) {
+    const { name, config } = project;
+    const checks = await check(project);
     console.log(`== ${printable(name)}（${printable(`${config.repo.owner}/${config.repo.name}`)}）\n${formatChecks(checks)}\n`);
     if (checks.some((c) => c.level === "ng")) code = 1;
   }
@@ -185,10 +201,11 @@ async function checkAll(projects: Project[], token: string | undefined, shim: Ch
 interface Target {
   name?: string;
   config: Config;
+  /** このプロジェクトの子プロセスに渡す環境変数。GitHub のトークンは GITHUB_TOKEN */
+  env: NodeJS.ProcessEnv;
 }
 
 interface RunOptions {
-  token: string;
   note?: string;
   herdr: Herdr;
   /** 端末でも JSON で出す */
@@ -221,9 +238,9 @@ async function run(targets: Target[], opts: RunOptions): Promise<number> {
 }
 
 /** 常駐して、issue を処理する。全部の runsRoot を占有している間に呼ぶ */
-async function serve(targets: Target[], { token, note, herdr, json, slots }: RunOptions): Promise<number> {
+async function serve(targets: Target[], { note, herdr, json, slots }: RunOptions): Promise<number> {
   const view = json || !isTty() ? undefined : createLogView({ color: useColor() });
-  const logger = (target?: Target): Logger => (level, message, meta) => {
+  const logger = (target?: Pick<Target, "name" | "config">): Logger => (level, message, meta) => {
     const project = target?.name;
     if (!view) return console.log(JSON.stringify({ ts: new Date().toISOString(), level, message, project, ...meta }));
     const config = target?.config;
@@ -233,8 +250,13 @@ async function serve(targets: Target[], { token, note, herdr, json, slots }: Run
   const log = logger();
   if (note) log("warn", note);
 
-  /** トークンも apiBase も全体で 1 つ（loadProjects が確かめる）なので、rate limit の待ちは全プロジェクトで共有する */
-  const rateLimit: RateLimit = { limitedUntil: 0 };
+  /** rate limit の待ちは、同じトークンのプロジェクトの間だけで共有する（apiBase は loadProjects が 1 つだと確かめる） */
+  const rateLimits = new Map<string, RateLimit>();
+  const rateLimitOf = (token: string) => {
+    const limit = rateLimits.get(token) ?? { limitedUntil: 0 };
+    rateLimits.set(token, limit);
+    return limit;
+  };
 
   let stopping = false;
   /** 権限の不足で止めたプロジェクトがある。終了コードは 1 */
@@ -242,7 +264,9 @@ async function serve(targets: Target[], { token, note, herdr, json, slots }: Run
   let finish = (_code: number) => {};
   const stopped = new Promise<number>((resolve) => (finish = resolve));
 
-  const projects = targets.map(({ name, config }) => {
+  const projects = targets.map(({ name, config, env }) => {
+    // 常駐する前に、有無を確かめてある
+    const token = env.GITHUB_TOKEN!;
     const projectLog = logger({ name, config });
     const project = {
       name,
@@ -254,12 +278,12 @@ async function serve(targets: Target[], { token, note, herdr, json, slots }: Run
       orchestrator: new Orchestrator({
         config,
         tracker: new GitHubTracker({
-          owner: config.repo.owner, repo: config.repo.name, token, apiBase: config.repo.apiBase, rateLimit,
+          owner: config.repo.owner, repo: config.repo.name, token, apiBase: config.repo.apiBase, rateLimit: rateLimitOf(token),
         }),
         // 常駐する前に、有無を確かめてある
-        proposer: new CommandProposer({ command: config.proposer!.command, timeoutMs: config.proposer!.timeoutMs }),
-        git: new GitOps(config.git),
-        runner: new ProcessRunner({ ...config.sandbox, git: config.git }),
+        proposer: new CommandProposer({ command: config.proposer!.command, timeoutMs: config.proposer!.timeoutMs, env }),
+        git: new GitOps(config.git, { env }),
+        runner: new ProcessRunner({ ...config.sandbox, git: config.git, env }),
         log: projectLog,
         slots: slots?.queue(name!),
         onPermissionDenied: () => {

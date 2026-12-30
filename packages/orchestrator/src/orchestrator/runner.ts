@@ -42,6 +42,8 @@ export interface RunnerOptions {
   stallTimeoutMs: number;
   killGraceMs: number;
   monitorIntervalMs: number;
+  /** sandbox CLI に渡す環境変数。省略すれば process.env */
+  env?: NodeJS.ProcessEnv;
 }
 
 /** 前回 attempt の status.json を退避する（最終状態やループ回数を今回のものとして誤読しないため）。無ければ何もしない。 */
@@ -101,7 +103,7 @@ export class ProcessRunner implements SandboxRunner {
 
   async clean(outputDir: string): Promise<void> {
     const [cmd, ...rest] = this.opts.cli;
-    await promisify(execFile)(cmd!, [...rest, "clean", "--output-dir", outputDir], { timeout: CLEAN_TIMEOUT_MS });
+    await promisify(execFile)(cmd!, [...rest, "clean", "--output-dir", outputDir], { timeout: CLEAN_TIMEOUT_MS, env: this.opts.env });
   }
 
   start(req: RunRequest): RunHandle {
@@ -117,7 +119,7 @@ export class ProcessRunner implements SandboxRunner {
       cwd: req.workdir,
       stdio: ["ignore", logFd, logFd],
       env: {
-        ...process.env, SNPA_RUN_ID: req.runId,
+        ...(this.opts.env ?? process.env), SNPA_RUN_ID: req.runId,
         GIT_AUTHOR_NAME: git.userName, GIT_AUTHOR_EMAIL: git.userEmail, GIT_COMMITTER_NAME: git.userName, GIT_COMMITTER_EMAIL: git.userEmail,
       },
     });

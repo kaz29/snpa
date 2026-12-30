@@ -2,14 +2,15 @@
  * `snpa start --all` のプロジェクトの置き場（<dir>/<名前>/config.yaml）の一覧、読み込み、検証（docs/orchestrator.md「複数のプロジェクト」）。
  * 誤りは 1 つずつ止めず、まとめて返す。
  */
-import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
-import { parse } from "yaml";
 import { z } from "zod";
 import { printable } from "./default-config.js";
+import { missingAuth, missingAuthMessage } from "./orchestrator/auth.js";
 import { Config } from "./orchestrator/config.js";
 import { normalizeBase } from "./orchestrator/runs-root.js";
+import { readYaml } from "./yaml.js";
 
 export const defaultProjectsDir = () => join(homedir(), ".snpa", "projects");
 
@@ -24,6 +25,8 @@ export interface LoadOptions {
   transform?: (raw: unknown) => unknown;
   /** 常駐するなら必須。`--check` では、無いことを点検の NG にする */
   requireProposer: boolean;
+  /** 指定すれば、auth の環境変数が無いか空のものを誤りにする。`--check` と、認証情報を使わないコマンドでは指定しない */
+  authEnv?: NodeJS.ProcessEnv;
 }
 
 const isMap = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -52,11 +55,11 @@ interface Loaded {
 }
 
 /** 1 件の設定を読む */
-function loadProject(dir: string, { transform = (raw) => raw, requireProposer }: LoadOptions): Loaded {
+function loadProject(dir: string, { transform = (raw) => raw, requireProposer, authEnv }: LoadOptions): Loaded {
   const path = join(dir, "config.yaml");
   let raw: unknown;
   try {
-    raw = parse(readFileSync(path, "utf8"));
+    raw = readYaml(path);
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return { errors: [`config.yaml がありません: ${path}`] };
     return { errors: [`設定を読めません: ${path}: ${(e as Error).message.trim()}`] };
@@ -72,6 +75,9 @@ function loadProject(dir: string, { transform = (raw) => raw, requireProposer }:
   const errors = relativeRuns ? [relativeRuns] : [];
   if (!parsed.success) errors.push(`設定が不正です: ${path}\n${z.prettifyError(parsed.error)}`);
   else if (requireProposer && !parsed.data.proposer) errors.push(`proposer が未設定です（ブロッカー解消案を作るコマンド）: ${path}`);
+  if (parsed.success && authEnv) {
+    errors.push(...missingAuth(parsed.data.auth, authEnv).map((e) => `${missingAuthMessage(e)}: ${path}`));
+  }
   return { config: parsed.data, errors, relativeRuns: relativeRuns !== undefined };
 }
 
@@ -88,7 +94,7 @@ function duplicates(projects: Project[], key: (p: Project) => string, message: (
   return groupBy(projects, key).filter((g) => g.length > 1).map((g) => `${namesOf(g)}: ${message(g[0]!)}`);
 }
 
-/** apiBase が 1 種類でなければ誤りにする。GITHUB_TOKEN は 1 つなので、混ざると無関係のホストにも送ってしまう */
+/** apiBase が 1 種類でなければ誤りにする。共通の GITHUB_TOKEN があるので、混ざると無関係のホストにも送ってしまう */
 function mixedApiBases(projects: Project[]): string[] {
   const groups = groupBy(projects, (p) => normalizeBase(p.config.repo.apiBase));
   if (groups.length <= 1) return [];
@@ -97,7 +103,7 @@ function mixedApiBases(projects: Project[]): string[] {
     return `  ${protocol}//${host}${pathname.replace(/\/+$/, "")}: ${namesOf(g)}`;
   });
   return [
-    `repo.apiBase が違うプロジェクトは、まとめて動かせません（GITHUB_TOKEN は 1 つなので、別のホストにも送ってしまうため）\n${lines.join("\n")}\n` +
+    `repo.apiBase が違うプロジェクトは、まとめて動かせません（共通の GITHUB_TOKEN を、別のホストにも送ってしまうため）\n${lines.join("\n")}\n` +
       "apiBase ごとに置き場を分け、それぞれの GITHUB_TOKEN で snpa start --all --projects-dir <dir> を起動してください",
   ];
 }

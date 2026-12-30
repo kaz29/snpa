@@ -26,6 +26,20 @@ const moved = (key: string) =>
     error: `sandbox.${key} は廃止しました。sandbox.cli に CLI の起動コマンドだけを書いてください（例: "cli": ["snpa"]）。run や clean の引数は自動で付きます`,
   }).optional();
 
+/** 認証情報の入った環境変数の名前。値を誤って書くことがあるので、エラーの文に書かれた文字列を出さない */
+const envNameError = "環境変数の名前（大文字、数字、_。先頭は数字以外）を書いてください。トークンなどの値は書きません";
+const envName = z.string({ error: envNameError }).regex(/^[A-Z_][A-Z0-9_]*$/, { error: envNameError });
+
+/** 知らない項目も誤りにする。zod の既定の文は項目名を出すので、差し替える（値をキーに書いた場合に備える） */
+const Auth = z
+  .strictObject(
+    { githubTokenEnv: envName.optional(), claudeOauthTokenEnv: envName.optional(), anthropicApiKeyEnv: envName.optional() },
+    { error: "auth に書けるのは、githubTokenEnv、claudeOauthTokenEnv、anthropicApiKeyEnv だけです" },
+  )
+  .refine((a) => a.claudeOauthTokenEnv === undefined || a.anthropicApiKeyEnv === undefined, {
+    error: "claudeOauthTokenEnv と anthropicApiKeyEnv は、どちらか 1 つだけ書いてください",
+  });
+
 export const Config = z.object({
   repo: z.object({
     owner: github.owner,
@@ -53,6 +67,8 @@ export const Config = z.object({
   }),
   /** ブロッカー解消案を作る AI。stdin に JSON、stdout に JSON 配列。 */
   proposer: z.object({ command: z.array(z.string()).min(1), timeoutMs: z.number().int().default(PROPOSER_TIMEOUT_MS) }).optional(),
+  /** このプロジェクトだけで使う認証情報（auth.ts）。書かなければ、起動した環境の共通の値を使う */
+  auth: Auth.optional(),
   labels: Labels.prefault({}),
   concurrency: z.number().int().min(1).default(3),
   pollIntervalMs: z.number().int().positive().default(30_000),

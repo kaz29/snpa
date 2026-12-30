@@ -6,6 +6,7 @@ import { AUTH_ENV, selectAuth } from "./auth.js";
 import { forgetSetup } from "./container.js";
 import { RunFailure } from "./flow.js";
 import { readIssueSpec } from "./issue.js";
+import { registryTokens } from "./registries.js";
 import { loadStackForRun } from "./stack.js";
 import { isAlive } from "./status.js";
 import { hostGit, issueTitle, resolveIdent, WorkTree, type Ident } from "./work-tree.js";
@@ -54,7 +55,7 @@ export async function prepareRun(o: SpecRunOptions): Promise<Prepared> {
   const env = o.env ?? process.env;
   const file = "spec" in o.source ? await locateSpec(o.source.spec) : null;
   const repoRoot = file?.repoRoot ?? (await currentRepo());
-  loadStackForRun(o.stacksDir, o.stack);
+  const tokens = registryTokens(loadStackForRun(o.stacksDir, o.stack).stack, env);
   if (!selectAuth(env)) throw fatal("AUTH_MISSING", `Claude の認証情報がありません。${AUTH_ENV.join(" か ")} を設定してください`);
   if (!env.GITHUB_TOKEN) throw fatal("GITHUB_NOT_CONFIGURED", "環境変数 GITHUB_TOKEN がありません。gh を使っているなら、export GITHUB_TOKEN=$(gh auth token) で設定できます");
   const ident = await resolveIdent(repoRoot, env);
@@ -99,7 +100,7 @@ export async function prepareRun(o: SpecRunOptions): Promise<Prepared> {
     renameSync(`${workdir}.tmp`, workdir);
   }
 
-  const tree = await WorkTree.open(workdir, ident);
+  const tree = await WorkTree.open(workdir, ident, tokens);
   if (!isNew) {
     if ((await tree.currentBranch()) !== branch) throw fatal("BRANCH_MISMATCH", `専用の clone のブランチが変わっています。${branch} に戻してください: ${workdir}`);
     if (await tree.stashLeftovers(`snpa: ${runId} の書きかけ`)) forgetSetup(outputDir); // 強制終了で残ったもの

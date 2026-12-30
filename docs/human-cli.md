@@ -292,6 +292,8 @@ $ snpa status ./runs
 | `GITHUB_TOKEN` | 無ければ NG（有無だけを見る） | 無いと run は `GITHUB_NOT_CONFIGURED` で止まる（#18 で必須になった） |
 | git の `user.name` / `user.email` | 無ければ注意 | 人用では `GIT_IDENT_MISSING` で止まる。オーケストレーターは環境変数で渡すので、NG にはしない |
 
+#104 で、スタックの `registries[].tokenEnv` の環境変数が無いか空なら NG にした（有無だけを見る。[registries.md](registries.md)）。
+
 ## 終了コード
 run が始まった後は契約のまま（0 / 10 / 20 / 30 / 40 / 130）。始まる前は `status.json` を書かず、理由を stderr に出す。引数や前提の誤りは 30、clone や fetch の失敗は 10。
 

@@ -10,9 +10,10 @@ import type { PrepareImage } from "./image.js";
 import { ImplLoop } from "./impl-loop.js";
 import { earlyPullRequestText, ensurePullRequest, noChanges, pullRequestText, selectGitHub, type PullRequestInput } from "./pull-request.js";
 import { createRedactor } from "./redact.js";
+import { registryTokens } from "./registries.js";
 import { checkResolutions, phaseInput, readSpec, renameAnswered, SpecAnalysis, specAnalysisPrompt } from "./spec-analysis.js";
 import { loadStackForRun, originLabel } from "./stack.js";
-import { resolveIdent, WorkTree, type Ident } from "./work-tree.js";
+import { resolveIdent, TOKEN_IN_COMMIT, WorkTree, type Ident } from "./work-tree.js";
 
 export interface ContainerFlowOptions {
   /** 利用者のスタックの置き場。省略時は ~/.snpa/stacks */
@@ -35,6 +36,10 @@ export function containerFlow(opts: ContainerFlowOptions): Flow {
   return async (ctx) => {
     const { req, signal } = ctx;
     const { stack, source, files } = loadStackForRun(opts.stacksDir, req.stack);
+    // 書きかけを退避する前に読む。トークンが分からないと、書きかけに含まれるかを調べられない
+    const tokens = registryTokens(stack);
+    const redactLine = createRedactor();
+    const onLine = (line: string) => opts.onLine(redactLine(line));
     const stackFile = (key: keyof typeof files) => (files[key] === undefined ? undefined : readFileSync(files[key], "utf8"));
     const selected = selectAuth(process.env);
     if (!selected) throw new RunFailure("AUTH_MISSING", `Claude の認証情報がありません。${AUTH_ENV.join(" か ")} を設定してください`, false);
@@ -44,13 +49,16 @@ export function containerFlow(opts: ContainerFlowOptions): Flow {
     const warn = (message: string) => ctx.emit({ type: "log", level: "warn", message });
     log(`スタック ${source.name}: ${originLabel(source)} ${source.dir}`);
     // 時間のかかるコンテナの用意より先に確かめる
-    const tree = await WorkTree.open(req.workdir, opts.ident ?? (await resolveIdent(req.workdir)));
+    const tree = await WorkTree.open(req.workdir, opts.ident ?? (await resolveIdent(req.workdir)), tokens);
     await tree.checkSpecCommitted(req.specPath);
     /** コミットされなかった変更を残すと、オーケストレーターが人の変更を取り込むときに失敗しうる */
     const stash = async () => {
-      if (!(await tree.stashLeftovers(`snpa: ${req.runId} の書きかけ`))) return;
+      const done = await tree.stashLeftovers(`snpa: ${req.runId} の書きかけ`);
+      if (!done) return;
       forgetSetup(req.outputDir); // setup が作ったファイルも退避したかもしれない
-      warn("コミットされていない変更を git stash に退避しました");
+      warn(done === true
+        ? "コミットされていない変更を git stash に退避しました"
+        : "コミットされていない変更にレジストリのトークンがあるので、退避せずに、すべて捨てました");
     };
     await stash();
     const specText = readSpec(req);
@@ -85,6 +93,10 @@ export function containerFlow(opts: ContainerFlowOptions): Flow {
       // 退避できなくても結果は変えない。次の起動でやり直す
       await stash().catch((e: Error) => warn(`書きかけを退避できません: ${e.message}`));
     }).catch(async (e) => {
+      if (e instanceof RunFailure && e.code === TOKEN_IN_COMMIT) {
+        forgetSetup(req.outputDir); // 変更を捨てたので、setup が作ったファイルも消えたかもしれない
+        throw e; // push もしない
+      }
       await shareProgress();
       throw e;
     });
@@ -150,7 +162,7 @@ export function containerFlow(opts: ContainerFlowOptions): Flow {
     }
 
     async function runInContainer(): Promise<Outcome | { state: "approved"; approval: Approval }> {
-      const sandbox = await Sandbox.start({ req, stack, auth, signal, onLine: opts.onLine, log, warn, prepareImage: opts.prepareImage, commandTimeoutMs: opts.commandTimeoutMs });
+      const sandbox = await Sandbox.start({ req, stack, auth, signal, onLine, log, warn, prepareImage: opts.prepareImage, commandTimeoutMs: opts.commandTimeoutMs });
       try {
         log("コンテナの準備ができました");
         const conventions = stackFile("conventions");
@@ -182,7 +194,7 @@ export function containerFlow(opts: ContainerFlowOptions): Flow {
         const result = await loop.run();
         if (result.state !== "approved") return result;
         const approval = { headSha: await tree.head(), review: result.review };
-        saveApproval(req.outputDir, approval);
+        saveApproval(req.outputDir, createRedactor()(approval));
         return { state: "approved", approval };
       } finally {
         // 消せなくても結果は変えない。残ったものは次の起動で消す

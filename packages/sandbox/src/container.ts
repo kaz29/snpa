@@ -10,6 +10,7 @@ import { RunFailure } from "./flow.js";
 import { prepareClaudeImage, type PrepareImage } from "./image.js";
 import { limitArgs, limitMessages, readLimitHits } from "./limits.js";
 import { startProxy } from "./proxy.js";
+import { allowedHosts, preloadScript, REGISTRY_DIR, REGISTRY_PRELOAD, registryAuthHint, registryTokens, type RegistryToken } from "./registries.js";
 import { Services } from "./services.js";
 import type { Stack } from "./stack.js";
 import { createMountPoints, expandDepDirs, inspectClone, setupHash } from "./workspace.js";
@@ -123,6 +124,7 @@ export class Sandbox {
   }
 
   private image = "";
+  private tokens: RegistryToken[] = [];
   private readonly services: Services;
   /** 専用 volume を重ねたディレクトリ（clone からの相対パス） */
   depDirs: string[] = [];
@@ -137,8 +139,10 @@ export class Sandbox {
     // 古い版は設定を無視し、ホストに届くまま動くことがある
     if (!isSupportedDocker(version)) throw new RunFailure("DOCKER_UNSUPPORTED", `Docker ${version} では外への通信を制限できません。${MIN_DOCKER} 以上にしてください`, false);
 
+    const tokens = registryTokens(stack);
     const key = runKey(req.outputDir);
     const sandbox = new Sandbox(opts, key, `snpa-${req.runId.slice(0, 40)}-${key}`, `snpa-net-${key}`);
+    sandbox.tokens = tokens;
     await sandbox.remove(); // CLI が強制終了されると残る
 
     const image = await (opts.prepareImage ?? prepareClaudeImage)({ base: stack.image, stack: req.stack, uid, gid, signal, onLine: opts.onLine });
@@ -160,8 +164,11 @@ export class Sandbox {
       // 書き込めると、hooks や config に仕込んだコマンドが、ホスト側の git で実行される（D21）
       { type: "bind", source: realpathSync(join(req.workdir, ".git")), target: `${WORK}/.git`, readonly: true },
       ...volumes.map((v) => ({ type: "volume", source: v.name, target: v.target })),
+      // トークンは、コンテナと一緒に消える場所に置く
+      ...(tokens.length ? [{ type: "tmpfs", target: REGISTRY_DIR, "tmpfs-mode": "1777" }] : []),
     ];
-    const env = { ...EGRESS_DEFAULTS, ...stack.env, ...egressEnv(Object.keys(stack.services)), HOME, DISABLE_AUTOUPDATER: "1" };
+    const env: Record<string, string> = { ...EGRESS_DEFAULTS, ...stack.env, ...egressEnv(Object.keys(stack.services)), HOME, DISABLE_AUTOUPDATER: "1" };
+    if (tokens.length) env.NODE_OPTIONS = [stack.env.NODE_OPTIONS, `--require=${REGISTRY_PRELOAD}`].filter(Boolean).join(" ");
     const { network } = sandbox;
     const helper = { network, signal, onLine: opts.onLine, onDown: (e: RunFailure) => sandbox.down.abort(e) };
     try {
@@ -170,7 +177,7 @@ export class Sandbox {
       // 同時に起動して待ち時間を減らす。1 つが失敗しても、後から残りができないよう、すべて終わるのを待ってから片付ける
       const started = await Promise.allSettled([
         startEgress({
-          ...helper, name: `snpa-egress-${key}`, labels: sandbox.labels("egress"), allowHosts: stack.allowHosts, onDenied: (t) => sandbox.onDenied(t),
+          ...helper, name: `snpa-egress-${key}`, labels: sandbox.labels("egress"), allowHosts: allowedHosts(stack), onDenied: (t) => sandbox.onDenied(t),
         }).then((stop) => (sandbox.stopEgress = stop)),
         startProxy({ ...helper, auth: opts.auth, name: `snpa-proxy-${key}`, labels: sandbox.labels("proxy") }).then((stop) => (sandbox.stopProxy = stop)),
         // 途中で docker コマンドだけを止めると、後からコンテナができて残るので、signal は渡さない
@@ -185,6 +192,7 @@ export class Sandbox {
       ]);
       signal.throwIfAborted();
       for (const r of started) if (r.status === "rejected") throw r.reason;
+      await sandbox.writeRegistries();
       // 上限が無いと、止まったままの setup を誰も打ち切らない。heartbeat は進むので、無応答としても検知されない
       const timeoutMs = opts.commandTimeoutMs ?? COMMAND_TIMEOUT_MS;
       const failed = await sandbox.setup({ timeoutMs });
@@ -266,6 +274,15 @@ export class Sandbox {
   /** 作業用コンテナを再起動し、裏に残ったプロセスも含めてすべて止める。volume、作業ファイル、サービスは残る。 */
   async restart(): Promise<void> {
     await dockerOk("コンテナの再起動", ["restart", "-t", "1", this.name], { signal: this.opts.signal });
+    await this.writeRegistries();
+  }
+
+  /** registries の設定を書き込む。名前だけで起動すると、AI が PATH に置いた偽物が動くので、絶対パスを使う */
+  private async writeRegistries(): Promise<void> {
+    if (this.tokens.length === 0) return;
+    await dockerOk("レジストリの認証の設定", ["exec", "-i", this.name, SHELL, "-c", `/bin/cat > ${REGISTRY_PRELOAD}`], {
+      input: preloadScript(this.tokens), signal: this.opts.signal,
+    });
   }
 
   /** この run のコンテナとネットワークをすべて消す。中のプロセスも止まる。中断の後始末で使うので、中断されていても実行する。 */
@@ -315,7 +332,10 @@ export class Sandbox {
     for (const command of stack.setup) {
       log(`setup: ${command}`);
       const r = await this.exec(command, limits);
-      if (r.code !== 0 || r.timedOut) return { ...r, command };
+      if (r.code !== 0 || r.timedOut) {
+        const hint = registryAuthHint(r.tail, stack.registries);
+        return { ...r, tail: hint ? `${r.tail}\n${hint}` : r.tail, command };
+      }
     }
     writeFileSync(path, hash()); // setup がロックファイルを書き換えることもあるので、終わった後の内容で記録する
     return null;

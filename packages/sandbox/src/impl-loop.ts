@@ -7,6 +7,8 @@ import { clearFindings, loadFindings, saveFindings, toReview, type Finding, type
 import { RunFailure, type FlowContext, type Outcome } from "./flow.js";
 import { implPrompt, ImplResult, ReviewResult, type ImplPhase } from "./impl-prompts.js";
 import { phaseInput, renameAnswered } from "./spec-analysis.js";
+import { createRedactor } from "./redact.js";
+import { allowedHosts } from "./registries.js";
 import type { Stack } from "./stack.js";
 import type { CommitPhase, PhaseCommit, WorkTree } from "./work-tree.js";
 
@@ -190,13 +192,13 @@ export class ImplLoop {
   }
 
   private keep(findings: Findings): void {
-    this.previous = findings;
-    saveFindings(this.o.ctx.req.outputDir, findings);
+    this.previous = createRedactor()(findings); // 記録に秘密情報を残さない
+    saveFindings(this.o.ctx.req.outputDir, this.previous);
   }
 
   private commands() {
-    const { test, lint, allowHosts, services } = this.o.stack;
-    return { testCommand: test, lintCommand: lint, allowHosts, services: Object.entries(services).map(([name, { image }]) => ({ name, image })) };
+    const { test, lint, services } = this.o.stack;
+    return { testCommand: test, lintCommand: lint, allowHosts: allowedHosts(this.o.stack), services: Object.entries(services).map(([name, { image }]) => ({ name, image })) };
   }
 
   private ask<T>(phase: ImplPhase, output: z.ZodType<T>, extra: Record<string, unknown>): Promise<T> {

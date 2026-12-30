@@ -22,6 +22,8 @@ const WAITING: Style = ["👂", EVENT_COLOR.blue];
 const STARTED: Style = ["🔨", EVENT_COLOR.blue];
 const SUCCEEDED: Style = ["🍺", EVENT_COLOR.green];
 const STOPPED: Style = ["🙋", EVENT_COLOR.yellow];
+const DRAFTING: Style = ["💭", EVENT_COLOR.blue];
+const DRAFTED: Style = ["💡", EVENT_COLOR.yellow];
 const ENDED: Style = ["🚫", EVENT_COLOR.gray];
 const BY_LEVEL: Record<LogLevel, Style> = {
   debug: ["", EVENT_COLOR.gray],
@@ -60,10 +62,12 @@ function stopText(m: Meta, { runsRoot = "", readyLabel = "" }: LogEntry): string
   const reason = firstLine(m.message);
   const head = `${STOP_KIND.get(str(m.kind)) ?? ""}止まりました${reason ? `: ${reason}` : ""}`;
   const next = m.stopId
-    ? `回答する: snpa reply ${shellQuote(runsRoot)}`
+    ? replyCommand(runsRoot)
     : `停止を記録できなかったため、snpa reply では回答できません。再開するには、issue に ${readyLabel} を付け直してください`;
   return `${head}\n${next}`;
 }
+
+const replyCommand = (runsRoot: string) => `回答する: snpa reply ${shellQuote(runsRoot)}`;
 
 const SIGNAL_TEXT = (sig: string) => rule(`${sig} を受け取ったので、実行中の run を止めて終了します`);
 const STOP_SIGNAL = new Map([
@@ -80,6 +84,8 @@ const RULES = new Map<string, Rule>([
   ["run started", rule((m) => (m.mode === "resume" ? "再開しました" : "開始しました"), STARTED)],
   ["run succeeded", rule((m) => (m.pr ? `完了しました: ${str(m.pr)}` : "完了しました（PR の URL を取得できていません）"), SUCCEEDED)],
   ["stopped; waiting for human", rule(stopText, STOPPED)],
+  ["drafting answers", rule("回答案を作成しています", DRAFTING)],
+  ["drafted answers", rule((_, e) => `回答案を作成しました\n${replyCommand(e.runsRoot ?? "")}`, DRAFTED)],
   ["run aborted", rule("中止しました", ENDED)],
   ["issue is closed; run ended", rule("issue が閉じられたので、終了しました", ENDED)],
   ["issue is closed; closed stop", rule("issue が閉じられたので、停止を閉じて終了しました", ENDED)],

@@ -6,7 +6,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { isAlive, plainText, readReceipts, readReplies, readStatus, readStops } from "@snpa/common";
+import { isAlive, plainText, readOrchestratorEvents, readReceipts, readReplies, readStatus, readStops } from "@snpa/common";
 import { listRunIds, runDir } from "./orchestrator/state.js";
 
 const USAGE = `usage: snpa watch <runsRoot> [--since <ISO 時刻>]
@@ -18,6 +18,22 @@ const REPLY_WAIT_MS = 2 * 60_000;
 
 /** [区別するための名前, 文, 起きた時刻]。文が null なら、知らせずに済んだことにする */
 type Fact = [key: string, text: string | null, at?: string];
+
+/**
+ * 回答案がまだ無い停止の、作成の状況。作れなかった（failed）、往復の上限で作らない（skipped）、それ以外（pending）。
+ * proposal_round_limit には stopId が無く、停止を書く前に記録されるので、前の停止の記録より後のものだけを見る
+ */
+function draftProgress(dir: string, stopId: string): "failed" | "skipped" | "pending" {
+  const events = readOrchestratorEvents(dir);
+  const draft = events.filter((e) => (e.type === "draft_started" || e.type === "draft_written" || e.type === "draft_failed") && e.stopId === stopId).at(-1);
+  if (draft) return draft.type === "draft_failed" ? "failed" : "pending";
+  const recorded = events.findIndex((e) => e.type === "stop_recorded" && e.stopId === stopId);
+  const before = recorded < 0 ? events : events.slice(0, recorded);
+  const since = before.slice(before.map((e) => e.type).lastIndexOf("stop_recorded") + 1);
+  return since.some((e) => e.type === "proposal_round_limit") ? "skipped" : "pending";
+}
+
+const DRAFT_TEXT = { failed: "回答案は作れなかった", skipped: "回答案なし", pending: "回答案はまだ無い" };
 
 /**
  * 今の記録から分かることを [区別するための名前, 文, 起きた時刻] で返す。
@@ -50,9 +66,12 @@ function* facts(dir: string, seen: Set<string>): Generator<Fact> {
   if (open && !open.stop.ok) yield [`stop ${open.stopId}`, `停止 ${open.stopId} の記録を読めない`];
   if (open?.stop.ok) {
     const { uid, kind, blockers } = open.stop.value;
-    const detail = kind === "blocked" ? `、質問 ${blockers.length} 件、${open.draft ? "回答案あり" : "回答案はまだ無い"}` : "";
+    const progress = kind === "blocked" && !open.draft ? draftProgress(dir, open.stopId) : null;
+    const detail = kind === "blocked" ? `、質問 ${blockers.length} 件、${progress ? DRAFT_TEXT[progress] : "回答案あり"}` : "";
     const isNew = !seen.has(`${dir} stop ${uid}`);
     yield [`stop ${uid}`, `停止 ${open.stopId}（${kind}${detail}）`];
+    // 停止と同時に見つけた失敗は、上の行で伝わる
+    if (progress === "failed") yield [`draft failed ${uid}`, isNew ? null : `停止 ${open.stopId} の回答案を作れなかった`];
     // 停止と同時に見つけた回答案は、上の行で伝わる
     if (open.draft) yield [`draft ${uid}`, isNew ? null : `停止 ${open.stopId} の回答案ができた`];
   }

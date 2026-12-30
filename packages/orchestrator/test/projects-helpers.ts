@@ -36,10 +36,13 @@ interface Reply {
 /** 偽の GitHub の REST API。/repos/o/<名前> ごとに、add で足したプロジェクトの FakeTracker を見せる */
 export async function fakeGitHub() {
   const repos = new Map<string, Setup>();
-  const requests: { repo: string; method: string }[] = [];
+  const requests: { repo: string; method: string; auth?: string }[] = [];
+  /** GraphQL の要求。requests の件数には含めない */
+  const graphql: { repo: string; auth?: string }[] = [];
   const fake = {
     apiBase: "",
     requests,
+    graphql,
     count: (repo: string) => requests.filter((r) => r.repo === repo).length,
     /** null でなければ、この応答を返す */
     respond: null as ((repo: string) => Reply | null) | null,
@@ -51,11 +54,22 @@ export async function fakeGitHub() {
     const url = new URL(req.url!, "http://x");
     const [, repo, id, sub, name] = /^\/repos\/o\/([^/]+)\/issues(?:\/(\d+))?(?:\/(\w+))?(?:\/(.+))?$/.exec(url.pathname) ?? [];
     // PR の Draft を外すときの GraphQL。外す必要の無い PR を返す
-    if (url.pathname === "/graphql") return res.end(JSON.stringify({ data: { repository: { pullRequest: { id: "PR", isDraft: false, state: "OPEN" } } } }));
-    const s = repos.get(repo ?? "");
+    if (url.pathname === "/graphql") {
+      graphql.push({ repo: (JSON.parse(text) as { variables?: { repo?: string } }).variables?.repo ?? "", auth: req.headers.authorization });
+      return res.end(JSON.stringify({ data: { repository: { pullRequest: { id: "PR", isDraft: false, state: "OPEN" } } } }));
+    }
     const send = (b: unknown) => res.setHeader("Content-Type", "application/json").end(JSON.stringify(b));
+    // --check だけが使う要求（ラベル、ブランチ、PR の一覧）
+    const [, checked, kind] = /^\/repos\/o\/([^/]+)\/(labels|pulls|git)(?:\/|$)/.exec(url.pathname) ?? [];
+    if (checked && repos.has(checked)) {
+      requests.push({ repo: checked, method: req.method!, auth: req.headers.authorization });
+      const failed = fake.respond?.(checked);
+      if (failed) return res.writeHead(failed.status, failed.headers).end(JSON.stringify({ message: "failed" }));
+      return send(kind === "labels" ? Object.values(repos.get(checked)!.config.labels).map((name) => ({ name })) : []);
+    }
+    const s = repos.get(repo ?? "");
     if (!s) return res.writeHead(404).end("{}");
-    requests.push({ repo: repo!, method: req.method! });
+    requests.push({ repo: repo!, method: req.method!, auth: req.headers.authorization });
     const other = fake.respond?.(repo!);
     if (other) return res.writeHead(other.status, other.headers).end(JSON.stringify({ message: "failed" }));
     const gh = (i: { number: number; title: string; body: string; url: string; state: string; labels: string[] }) => ({ ...i, html_url: i.url });

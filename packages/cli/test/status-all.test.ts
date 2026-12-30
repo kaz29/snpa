@@ -74,6 +74,21 @@ describe("status --all", () => {
     assert.deepEqual(snapshot(projects), before, "何も書かない");
   });
 
+  it("auth に書いた環境変数が無くても表示する", () => {
+    const projects = tmp();
+    const api = project(projects, "order-api");
+    write(
+      join(api.dir, "config.yaml"),
+      JSON.stringify({
+        repo: { owner: "your-org", name: "order-api", cloneUrl: "https://github.com/your-org/order-api.git" },
+        sandbox: { cli: ["snpa"] },
+        auth: { githubTokenEnv: "GITHUB_TOKEN_NOT_SET", anthropicApiKeyEnv: "ANTHROPIC_API_KEY_NOT_SET" },
+      }),
+    );
+    putStatus(join(api.runs, "issue-1"));
+    row(list(projects), "order-api/issue-1");
+  });
+
   it("--projects-dir が無ければ、~/.snpa/projects を使う", () => {
     const home = tmp();
     const api = project(join(home, ".snpa", "projects"), "order-api");

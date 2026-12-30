@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, it, type TestContext } from "node:test";
 import { Orchestrator, type Deps } from "../src/orchestrator/orchestrator.js";
 import { Slots, type SlotQueue } from "../src/orchestrator/slots.js";
-import { T, attemptsOf, body, clock, dirOf, setup, sleep, stateOf, type Setup } from "./helpers.js";
+import { T, attemptsOf, body, clock, closings, dirOf, receiptOf, reply, setup, sleep, stateOf, type Setup } from "./helpers.js";
 
 /* `snpa start --all` の全体の枠（docs/specs/issue-206.md） */
 
@@ -287,4 +287,78 @@ describe("枠を共有するオーケストレーター", { concurrency: 4 }, ()
     await a.orch.tick();
     assert.equal(a.orch.runningCount, 1);
   });
+
+  /** a の issue-1 が質問で止まり、その枠を返したところまで進める */
+  async function stopped(a: ReturnType<typeof pair>["a"]) {
+    add(a.s, 1, "[blocked_gate]");
+    await a.orch.tick();
+    const deadline = Date.now() + 30_000;
+    while (closings(a.s, 1).length === 0) {
+      assert.ok(Date.now() < deadline, "issue-1 が停止しない");
+      await sleep(40);
+      await a.orch.tick();
+    }
+    assert.equal(a.orch.runningCount, 0);
+  }
+
+  it("回答による再開も枠を使う。空くまで回答を未処理のまま残し、空いた枠は待っていた再開に渡る", T, async (t) => {
+    const { a, b } = pair(t, 1);
+    await stopped(a);
+    add(b.s, 1);
+    await b.orch.tick();
+    assert.equal(b.orch.runningCount, 1, "回答を待つ間は、枠を持たない");
+
+    const replyId = reply(a.s, 1);
+    await a.orch.tick();
+    assert.equal(a.orch.runningCount, 0);
+    assert.equal(receiptOf(a.s, 1, replyId), null, "適用も却下もしない");
+    assert.deepEqual(closings(a.s, 1), [null]);
+    assert.equal(attemptsOf(a.s, 1), 1);
+
+    add(b.s, 2);
+    await b.orch.tick(); // 再開の後ろに並ぶ
+    await open(b.s, 1);
+    await b.orch.tick();
+    assert.equal(launched(b.s, 2), false, "待っている再開が先");
+
+    await a.orch.tick();
+    assert.equal(a.orch.runningCount, 1);
+    assert.equal(receiptOf(a.s, 1, replyId)?.result, "accepted");
+    assert.deepEqual(closings(a.s, 1), ["resumed"]);
+    await b.orch.tick();
+    assert.equal(launched(b.s, 2), false, "再開した run が枠を使っている");
+  });
+
+  const notResumed: [string, (s: Setup) => () => void][] = [
+    ["ブランチの取り込みに失敗する", (s) => {
+      let calls = 0;
+      s.git.syncBranch = async () => {
+        calls++;
+        throw new Error("syncBranch failed");
+      };
+      return () => assert.equal(calls, 1, "再開を試みている");
+    }],
+    ["issue を確認できない", (s) => {
+      s.tracker.failNext("getIssue", 1);
+      return () => assert.deepEqual(closings(s, 1), [null], "未解決のまま");
+    }],
+    ["issue が閉じられていた", (s) => {
+      s.tracker.close("1");
+      return () => assert.deepEqual(closings(s, 1), ["issue_closed"]);
+    }],
+  ];
+  for (const [name, prepare] of notResumed) {
+    it(`回答があっても再開しなければ、予約した枠を返す（${name}）`, T, async (t) => {
+      const { a, b } = pair(t, 1, { a: { retryBackoffMs: 600_000 } });
+      await stopped(a);
+      reply(a.s, 1);
+      const check = prepare(a.s);
+      await a.orch.tick();
+      check();
+      assert.equal(a.orch.runningCount, 0);
+      add(b.s, 1);
+      await b.orch.tick();
+      assert.equal(b.orch.runningCount, 1);
+    });
+  }
 });

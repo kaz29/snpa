@@ -170,6 +170,44 @@ describe("起動時の誤り", { concurrency: 4 }, () => {
     });
   }
 
+  const withOtherError: [string, Record<string, unknown>][] = [
+    ["runsRoot が相対パス", { runsRoot: "runs" }],
+    ["proposer が無い", { proposer: undefined }],
+  ];
+  for (const [name, file] of withOtherError) {
+    it(`ほかの誤り（${name}）があるプロジェクトも、リポジトリの重複をまとめて示す`, T, async () => {
+      const gh = await fakeGitHub();
+      const dir = projectsRoot();
+      project(dir, gh, "first-one", { repo: { name: "api" } });
+      project(dir, gh, "second-one", { repo: { name: "api" }, file });
+      const output = await refused(gh, all(dir), 2);
+      // 誤りの無い first-one の名前は、重複の表示にしか出ない
+      assert.match(output, /first-one、second-one: 同じリポジトリ/);
+      assert.match(output, new RegExp(Object.keys(file)[0]!), "ほかの誤りも示す");
+    });
+  }
+
+  it("ほかの誤り（proposer が無い）があるプロジェクトも、runsRoot の重複をまとめて示す", T, async () => {
+    const gh = await fakeGitHub();
+    const dir = projectsRoot();
+    const shared = join(dirname(dir), "shared");
+    project(dir, gh, "first-one", { file: { runsRoot: shared } });
+    project(dir, gh, "second-one", { file: { runsRoot: shared, proposer: undefined } });
+    const output = await refused(gh, all(dir), 2);
+    assert.match(output, /first-one、second-one: runsRoot が重なっています/);
+    assert.match(output, /proposer/);
+  });
+
+  it("相対パスの runsRoot どうしは、重複として扱わない（書いた場所が決まらない）", T, async () => {
+    const gh = await fakeGitHub();
+    const dir = projectsRoot();
+    project(dir, gh, "first-one", { file: { runsRoot: "runs" } });
+    project(dir, gh, "second-one", { file: { runsRoot: "runs" } });
+    const output = await refused(gh, all(dir), 2);
+    assert.match(output, /runsRoot が相対パス/);
+    assert.doesNotMatch(output, /重なって/);
+  });
+
   it("GITHUB_TOKEN が無ければ 2 で終わる", T, async () => {
     const gh = await fakeGitHub();
     const dir = projectsRoot();

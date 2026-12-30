@@ -4,7 +4,9 @@ extends: php-composer
 image: my-cakephp:8.4 # 隣の Dockerfile からビルドする
 lint: composer cs-check # 無ければこの行を消す
 env:
-  DATABASE_TEST_URL: postgres://test:test@db/test # 使い捨ての値。本物のパスワードを書かない
+  # 使い捨ての値。本物のパスワードを書かない。? の後ろは、ひな形の config/app.php の値を上書きする。
+  # encoding: ひな形の utf8mb4 は PostgreSQL に無い。cacheMetadata: マイグレーションを直した後に、古いテーブル定義を使わせない
+  DATABASE_TEST_URL: postgres://test:test@db/test?encoding=utf8&cacheMetadata=false
 services:
   db:
     image: postgres:16-alpine

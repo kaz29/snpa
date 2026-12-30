@@ -143,7 +143,7 @@ PHP の版や拡張が違うときは、写した先の `Dockerfile` と `stack.
 | 前提 | 違うとき |
 |---|---|
 | `composer.json` の `scripts` に `test` と `cs-check` がある | `cs-check` が無ければ、`stack.yaml` の `lint` の行を消す |
-| `test` 接続が `DATABASE_TEST_URL` を読む | 読むように直すか、読む変数の名前を `env` に書く。指定が効かないと、ひな形は SQLite を使う |
+| `test` 接続が `DATABASE_TEST_URL` を読む | 読むように直すか、読む変数の名前を `env` に書く。指定が効かないと、ひな形は SQLite を使う。URL の `?encoding=utf8&cacheMetadata=false` は残す（ひな形の `utf8mb4` は PostgreSQL に無く、テーブル定義のキャッシュは DB を空に戻しても残る） |
 | `config/app_local.php` を、`composer install` の後の `App\Console\Installer::postInstall` が作る | `setup` で用意する（下の例） |
 | `tests/bootstrap.php` で `Migrator` を動かす | `test` にマイグレーションを含める（例: `bin/cake migrations migrate -c test && composer test`） |
 

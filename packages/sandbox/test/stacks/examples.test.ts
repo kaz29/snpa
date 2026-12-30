@@ -63,9 +63,11 @@ describe("サンプルのスタック", { skip: noDocker }, () => {
       await run("claude --version");
       await run(stack.test);
       assert.equal(hasTable(), "t", "テーブルは PostgreSQL のサービスに作られる");
+      // 残ると、マイグレーションを直した後のテストが、古いテーブル定義で動く
+      await run('test -z "$(find tmp/cache/models -type f 2>/dev/null)"');
       await run(stack.lint);
       // 実装中の Claude と同じように依存を足し、setup からやり直す
-      await run("composer require psr/link:2.0.1 && composer audit && test -f vendor/psr/link/composer.json");
+      await run("test ! -e vendor/psr/cache && composer require psr/cache:3.0.0 && composer audit && test -f vendor/psr/cache/composer.json");
       for (const command of stack.setup) await run(command);
       // CLI がテストの直前にするのと同じく、DB を空に戻す
       await sandbox.resetServices();

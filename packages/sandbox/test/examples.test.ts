@@ -66,7 +66,7 @@ describe("CakePHP + PostgreSQL のサンプルのスタック", () => {
     assert.equal(source.base?.name, "php-composer");
     assert.equal(stack.image, "my-cakephp:8.4");
     assert.equal(stack.lint, "composer cs-check");
-    assert.deepEqual(stack.env, { ...base.env, DATABASE_TEST_URL: "postgres://test:test@db/test" });
+    assert.deepEqual(stack.env, { ...base.env, DATABASE_TEST_URL: "postgres://test:test@db/test?encoding=utf8&cacheMetadata=false" });
     assert.deepEqual(Object.keys(stack.services), ["db"]);
     const { image, env, ready } = stack.services.db!;
     assert.deepEqual({ image, env, ready }, {

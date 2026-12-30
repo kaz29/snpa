@@ -19,3 +19,15 @@ export const useColor = (): boolean => isTty() && process.env.NO_COLOR === undef
 
 /** シェルにそのまま貼れる形にする */
 export const shellQuote = (s: string): string => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`);
+
+/** 出来事の表示に使う色。決まった値だけを付ける */
+export const EVENT_COLOR = { blue: 34, green: 32, yellow: 33, red: 31, gray: 90 } as const;
+
+/** 時:分:秒 */
+export const clockTime = (d: Date): string => [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, "0")).join(":");
+
+/** 時刻と記号の付いた 1 件。2 行目以降は、文の始まりに揃える。記号は 2 桁の幅で、記号の無い行も文の始まりを揃える */
+export const eventText = (time: string, symbol: string, text: string): string => `${time} ${symbol || "  "} ${indentRest(text, time.length + 4)}`;
+
+/** 行ごとに色を付ける */
+export const colorLines = (text: string, color: number): string => text.split("\n").map((l) => `\x1b[${color}m${l}\x1b[39m`).join("\n");

@@ -22,8 +22,10 @@ async function one(config: Record<string, unknown> = {}) {
   const dir = projectsRoot();
   const { s, yaml } = project(dir, gh, "order-api", { config });
   // -f で 1 件だけを動かすための設定。runsRoot を書く
-  writeConfig(dir, "single", { ...yaml, runsRoot: s.config.runsRoot });
-  return { gh, dir, s, single: join(dir, "single", "config.yaml") };
+  // --all の置き場の中に置くと、同じリポジトリのプロジェクトが 2 つになるので、別の場所にする
+  const other = projectsRoot();
+  writeConfig(other, "single", { ...yaml, runsRoot: s.config.runsRoot });
+  return { gh, dir, s, single: join(other, "single", "config.yaml") };
 }
 const add = (s: Setup, n: number, title: string) => s.tracker.add({ number: n, title, body, labels: ["ai:ready"] });
 

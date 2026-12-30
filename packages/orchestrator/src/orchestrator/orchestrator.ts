@@ -841,6 +841,7 @@ export class Orchestrator {
             : `実装が完了しました（PR URLが取得できていません。ブランチ \`${state.branch}\` を確認してください）。`,
           status?.pr?.number,
         );
+        this.log("info", "run succeeded", { runId, pr: status?.pr?.url ?? null });
         await this.applyLabel(runId);
         await this.markReady(runId);
         await this.postComment(runId);

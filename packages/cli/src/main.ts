@@ -5,9 +5,11 @@ const USAGE = `${SANDBOX_USAGE}
 
 オーケストレーター（GitHub Issues から run を動かす）:
   snpa init [-f <path>] [--stack <name>]  対象リポジトリの中で実行し、start の設定を作る
-  snpa start [--check] [-f <path>]    常駐して、issue ごとに run を動かす。--check は、起動せずに前提を点検する
+  snpa start [--check] [--json] [-f <path>]
+                                      常駐して、issue ごとに run を動かす。--check は、起動せずに前提を点検する
                                       設定は、指定が無ければリポジトリの .snpa/config.yaml。-f は --file と同じ
-  snpa start --all [--check] [--projects-dir <dir>] [--max-runs <n>]
+                                      ログは、端末なら見やすい表示、それ以外か --json を付けたときは JSON
+  snpa start --all [--check] [--json] [--projects-dir <dir>] [--max-runs <n>]
                                       ~/.snpa/projects の各プロジェクトを、まとめて常駐させる。--max-runs は合計の上限（既定 3）
   snpa status --all [--follow] [--projects-dir <dir>]
                                       start --all と同じプロジェクトの run を、1 つの一覧にする

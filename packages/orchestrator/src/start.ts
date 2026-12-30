@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { launchedByShim, shimNote } from "@snpa/common";
+import { isTty, launchedByShim, shimNote, useColor } from "@snpa/common";
 import { parse } from "yaml";
 import { z } from "zod";
 import { CommandProposer } from "./adapters/command-proposer.js";
@@ -10,6 +10,7 @@ import { diagnose, formatChecks, type Check } from "./check.js";
 import { DEFAULT_CONFIG, isDefaultConfigTracked, printable, repositoryRoot } from "./default-config.js";
 import { Config } from "./orchestrator/config.js";
 import { reportToHerdr, takeHerdrPane } from "./herdr.js";
+import { createLogView } from "./log-view.js";
 import { GitOps } from "./orchestrator/git.js";
 import { Orchestrator } from "./orchestrator/orchestrator.js";
 import type { Logger } from "./orchestrator/ports.js";
@@ -22,11 +23,12 @@ import { defaultProjectsDir, loadProjects, type Project } from "./projects.js";
 /** `--all` の、同時に動かす run の合計の上限の既定 */
 const DEFAULT_MAX_RUNS = 3;
 
-const USAGE = `usage: snpa start [--check] [-f <path> | <config>]   (環境変数 GITHUB_TOKEN が必要)
-       snpa start --all [--check] [--projects-dir <dir>] [--max-runs <n>]
+const USAGE = `usage: snpa start [--check] [--json] [-f <path> | <config>]   (環境変数 GITHUB_TOKEN が必要)
+       snpa start --all [--check] [--json] [--projects-dir <dir>] [--max-runs <n>]
   指定が無ければ、リポジトリの直下の ${DEFAULT_CONFIG} を読む（snpa init で作る）
   -f, --file <path>     読む設定
   --check               起動せずに、設定と GitHub などの前提を点検する。NG があれば 1 で終わる
+  --json                端末でも、ログを 1 行の JSON で出す（端末でなければ、指定しなくても JSON）
   --all                 プロジェクトの置き場の <名前>/config.yaml を、まとめて動かす
   --projects-dir <dir>  プロジェクトの置き場（既定は ~/.snpa/projects）
   --max-runs <n>        --all で、同時に動かす run の合計の上限（既定は ${DEFAULT_MAX_RUNS}）`;
@@ -38,6 +40,7 @@ function readArgs(args: string[]) {
       allowPositionals: true,
       options: {
         check: { type: "boolean", default: false },
+        json: { type: "boolean", default: false },
         file: { type: "string", short: "f" },
         all: { type: "boolean", default: false },
         "projects-dir": { type: "string" },
@@ -45,14 +48,15 @@ function readArgs(args: string[]) {
       },
     });
     const paths = [...(values.file === undefined ? [] : [values.file]), ...positionals];
-    const { check, all, "projects-dir": projectsDir, "max-runs": maxRuns } = values;
-    if (all) {
+    const { check, json, all, "projects-dir": projectsDir, "max-runs": maxRuns } = values;
+    if (json && check) console.error("--json と --check は、一緒に使えません");
+    else if (all) {
       if (paths.length) console.error("--all は、-f や設定の指定と一緒に使えません");
       else if (maxRuns !== undefined && !/^[1-9]\d*$/.test(maxRuns)) console.error("--max-runs には、1 以上の整数を指定してください");
-      else return { check, all, projectsDir: projectsDir ?? defaultProjectsDir(), maxRuns: Number(maxRuns ?? DEFAULT_MAX_RUNS) };
+      else return { check, json, all, projectsDir: projectsDir ?? defaultProjectsDir(), maxRuns: Number(maxRuns ?? DEFAULT_MAX_RUNS) };
     } else if (projectsDir !== undefined || maxRuns !== undefined) {
       console.error("--projects-dir と --max-runs は、--all と一緒に指定してください");
-    } else if (paths.length <= 1) return { check, all, configPath: paths[0] };
+    } else if (paths.length <= 1) return { check, json, all, configPath: paths[0] };
   } catch (e) {
     console.error((e as Error).message);
   }
@@ -139,7 +143,7 @@ export async function start(argv: string[], { self }: { self?: string[] } = {}):
       console.error("GITHUB_TOKEN が未設定です");
       return 2;
     }
-    return run(projects, { token, note, herdr, slots: new Slots(args.maxRuns) });
+    return run(projects, { token, note, herdr, json: args.json, slots: new Slots(args.maxRuns) });
   }
 
   const configPath = args.configPath ?? defaultConfigPath();
@@ -162,7 +166,7 @@ export async function start(argv: string[], { self }: { self?: string[] } = {}):
     console.error("config.proposer が未設定です（ブロッカー解消案を作るコマンド）");
     return 2;
   }
-  return run([{ config }], { token, note, herdr });
+  return run([{ config }], { token, note, herdr, json: args.json });
 }
 
 /** プロジェクトごとに、見出しを付けて順に点検する。NG が 1 件でもあれば 1 */
@@ -187,6 +191,8 @@ interface RunOptions {
   token: string;
   note?: string;
   herdr: Herdr;
+  /** 端末でも JSON で出す */
+  json: boolean;
   /** `--all` の全体の枠 */
   slots?: Slots;
 }
@@ -215,9 +221,15 @@ async function run(targets: Target[], opts: RunOptions): Promise<number> {
 }
 
 /** 常駐して、issue を処理する。全部の runsRoot を占有している間に呼ぶ */
-async function serve(targets: Target[], { token, note, herdr, slots }: RunOptions): Promise<number> {
-  const logger = (project?: string): Logger => (level, message, meta) =>
-    console.log(JSON.stringify({ ts: new Date().toISOString(), level, message, project, ...meta }));
+async function serve(targets: Target[], { token, note, herdr, json, slots }: RunOptions): Promise<number> {
+  const view = json || !isTty() ? undefined : createLogView({ color: useColor() });
+  const logger = (target?: Target): Logger => (level, message, meta) => {
+    const project = target?.name;
+    if (!view) return console.log(JSON.stringify({ ts: new Date().toISOString(), level, message, project, ...meta }));
+    const config = target?.config;
+    const text = view({ level, message, meta, project, runsRoot: config?.runsRoot, readyLabel: config?.labels.ready }, new Date());
+    if (text !== null) console.log(text);
+  };
   const log = logger();
   if (note) log("warn", note);
 
@@ -231,7 +243,7 @@ async function serve(targets: Target[], { token, note, herdr, slots }: RunOption
   const stopped = new Promise<number>((resolve) => (finish = resolve));
 
   const projects = targets.map(({ name, config }) => {
-    const projectLog = logger(name);
+    const projectLog = logger({ name, config });
     const project = {
       name,
       config,

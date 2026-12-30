@@ -64,6 +64,7 @@ const COMMANDS: Record<string, Command> = {
     args: ["files"],
     options: {
       "--check": ["flag", "起動せずに前提を点検する"],
+      "--json": ["flag", "端末でも JSON のログを出す"],
       "--file": ["files", "設定"],
       "--all": ["flag", "プロジェクトをまとめて動かす"],
       "--projects-dir": ["dirs", "プロジェクトの置き場"],
@@ -145,9 +146,10 @@ function candidates(words: string[]): Candidate[] {
   // status は、<dir> をいくつでも取る
   const arg = none ? undefined : command.args?.[name === "status" ? 0 : args.length];
   if (arg && !current.startsWith("-")) return values(arg);
-  // --all は、--file や status の <dir> と一緒に使えない
+  // --all は --file や status の <dir> と、start の --json は --check と一緒に使えない
   const excluded = (option: string) =>
-    (option === "--file" && name === "start" && given.has("--all")) || (option === "--all" && (given.has("--file") || (name === "status" && args.length > 0)));
+    (option === "--file" && name === "start" && given.has("--all")) ||
+    (name === "start" && ((option === "--json" && given.has("--check")) || (option === "--check" && given.has("--json")))) || (option === "--all" && (given.has("--file") || (name === "status" && args.length > 0)));
   return Object.entries(command.options ?? {}).flatMap(([option, [, about]]): Candidate[] =>
     (given.has(option) && !REPEATABLE.includes(option)) || excluded(option) ? [] : [[option, about]],
   );

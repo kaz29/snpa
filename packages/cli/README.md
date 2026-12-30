@@ -88,6 +88,8 @@ snpa start --check               # 起動せずに、設定と前提を点検す
 snpa start
 ```
 
+`snpa start` は、標準出力が端末なら「時刻、記号、文」の見やすい表示で、issue を待っていること、run の開始、停止と回答のコマンド、完了と PR の URL などを出す。端末でなければ（パイプ、ファイル、systemd など）1 行の JSON。端末でも JSON にするには `--json` を付ける。`NO_COLOR` があれば色を付けない。依存待ちや、あとでやり直すエラーは、同じものなら 10 分に 1 回だけ端末に出す（JSON はすべて出す）。
+
 `snpa init` は、`origin` とホストの `git config` から、次のような `.snpa/config.yaml` を作る。
 
 ```yaml

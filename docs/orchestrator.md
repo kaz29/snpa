@@ -5,8 +5,8 @@
 ## 起動
 ```bash
 snpa init [-f <path>] [--stack <name>]              # 対象リポジトリの中で、設定を作る
-GITHUB_TOKEN=... snpa start [-f <path> | <config>]
-GITHUB_TOKEN=... snpa start --all [--projects-dir <dir>] [--max-runs <n>]   # 「複数のプロジェクト」
+GITHUB_TOKEN=... snpa start [--json] [-f <path> | <config>]                 # --json は「ログの出力」
+GITHUB_TOKEN=... snpa start --all [--json] [--projects-dir <dir>] [--max-runs <n>]   # 「複数のプロジェクト」
 ```
 `snpa` は `npm install -g @snpa/cli` で入るコマンド。リポジトリの中では `node packages/cli/bin/snpa.mjs` で動く（D41）。
 
@@ -19,6 +19,52 @@ GITHUB_TOKEN=... snpa start --all [--projects-dir <dir>] [--max-runs <n>]   # �
 ```
 
 `repo` は `<owner>/<name>`、`label` は `labels.ready`、`runsRoot` は絶対パス。
+
+### ログの出力
+ログは標準出力に出す（`--check` の表示と起動時のエラーは別）。形は次で決まる（[D211](decisions/D211-start-log-view.md)）。
+
+| 条件 | 形 |
+|---|---|
+| 標準出力が端末 | 見やすい表示（下記）。`NO_COLOR` があれば色を付けない |
+| 端末でない（パイプ、ファイル、systemd など） | 1 行の JSON |
+| `--json` を付けた | 端末でも 1 行の JSON。`--check` とは併用できない（終了コード 2） |
+
+run が完了したら、次の info のログを 1 回出す。PR の URL を取得できなければ `pr` は `null`。
+
+```json
+{"ts":"...","level":"info","message":"run succeeded","runId":"issue-12","pr":"https://github.com/your-org/your-repo/pull/41"}
+```
+
+#### 端末での表示
+整形は `src/log-view.ts`。「日付と時刻、記号、run の名前、文」の順に出す。
+
+```
+12/30 14:03:10 👂 issue を待っています: your-org/your-repo（ラベル ai:ready）
+12/30 14:03:22 🔨 issue-12  開始しました
+12/30 14:11:47 🙋 issue-12  質問があるので止まりました: 不明点があり、進められません。
+                  回答する: snpa reply /path/to/runs
+12/30 14:20:05 🔨 issue-12  再開しました
+12/30 14:41:30 🍺 issue-12  完了しました: https://github.com/your-org/your-repo/pull/41
+12/30 14:42:00 ❌ issue-15  issue を取得できません。あとでやり直します: fetch failed
+```
+
+| 種類 | 記号 | 色 |
+|---|---|---|
+| 待ち始めた | 👂 | 青 |
+| run の開始、再開 | 🔨 | 青 |
+| 完了 | 🍺 | 緑 |
+| 停止（種類によらない） | 🙋 | 黄 |
+| 中止、issue が閉じたことによる終了 | 🚫 | 灰色 |
+| ほかの warn | ⚠️ | 黄 |
+| error | ❌ | 赤 |
+| ほかの info | なし | 灰色 |
+
+- run の名前は `runId`。無く `issue` だけなら `issue-<番号>`。`--all` では `order-api/issue-12` のようにプロジェクト名を付ける
+- 停止は、種類、理由の 1 行目、回答のコマンドを出す。2 行目以降には AI の書いた文が入るので出さない（`snpa reply` で見る）
+- 停止の記録に失敗した（`stopId` が無い）ときは、回答のコマンドの代わりに、`ai:ready`（設定の `labels.ready`）の付け直しを案内する
+- 対応する文が無いログは、元の `message` と残りの項目（`key=value`）を出す。ログを足すときは `log-view.ts` に文も足す（テストが確かめる）
+- 値は端末を操作する文字を除き、2 行目以降は字下げする
+- 次のログは、時刻のほかがすべて同じなら、前に出してから 10 分間は出さない: 依存待ち、`…; will try again` のエラー、`tick failed`、`cannot tell whether a previous sandbox is still running; not starting`、`cannot confirm whether reply is reflected`。JSON はすべて出す
 
 ### 複数のプロジェクト（`--all`）
 プロジェクトの置き場（既定は `~/.snpa/projects`）の `<名前>/config.yaml` を、1 つのプロセスでまとめて動かす（[D206](decisions/D206-start-all.md)）。使い方は [packages/cli/README.md](../packages/cli/README.md)。

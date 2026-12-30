@@ -803,13 +803,48 @@ describe("snpa init --project", { concurrency: 4 }, () => {
     assert.ok(existsSync(projectConfig(p.home, "orders")));
   });
 
-  it("リポジトリに .snpa/config.yaml があっても作れる。元の設定は変えない", () => {
+  it("作る場所が対象リポジトリの中なら、理由と直し方を示して止め、何も書かない", () => {
+    const p = project({ dirName: "demo" });
+    const sub = join(p.work, "sub");
+    mkdirSync(sub);
+    const link = join(p.root, "link");
+    symlinkSync(p.work, link);
+    const before = treeOf(p.work);
+    // 最後の 1 つは、置き場はリポジトリの外だが、<置き場>/demo がリポジトリ自身になる
+    for (const [dir, cwd] of [[".", p.work], [".", sub], ["new/projects", p.work], [p.work, p.work], [link, p.work], [join(link, "new"), p.work], ["..", p.work]] as const) {
+      const r = p.snpa(["init", "--project", "--projects-dir", dir], { cwd });
+      stops(r);
+      assert.match(r.all, /対象リポジトリの中/, dir);
+      assert.match(r.all, /--projects-dir/, dir);
+      assert.deepEqual(treeOf(p.work), before, dir);
+    }
+    assert.equal(p.status(), "");
+  });
+
+  it("名前が対象リポジトリで始まるだけの、隣の場所には作れる", () => {
+    const p = project();
+    succeeds(p.snpa(["init", "--project", "--projects-dir", `${p.work}-projects`]));
+    assert.ok(existsSync(join(`${p.work}-projects`, "demo/config.yaml")));
+  });
+
+  it("リポジトリに .snpa/config.yaml があっても作れる。元の設定は変えず、同時に動かさないことと移し方を案内する", () => {
     const p = project();
     succeeds(p.snpa(["init"]));
     const before = p.read();
-    succeeds(p.snpa(["init", "--project"]));
+    const r = p.snpa(["init", "--project"], { cwd: join(p.work, ".snpa") });
+    succeeds(r);
     assert.equal(p.read(), before);
-    assert.equal(p.config(projectConfig(p.home, "demo")).runsRoot, join(p.home, ".snpa/projects/demo/runs"));
+    const path = projectConfig(p.home, "demo");
+    assert.equal(p.config(path).runsRoot, join(p.home, ".snpa/projects/demo/runs"));
+    assert.match(r.all, /前の設定/);
+    assert.match(r.all, /同時に動かさない/);
+    assert.ok(r.all.includes(`mv ${join(p.work, CONFIG)} ${path}`), r.all);
+  });
+
+  it("リポジトリに .snpa/config.yaml が無ければ、前の設定の案内は出さない", () => {
+    const r = project().snpa(["init", "--project"]);
+    succeeds(r);
+    assert.doesNotMatch(r.all, /前の設定/);
   });
 
   it("案内は snpa start --all --check。コミットの注意は出さない", () => {

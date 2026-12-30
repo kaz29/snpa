@@ -1,11 +1,11 @@
 import { existsSync, lstatSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { shellQuote } from "@snpa/common";
 import { DEFAULT_CONFIG, isDefaultConfigTracked, isRunsRootTracked, localGit, printable, repositoryRoot, RUNS_ROOT } from "./default-config.js";
 import { Config } from "./orchestrator/config.js";
 import { GitOps } from "./orchestrator/git.js";
-import { defaultProjectsDir } from "./projects.js";
+import { canonical, defaultProjectsDir } from "./projects.js";
 
 const USAGE = `usage: snpa init [-f <path>] [--stack <name>]
        snpa init --project [<name>] [--projects-dir <dir>] [--stack <name>]
@@ -241,10 +241,17 @@ async function create(file: string | undefined, stack: string | undefined): Prom
   report(path, values, `snpa start --check${file === undefined ? "" : ` -f ${shellQuote(file)}`}`, note);
 }
 
+/** path が dir 自身か、その下か。シンボリックリンクは解決して比べる */
+function isInside(dir: string, path: string): boolean {
+  const inner = relative(canonical(dir), canonical(path));
+  return inner !== ".." && !inner.startsWith(`..${sep}`) && !isAbsolute(inner);
+}
+
 /** snpa start --all の置き場に作る。対象リポジトリの中には何も書かない */
 async function createProject({ name: given, dir }: ProjectTarget, stack: string | undefined): Promise<void> {
   if (given !== undefined) checkProjectName(given);
-  const values = await readRepository(targetRoot(), stack);
+  const root = targetRoot();
+  const values = await readRepository(root, stack);
   const name = given ?? values.repo.name;
   checkProjectName(name);
 
@@ -257,10 +264,20 @@ async function createProject({ name: given, dir }: ProjectTarget, stack: string 
   if (lstatSync(projectDir, { throwIfNoEntry: false })?.isSymbolicLink()) {
     throw new InitError(`プロジェクトがシンボリックリンクなので、作りません（snpa start --all は読みません）: ${projectDir}\n実体のディレクトリにするか、別の名前を指定してください`);
   }
+  if (isInside(root, projectDir)) {
+    throw new InitError(`作る場所が対象リポジトリの中なので、作りません（設定や run の clone が、コミットに混ざるおそれがあります）: ${projectDir}\n--projects-dir で、対象リポジトリの外の場所を指定してください`);
+  }
   if (exists(path)) throw present();
   writeNew(path, render({ ...values, runsRoot: join(projectDir, "runs") }), present);
 
-  report(path, values, `snpa start --all --check${option}`);
+  // 二重起動の検査は runsRoot ごとなので、前の設定との同時の起動は見つけられない
+  const old = join(root, DEFAULT_CONFIG);
+  const note = exists(old)
+    ? `このリポジトリには、前の設定もあります: ${old}\n` +
+      "同じ issue に二重に着手するおそれがあるので、両方を同時に動かさないでください。前の設定で動かしている snpa start は、先に止めてください\n" +
+      `前の設定と記録を引き継ぐなら、作った設定を置き換えます（runsRoot が相対パスなら、絶対パスに直してください）: mv ${shellQuote(old)} ${shellQuote(path)}`
+    : undefined;
+  report(path, values, `snpa start --all --check${option}`, note);
 }
 
 /** 終了コードを返す */

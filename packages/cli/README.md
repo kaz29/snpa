@@ -153,10 +153,11 @@ snpa init --project orders               # 名前を指定する
 - 名前の既定は `origin` のリポジトリ名。空、`/` を含む、`.` で始まる名前は使えない
 - `runsRoot` には `~/.snpa/projects/<名前>/runs` の絶対パスを書く
 - すでに設定があれば上書きしない。別の名前を指定する
-- `-f` とは一緒に使えない。置き場は `--projects-dir <dir>` で変える
+- `-f` とは一緒に使えない。置き場は `--projects-dir <dir>` で変える。対象リポジトリの中になる場所には作らない
+- 対象リポジトリに `.snpa/config.yaml` があっても作り、次の移し方を案内する。二重起動を見つけられないので、両方を同時に動かさない
 
 #### 既存の `.snpa/config.yaml` から移す
-そのリポジトリの `snpa start` を止めてから、設定だけを移す。
+そのリポジトリの `snpa start` を止めてから、設定だけを移す。先に `snpa init --project` で作っていたら、その設定を置き換える。
 
 ```bash
 mkdir -p ~/.snpa/projects/order-api

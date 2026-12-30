@@ -29,7 +29,7 @@ export interface LoadOptions {
 const isMap = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** 同じ場所を指すかを比べるためのパス。まだ無い部分は、そのまま足す */
-function canonical(path: string): string {
+export function canonical(path: string): string {
   let base = path;
   const rest: string[] = [];
   while (!existsSync(base) && dirname(base) !== base) {

@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { indentRest, isAlive, parseEventsJsonl, plainText, readStatus, shellQuote, type Blocker, type Phase, type RunEvent, type RunState, type Status } from "@snpa/common";
+import { EVENT_COLOR, clockTime, colorLines, eventText, indentRest, isAlive, parseEventsJsonl, plainText, readStatus, shellQuote, type Blocker, type Phase, type RunEvent, type RunState, type Status } from "@snpa/common";
 import type { Redact } from "./redact.js";
 
 /* status.json の人向けの表示（docs/human-cli.md） */
@@ -106,15 +106,10 @@ export function formatReport({ status: s, warnings }: RunReport, now = Date.now(
 
 type Kind = "start" | "success" | "failure" | "expected" | "warning" | "question" | "plain";
 
-/** 色は、決まった値だけを付ける */
-const COLOR: Record<Kind, number> = { start: 34, success: 32, failure: 31, expected: 90, warning: 33, question: 33, plain: 90 };
+const { blue, green, yellow, red, gray } = EVENT_COLOR;
+const COLOR: Record<Kind, number> = { start: blue, success: green, failure: red, expected: gray, warning: yellow, question: yellow, plain: gray };
 
 export const START_SYMBOL: Record<Phase, string> = { spec_analysis: "🔍", test_impl: "🧪", prod_impl: "🔨", review: "👀", finalize: "📦" };
-
-const time = (iso: string) => {
-  const d = new Date(iso);
-  return [d.getHours(), d.getMinutes(), d.getSeconds()].map(pad2).join(":");
-};
 
 export interface EventLineOptions {
   redact: Redact;
@@ -123,9 +118,8 @@ export interface EventLineOptions {
 
 /** 時刻と記号の付いた 1 件。AI の書いた文の制御文字と秘密情報を除いてから、色を付ける */
 function line(ts: string, symbol: string, kind: Kind, text: string, { redact, color }: EventLineOptions): string {
-  // 記号は 2 桁の幅。記号の無い行も、文の始まりを揃える
-  const body = redact(plainText(`${time(ts)} ${symbol || "  "} ${indentRest(text, 12)}`));
-  return color ? body.split("\n").map((l) => `\x1b[${COLOR[kind]}m${l}\x1b[39m`).join("\n") : body;
+  const body = redact(plainText(eventText(clockTime(new Date(ts)), symbol, text)));
+  return color ? colorLines(body, COLOR[kind]) : body;
 }
 
 export const staleLine = (now: Date, options: EventLineOptions): string =>

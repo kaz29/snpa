@@ -127,6 +127,13 @@ describe("補完の候補", () => {
     assert.ok(!complete("start", "--all", "-").includes("--file"));
   });
 
+  it("start の --json を補完でき、使い方にも載っている", () => {
+    assert.ok(complete("start", "-").includes("--json"));
+    assert.ok(!complete("start", "--json", "-").includes("--json"));
+    assert.deepEqual(complete("start", "--json", ""), [":files"], "--json は値を取らない");
+    assert.match(snpa("--help").out, /^ {2}snpa start .*\[--json\]/m);
+  });
+
   it("ファイルとディレクトリは、シェルの補完に任せる", () => {
     for (const words of [["start", ""], ["start", "--check", ""], ["run", "--spec", ""]]) assert.deepEqual(complete(...words), [":files"], words.join(" "));
     for (const words of [["status", ""], ["reply", ""], ["report", "--json", ""], ["clean", "--output-dir", ""]]) assert.deepEqual(complete(...words), [":dirs"], words.join(" "));

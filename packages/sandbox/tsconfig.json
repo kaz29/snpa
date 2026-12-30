@@ -1,1 +1,6 @@
-{ "extends": "../../tsconfig.base.json", "include": ["src", "test"] }
+{
+  "extends": "../../tsconfig.base.json",
+  "include": ["src", "test"],
+  // 小さなアプリは、コンテナの中で自分の依存を入れて型を確かめる
+  "exclude": ["test/stacks/nestjs-prisma", "test/stacks/nextjs-prisma"]
+}

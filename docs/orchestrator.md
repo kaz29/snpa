@@ -6,6 +6,7 @@
 ```bash
 snpa init [-f <path>] [--stack <name>]              # 対象リポジトリの中で、設定を作る
 GITHUB_TOKEN=... snpa start [-f <path> | <config>]
+GITHUB_TOKEN=... snpa start --all [--projects-dir <dir>] [--max-runs <n>]   # 「複数のプロジェクト」
 ```
 `snpa` は `npm install -g @snpa/cli` で入るコマンド。リポジトリの中では `node packages/cli/bin/snpa.mjs` で動く（D41）。
 
@@ -18,6 +19,45 @@ GITHUB_TOKEN=... snpa start [-f <path> | <config>]
 ```
 
 `repo` は `<owner>/<name>`、`label` は `labels.ready`、`runsRoot` は絶対パス。
+
+### 複数のプロジェクト（`--all`）
+プロジェクトの置き場（既定は `~/.snpa/projects`）の `<名前>/config.yaml` を、1 つのプロセスでまとめて動かす（[D206](decisions/D206-start-all.md)）。使い方は [packages/cli/README.md](../packages/cli/README.md)。
+
+```mermaid
+flowchart LR
+  subgraph P["snpa start --all（1 プロセス）"]
+    A["order-api の Orchestrator<br/>tick のループ"]
+    B["user-api の Orchestrator<br/>tick のループ"]
+    S["全体の枠（--max-runs）"]
+    L["rate limit の待ち<br/>（apiBase ごと）"]
+  end
+  A -- 予約 / 返却 --> S
+  B -- 予約 / 返却 --> S
+  A --- L
+  B --- L
+```
+
+**読み込みと検証**（`src/projects.ts`）。置き場の直下のディレクトリがプロジェクトで、`.` で始まる名前とファイルは無視する。次の誤りはすべてまとめて示し、終了コード 2 で、1 つも起動しない。
+
+- 置き場が読めない、プロジェクトが無い
+- `config.yaml` が無い・読めない・形が不正、プロジェクトがシンボリックリンク
+- `runsRoot` が相対パス（省略すれば `<プロジェクト>/runs`）
+- `proposer` が無い（`--check` では、点検の NG にする）
+- 同じリポジトリ（`apiBase` / `owner` / `name`。大文字と小文字、`apiBase` の末尾の `/` は区別しない）や、同じ `runsRoot`（シンボリックリンクは解決して比べる）のプロジェクトがある
+
+**起動**（`src/start.ts`）。1 件の `snpa start` も同じ経路を通る。全プロジェクトの `runsRoot` の占有と持ち主の確認（「runsRoot の占有と持ち主」）と、以前の版の state の確認を、先に済ませる。1 つでも失敗したら、取得済みの占有を手放して 1 で終わる。
+
+**全体の枠**（`src/orchestrator/slots.ts`）。同時に動く sandbox の合計を `--max-runs`（既定 3）までにする。各設定の `concurrency` も効く。
+
+- 着手、自動の再試行、回答による再開は、準備（clone などの await）の前に枠を予約し、起動しなければ返す
+- 枠は sandbox のプロセスが終わった時点で返す。結果の扱いをやり直している間は、枠を持たない
+- 空きが無ければ、プロジェクトは待ちの列に入り、待ち始めた順に渡す。空きが、先に待っているプロジェクトの数より多いときだけ予約できる
+- その回の tick で予約を求めなかったプロジェクト（issue が無くなった、取得に失敗した、自分の `concurrency` に達したなど）は、列から抜ける
+- 枠は、待っているプロジェクトの次の tick まで、そのプロジェクトのために空けておく。`pollIntervalMs` が長いプロジェクトや、tick が長引いているプロジェクトがあると、その分の枠は空いたままになる
+
+**失敗の分離**。tick のループはプロジェクトごとに独立している。状態ラベルを変える権限が無いプロジェクトは、その sandbox を終わらせてループを止め、ほかは続ける。`snpa start` は最後に 1 で終わる。全部止まったら、その時点で終わる。rate limit の待ちだけは、同じ `apiBase` のプロジェクトで共有する（トークンが 1 つのため）。
+
+ログは、プロジェクトの行に `project`（置き場のディレクトリ名）を足す。`--check` は、プロジェクトごとに見出しを付けて順に点検し、NG が 1 件でもあれば 1。
 
 ### 設定の形式と場所
 - 設定は YAML として読む。JSON も読める
@@ -41,7 +81,7 @@ GITHUB_TOKEN=... snpa start [-f <path> | <config>]
 - clone と push は、`GITHUB_TOKEN` ではなくホストの git の認証を使う。同じ PAT を git の認証にも使うなら、Contents を Read and write にする
 
 ### 状態ラベルを変える権限が無いとき
-状態ラベルの変更が、権限の不足（rate limit ではない 403。`TrackerPermissionError`）で断られたら、`snpa start` は終了コード 1 で終える（D45）。着手、回答による再開、自動再試行、終わった run の後始末のどれでも同じ。
+状態ラベルの変更が、権限の不足（rate limit ではない 403。`TrackerPermissionError`）で断られたら、`snpa start` は終了コード 1 で終える（D45）。着手、回答による再開、自動再試行、終わった run の後始末のどれでも同じ。`--all` では、そのプロジェクトだけを止める（「複数のプロジェクト」）。
 
 - 着手や再開では、sandbox を起動しない
 - 動いているほかの run は、SIGINT/SIGTERM を受けたときと同じ手順で終わらせる
@@ -90,6 +130,7 @@ GITHUB_TOKEN=... snpa start --check [-f <path> | <config>]
 | どちらも無い | `idle` | なし |
 
 - 環境変数 `HERDR_ENV=1`、`HERDR_BIN_PATH`、`HERDR_PANE_ID` がそろっているときだけ伝える。`--check` と `snpa run` では伝えない
+- `--all` では、全プロジェクトの `runsRoot` を合わせて 1 つの状態にし、`回答待ち 2 件: order-api/issue-4, user-api/issue-3` のように出す。権限の不足で止めたプロジェクトは含めない。読めない `runsRoot` は飛ばす
 - `recover` の後に最初の状態を伝える。その後は tick とは別に 1 秒ごとに `runs/` を読み、状態かメッセージが変わったときだけ伝える
 - 終了の合図や権限の不足で終わるときは、状態を取り消す。SIGKILL などで落ちた場合は取り消せない
 
@@ -400,7 +441,7 @@ flowchart TD
 | `repo.cloneUrl` | 必須 | URL またはローカルパス |
 | `repo.baseBranch` | `main` | 作業ブランチの起点（request.git.baseBranch）。空文字は不可 |
 | `repo.apiBase` | `https://api.github.com` | GHES 用。URL で書く（`https://` などから） |
-| `runsRoot` | 必須 | 相対パスは起動した場所から見て、絶対パスに直す |
+| `runsRoot` | 必須（`--all` では `<プロジェクト>/runs`） | 相対パスは起動した場所から見て、絶対パスに直す。`--all` では相対パスを書けない |
 | `runsRetentionDays` | 14 | issue が閉じてから `runs/issue-<N>/` を消すまでの日数。`null` なら消さない |
 | `sandbox.cli` | `["snpa"]`（`main.ts` から直接起動するなら必須） | sandbox CLI の起動コマンド。先頭が `snpa` なら、PATH からは探さず、動いている `snpa` 自身を `node` の実体で起動する（`start.ts` の `withSelf`）。shim を挟まないので SIGTERM が届く。引数を足すなら `["snpa", "--stacks-dir", "/path"]`。オーケストレーターが `run --request <path>` と `clean --output-dir <dir>` を付ける。どちらかだけ設定を忘れることがないよう、場所だけを書く |
 | `sandbox.command` / `sandbox.cleanCommand` | — | 廃止。残っていれば起動時にエラー |
@@ -408,7 +449,7 @@ flowchart TD
 | `sandbox.stallTimeoutMs` / `killGraceMs` / `monitorIntervalMs` | 300000 / 10000 / 1000 | |
 | `proposer.command` / `timeoutMs` | （main では必須）/ 300000 | stdin JSON → stdout JSON 配列。同梱のものは `["snpa", "propose", "claude"]` と `["snpa", "propose", "copilot"]`。先頭の `snpa` は `sandbox.cli` と同じ扱い（下記「差し替え可能なポート」） |
 | `labels.*` | `ai:ready` 等 | |
-| `concurrency` | 3 | 同時実行数 |
+| `concurrency` | 3 | 同時実行数。`--all` では、`--max-runs` の合計の上限も効く |
 | `pollIntervalMs` | 30000 | |
 | `defaultStack` | なし | 空文字は不可。使わないなら項目ごと省く |
 | `maxLoops` | 5 | request.maxLoops。1〜50 |

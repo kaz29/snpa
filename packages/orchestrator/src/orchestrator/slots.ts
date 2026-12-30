@@ -1,6 +1,5 @@
 /*
- * `snpa start --all` の、全プロジェクトを合わせた同時実行の枠（docs/specs/issue-206.md）。
- * 呼び出しの形だけを決めてある。本体は未実装。
+ * `snpa start --all` の、全プロジェクトを合わせた同時実行の枠（docs/orchestrator.md「複数のプロジェクト」）。
  */
 
 /** 1 プロジェクト分の、枠の窓口 */
@@ -15,9 +14,30 @@ export interface SlotQueue {
 }
 
 export class Slots {
+  private used = 0;
+  /** 空きを待っているプロジェクト。Set は入れた順を保つ */
+  private readonly waiting = new Set<string>();
+
   constructor(readonly max: number) {}
 
-  queue(_project: string): SlotQueue {
-    throw new Error("未実装");
+  queue(project: string): SlotQueue {
+    return {
+      reserve: () => {
+        const found = [...this.waiting].indexOf(project);
+        const ahead = found < 0 ? this.waiting.size : found;
+        if (this.max - this.used <= ahead) {
+          this.waiting.add(project);
+          return null;
+        }
+        this.waiting.delete(project);
+        this.used++;
+        let held = true;
+        return () => {
+          if (held) this.used--;
+          held = false;
+        };
+      },
+      withdraw: () => void this.waiting.delete(project),
+    };
   }
 }

@@ -1,0 +1,108 @@
+/*
+ * `snpa start --all` のプロジェクトの置き場（<dir>/<名前>/config.yaml）の一覧、読み込み、検証（docs/orchestrator.md「複数のプロジェクト」）。
+ * 誤りは 1 つずつ止めず、まとめて返す。
+ */
+import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { parse } from "yaml";
+import { z } from "zod";
+import { printable } from "./default-config.js";
+import { Config } from "./orchestrator/config.js";
+
+export const defaultProjectsDir = () => join(homedir(), ".snpa", "projects");
+
+export interface Project {
+  /** 置き場のディレクトリ名 */
+  name: string;
+  config: Config;
+}
+
+export interface LoadOptions {
+  /** 読んだ設定の、検証の前の変換 */
+  transform?: (raw: unknown) => unknown;
+  /** 常駐するなら必須。`--check` では、無いことを点検の NG にする */
+  requireProposer: boolean;
+}
+
+const isMap = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** 同じ場所を指すかを比べるためのパス。まだ無い部分は、そのまま足す */
+function canonical(path: string): string {
+  let base = path;
+  const rest: string[] = [];
+  while (!existsSync(base) && dirname(base) !== base) {
+    rest.unshift(basename(base));
+    base = dirname(base);
+  }
+  try {
+    return join(realpathSync.native(base), ...rest);
+  } catch {
+    return path;
+  }
+}
+
+/** 1 件の設定を読む。誤りがあれば、理由の文を返す */
+function loadProject(dir: string, { transform = (raw) => raw, requireProposer }: LoadOptions): Config | string {
+  const path = join(dir, "config.yaml");
+  let raw: unknown;
+  try {
+    raw = parse(readFileSync(path, "utf8"));
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return `config.yaml がありません: ${path}`;
+    return `設定を読めません: ${path}: ${(e as Error).message.trim()}`;
+  }
+  let relativeRuns: string | undefined;
+  if (isMap(raw)) {
+    if (raw.runsRoot === undefined) raw = { ...raw, runsRoot: join(dir, "runs") };
+    else if (typeof raw.runsRoot === "string" && !isAbsolute(raw.runsRoot)) {
+      relativeRuns = `runsRoot が相対パスです: ${raw.runsRoot}\n起動した場所によって変わるので、絶対パスで書くか、行を消してください（<プロジェクト>/runs になります）: ${path}`;
+    }
+  }
+  const parsed = Config.safeParse(transform(raw));
+  const errors = relativeRuns ? [relativeRuns] : [];
+  if (!parsed.success) errors.push(`設定が不正です: ${path}\n${z.prettifyError(parsed.error)}`);
+  else if (requireProposer && !parsed.data.proposer) errors.push(`proposer が未設定です（ブロッカー解消案を作るコマンド）: ${path}`);
+  return errors.length || !parsed.success ? errors.join("\n") : parsed.data;
+}
+
+/** 同じキーを持つプロジェクトがあれば、名前を並べて誤りにする */
+function duplicates(projects: Project[], key: (p: Project) => string, message: (p: Project) => string): string[] {
+  const groups = new Map<string, Project[]>();
+  for (const p of projects) groups.set(key(p), [...(groups.get(key(p)) ?? []), p]);
+  return [...groups.values()].filter((g) => g.length > 1).map((g) => `${g.map((p) => p.name).join("、")}: ${message(g[0]!)}`);
+}
+
+/** errors が空でなければ、1 つも起動してはいけない */
+export function loadProjects(projectsDir: string, opts: LoadOptions): { projects: Project[]; errors: string[] } {
+  const fail = (message: string) => ({ projects: [], errors: [printable(message)] });
+  let dir = resolve(projectsDir);
+  let names: { name: string; link: boolean }[];
+  try {
+    dir = realpathSync(dir);
+    names = readdirSync(dir, { withFileTypes: true })
+      .filter((e) => !e.name.startsWith(".") && (e.isDirectory() || e.isSymbolicLink()))
+      .map((e) => ({ name: e.name, link: e.isSymbolicLink() }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  } catch (e) {
+    return fail(`プロジェクトの置き場を読めません: ${dir}: ${(e as Error).message}`);
+  }
+  if (!names.length) return fail(`プロジェクトがありません。${join(dir, "<名前>", "config.yaml")} を作ってください`);
+
+  const projects: Project[] = [];
+  const errors: string[] = [];
+  for (const { name, link } of names) {
+    const loaded = link
+      ? `プロジェクトがシンボリックリンクです。実体のディレクトリを置いてください: ${join(dir, name)}`
+      : loadProject(join(dir, name), opts);
+    if (typeof loaded === "string") errors.push(`${name}: ${loaded}`);
+    else projects.push({ name, config: loaded });
+  }
+
+  const repoOf = ({ config: { repo } }: Project) => `${repo.apiBase.replace(/\/+$/, "")}/${repo.owner}/${repo.name}`.toLowerCase();
+  errors.push(
+    ...duplicates(projects, repoOf, (p) => `同じリポジトリ ${p.config.repo.owner}/${p.config.repo.name} です。1 つのリポジトリは 1 つのプロジェクトにしてください`),
+    ...duplicates(projects, (p) => canonical(p.config.runsRoot), (p) => `runsRoot が重なっています: ${p.config.runsRoot}\nプロジェクトごとに分けてください`),
+  );
+  return { projects, errors: errors.map(printable) };
+}

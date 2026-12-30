@@ -38,9 +38,21 @@ interface Summary {
   message?: string;
 }
 
+/** 状態を集める runsRoot。project があれば（`--all`）、`<project>/<runId>` の形で伝える */
+export interface HerdrRoot {
+  runsRoot: string;
+  project?: string;
+}
+
+interface RunRef {
+  project?: string;
+  runId: string;
+}
+
 const issueNumber = (runId: string) => Number(runId.slice("issue-".length));
-const describe = (label: string, runIds: string[]) =>
-  `${label} ${runIds.length} 件: ${[...runIds].sort((a, b) => issueNumber(a) - issueNumber(b)).join(", ")}`;
+const byName = (a: RunRef, b: RunRef) => (a.project ?? "").localeCompare(b.project ?? "") || issueNumber(a.runId) - issueNumber(b.runId);
+const describe = (label: string, runs: RunRef[]) =>
+  `${label} ${runs.length} 件: ${[...runs].sort(byName).map(({ project, runId }) => (project === undefined ? runId : `${project}/${runId}`)).join(", ")}`;
 
 function isActive(runsRoot: string, runId: string): boolean {
   try {
@@ -51,10 +63,27 @@ function isActive(runsRoot: string, runId: string): boolean {
   }
 }
 
-function summarize(runsRoot: string): Summary {
-  const waiting = openRunIds(runsRoot);
+/** 読めない runsRoot は、onError に渡して飛ばす。1 つも読めなければ例外（伝えた状態を変えない） */
+function summarize(roots: HerdrRoot[], onError: (error: Error, root: HerdrRoot) => void): Summary {
+  const waiting: RunRef[] = [];
+  const active: RunRef[] = [];
+  let failed: Error | undefined;
+  let read = 0;
+  for (const root of roots) {
+    const { runsRoot, project } = root;
+    try {
+      const open = openRunIds(runsRoot);
+      const running = listRunIds(runsRoot).filter((id) => isActive(runsRoot, id));
+      waiting.push(...open.map((runId) => ({ project, runId })));
+      active.push(...running.map((runId) => ({ project, runId })));
+      read++;
+    } catch (e) {
+      failed = e as Error;
+      onError(failed, root);
+    }
+  }
+  if (failed && read === 0) throw failed;
   if (waiting.length) return { state: "blocked", message: describe("回答待ち", waiting) };
-  const active = listRunIds(runsRoot).filter((id) => isActive(runsRoot, id));
   if (active.length) return { state: "working", message: describe("実行中", active) };
   return { state: "idle" };
 }
@@ -88,12 +117,13 @@ function run({ bin, env }: HerdrPane, args: string[]): Promise<string | null> {
  * 今の状態を伝え、その後は変わるたびに伝える。前回の run の引き継ぎ（recover）の後に呼ぶ。
  * 戻り値は、調べるのをやめて、伝えた状態を取り消す関数。
  */
-export function reportToHerdr(pane: HerdrPane, runsRoot: string, log: Logger): () => Promise<void> {
+export function reportToHerdr(pane: HerdrPane, roots: () => HerdrRoot[], log: Logger): () => Promise<void> {
   let seq = 0;
   let sent: string | undefined;
   let warned: string | undefined;
   let inFlight: Promise<void> | undefined;
-  let unreadable: string | undefined;
+  /** runsRoot → 出した読み取りの失敗。同じ失敗を繰り返し出さない */
+  const unreadable = new Map<string, string>();
 
   const call = async (command: string, flags: string[]) => {
     seq = Math.max(Date.now(), seq + 1); // 時刻を使うので、再起動をまたいでも増える
@@ -104,15 +134,18 @@ export function reportToHerdr(pane: HerdrPane, runsRoot: string, log: Logger): (
 
   const report = () => {
     if (inFlight) return; // 順番が入れ替わらないよう、1 つずつ呼ぶ
+    const failed = new Set<string>();
     let summary: Summary;
     try {
-      summary = summarize(runsRoot);
-      unreadable = undefined;
-    } catch (e) {
-      const error = (e as Error).message;
-      if (error !== unreadable) log("warn", "failed to summarize runs for herdr", { error });
-      unreadable = error;
-      return;
+      summary = summarize(roots(), ({ message: error }, { runsRoot, project }) => {
+        failed.add(runsRoot);
+        if (unreadable.get(runsRoot) !== error) log("warn", "failed to summarize runs for herdr", { project, error });
+        unreadable.set(runsRoot, error);
+      });
+    } catch {
+      return; // 理由は上で出した
+    } finally {
+      for (const runsRoot of unreadable.keys()) if (!failed.has(runsRoot)) unreadable.delete(runsRoot);
     }
     const { state, message } = summary;
     const key = `${state} ${message ?? ""}`;

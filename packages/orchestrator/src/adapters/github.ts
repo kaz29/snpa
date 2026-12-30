@@ -25,6 +25,12 @@ interface GhEvent {
 /** これより小さい時計のずれは補正しない（Date ヘッダーは秒単位なので、補正するとかえって誤差が増える） */
 const CLOCK_SKEW_MIN_MS = 5_000;
 
+/** rate limit の待ち。同じ apiBase（同じトークン）を使う tracker の間で共有する */
+export interface RateLimit {
+  /** rate limit のため、この時刻までは要求を送らない。送り続けると、制限が延びることがある */
+  limitedUntil: number;
+}
+
 export interface GitHubOptions {
   owner: string;
   repo: string;
@@ -32,6 +38,7 @@ export interface GitHubOptions {
   apiBase?: string; // GHES の場合に指定
   fetch?: typeof fetch; // テスト用
   now?: () => number; // テスト用
+  rateLimit?: RateLimit; // 省略すれば、この tracker だけで持つ
 }
 
 /** 待つ時刻が示されない rate limit（secondary rate limit）で待つ時間。GitHub は 1 分以上を求めている */
@@ -45,8 +52,7 @@ export class GitHubTracker implements Tracker {
   private readonly graphqlUrl: string;
   private readonly f: typeof fetch;
   private readonly now: () => number;
-  /** rate limit のため、この時刻までは要求を送らない。送り続けると、制限が延びることがある */
-  private limitedUntil = 0;
+  private readonly limit: RateLimit;
 
   constructor(private readonly o: GitHubOptions) {
     const api = (o.apiBase ?? "https://api.github.com").replace(/\/$/, "");
@@ -54,11 +60,12 @@ export class GitHubTracker implements Tracker {
     this.graphqlUrl = `${api.replace(/\/v3$/, "")}/graphql`; // GHES では、REST が /api/v3、GraphQL が /api/graphql
     this.f = o.fetch ?? fetch;
     this.now = o.now ?? Date.now;
+    this.limit = o.rateLimit ?? { limitedUntil: 0 };
   }
 
   private async send(method: string, url: string, body?: unknown): Promise<Response> {
-    if (this.now() < this.limitedUntil) {
-      throw new Error(`GitHub の rate limit に達したため、${new Date(this.limitedUntil).toISOString()} まで要求を送りません（${method} ${url}）`);
+    if (this.now() < this.limit.limitedUntil) {
+      throw new Error(`GitHub の rate limit に達したため、${new Date(this.limit.limitedUntil).toISOString()} まで要求を送りません（${method} ${url}）`);
     }
     const res = await this.f(url, {
       method,
@@ -72,7 +79,7 @@ export class GitHubTracker implements Tracker {
     });
     if (res.status === 403 || res.status === 429) {
       const wait = rateLimitWait(res.headers, res.status, await res.clone().text(), this.now());
-      if (wait !== null) this.limitedUntil = this.now() + wait;
+      if (wait !== null) this.limit.limitedUntil = this.now() + wait;
     }
     return res;
   }

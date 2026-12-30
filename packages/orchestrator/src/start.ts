@@ -5,7 +5,7 @@ import { launchedByShim, shimNote } from "@snpa/common";
 import { parse } from "yaml";
 import { z } from "zod";
 import { CommandProposer } from "./adapters/command-proposer.js";
-import { GitHubTracker } from "./adapters/github.js";
+import { GitHubTracker, type RateLimit } from "./adapters/github.js";
 import { diagnose, formatChecks, type Check } from "./check.js";
 import { DEFAULT_CONFIG, isDefaultConfigTracked, printable, repositoryRoot } from "./default-config.js";
 import { Config } from "./orchestrator/config.js";
@@ -15,18 +15,44 @@ import { Orchestrator } from "./orchestrator/orchestrator.js";
 import type { Logger } from "./orchestrator/ports.js";
 import { ProcessRunner } from "./orchestrator/runner.js";
 import { RunsRootError, claimOwner, lockRunsRoot } from "./orchestrator/runs-root.js";
-import { LegacyStateError } from "./orchestrator/state.js";
+import { Slots } from "./orchestrator/slots.js";
+import { LegacyStateError, assertNoLegacyStates } from "./orchestrator/state.js";
+import { defaultProjectsDir, loadProjects, type Project } from "./projects.js";
+
+/** `--all` の、同時に動かす run の合計の上限の既定 */
+const DEFAULT_MAX_RUNS = 3;
 
 const USAGE = `usage: snpa start [--check] [-f <path> | <config>]   (環境変数 GITHUB_TOKEN が必要)
+       snpa start --all [--check] [--projects-dir <dir>] [--max-runs <n>]
   指定が無ければ、リポジトリの直下の ${DEFAULT_CONFIG} を読む（snpa init で作る）
-  -f, --file <path>  読む設定
-  --check            起動せずに、設定と GitHub などの前提を点検する。NG があれば 1 で終わる`;
+  -f, --file <path>     読む設定
+  --check               起動せずに、設定と GitHub などの前提を点検する。NG があれば 1 で終わる
+  --all                 プロジェクトの置き場の <名前>/config.yaml を、まとめて動かす
+  --projects-dir <dir>  プロジェクトの置き場（既定は ~/.snpa/projects）
+  --max-runs <n>        --all で、同時に動かす run の合計の上限（既定は ${DEFAULT_MAX_RUNS}）`;
 
 function readArgs(args: string[]) {
   try {
-    const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { check: { type: "boolean", default: false }, file: { type: "string", short: "f" } } });
+    const { values, positionals } = parseArgs({
+      args,
+      allowPositionals: true,
+      options: {
+        check: { type: "boolean", default: false },
+        file: { type: "string", short: "f" },
+        all: { type: "boolean", default: false },
+        "projects-dir": { type: "string" },
+        "max-runs": { type: "string" },
+      },
+    });
     const paths = [...(values.file === undefined ? [] : [values.file]), ...positionals];
-    if (paths.length <= 1) return { check: values.check, configPath: paths[0] };
+    const { check, all, "projects-dir": projectsDir, "max-runs": maxRuns } = values;
+    if (all) {
+      if (paths.length) console.error("--all は、-f や設定の指定と一緒に使えません");
+      else if (maxRuns !== undefined && !/^[1-9]\d*$/.test(maxRuns)) console.error("--max-runs には、1 以上の整数を指定してください");
+      else return { check, all, projectsDir: projectsDir ?? defaultProjectsDir(), maxRuns: Number(maxRuns ?? DEFAULT_MAX_RUNS) };
+    } else if (projectsDir !== undefined || maxRuns !== undefined) {
+      console.error("--projects-dir と --max-runs は、--all と一緒に指定してください");
+    } else if (paths.length <= 1) return { check, all, configPath: paths[0] };
   } catch (e) {
     console.error((e as Error).message);
   }
@@ -89,26 +115,41 @@ export function withSelf(raw: unknown, self: string[]): unknown {
   };
 }
 
+type Herdr = ReturnType<typeof takeHerdrPane>;
+
 /** 常駐する本体。終了の合図で止まったら、終了コードを返す。呼び出し元はすぐにプロセスを終えること。self は、この snpa を起動するコマンド（snpa コマンドから呼ばれたときだけ） */
 export async function start(argv: string[], { self }: { self?: string[] } = {}): Promise<number> {
   const args = readArgs(argv);
-  const { check } = args;
   const token = process.env.GITHUB_TOKEN;
   // 点検を含め、この後に起動する子プロセスに HERDR_ を渡さないよう、最初に取り除く
   const herdr = takeHerdrPane(process.env);
+  const transform = (raw: unknown) => (self ? withSelf(raw, self) : raw);
+  // 代わりのコマンドを示せるのは、snpa コマンドから呼ばれたときだけ
+  const note = self && launchedByShim() ? shimNote(self[1]!) : undefined;
+  const shim: Check[] = note ? [{ level: "warn", name: "起動のしかた", detail: note }] : [];
+
+  if (args.all) {
+    const { projects, errors } = loadProjects(args.projectsDir, { transform, requireProposer: !args.check });
+    if (errors.length) {
+      console.error(errors.join("\n\n"));
+      return 2;
+    }
+    if (args.check) return checkAll(projects, token, shim);
+    if (!token) {
+      console.error("GITHUB_TOKEN が未設定です");
+      return 2;
+    }
+    return run(projects, { token, note, herdr, slots: new Slots(args.maxRuns) });
+  }
 
   const configPath = args.configPath ?? defaultConfigPath();
-  const raw = readConfig(configPath);
-  const parsed = Config.safeParse(self ? withSelf(raw, self) : raw);
+  const parsed = Config.safeParse(transform(readConfig(configPath)));
   if (!parsed.success) {
     console.error(`設定が不正です: ${configPath}\n${z.prettifyError(parsed.error)}`);
     return 2;
   }
   const config = parsed.data;
-  // 代わりのコマンドを示せるのは、snpa コマンドから呼ばれたときだけ
-  const note = self && launchedByShim() ? shimNote(self[1]!) : undefined;
-  if (check) {
-    const shim: Check[] = note ? [{ level: "warn", name: "起動のしかた", detail: note }] : [];
+  if (args.check) {
     const checks = [...shim, ...(await diagnose({ config, token }))];
     console.log(formatChecks(checks));
     return checks.some((c) => c.level === "ng") ? 1 : 0;
@@ -121,74 +162,141 @@ export async function start(argv: string[], { self }: { self?: string[] } = {}):
     console.error("config.proposer が未設定です（ブロッカー解消案を作るコマンド）");
     return 2;
   }
+  return run([{ config }], { token, note, herdr });
+}
 
-  // 別の snpa start や別のリポジトリの run に触らないよう、recover より前に確かめる
-  let release: (() => void) | undefined;
+/** プロジェクトごとに、見出しを付けて順に点検する。NG が 1 件でもあれば 1 */
+async function checkAll(projects: Project[], token: string | undefined, shim: Check[]): Promise<number> {
+  if (shim.length) console.log(`${formatChecks(shim)}\n`);
+  let code = 0;
+  for (const { name, config } of projects) {
+    const checks = await diagnose({ config, token });
+    console.log(`== ${printable(name)}（${printable(`${config.repo.owner}/${config.repo.name}`)}）\n${formatChecks(checks)}\n`);
+    if (checks.some((c) => c.level === "ng")) code = 1;
+  }
+  return code;
+}
+
+/** 動かす 1 件。name は `--all` のときだけ */
+interface Target {
+  name?: string;
+  config: Config;
+}
+
+interface RunOptions {
+  token: string;
+  note?: string;
+  herdr: Herdr;
+  /** `--all` の全体の枠 */
+  slots?: Slots;
+}
+
+/** 全部の runsRoot を占有してから常駐する。1 つでも失敗したら、どれも起動せず、取得済みの占有を手放す */
+async function run(targets: Target[], opts: RunOptions): Promise<number> {
+  const about = (name: string | undefined, message: string) => (name === undefined ? message : `${printable(name)}: ${message}`);
+  const releases: (() => void)[] = [];
+  let current: Target | undefined;
   try {
-    release = lockRunsRoot(config.runsRoot);
-    claimOwner(config);
-    return await serve(config, { token, proposer: config.proposer, note, herdr });
+    // 別の snpa start や別のリポジトリの run に触らないよう、recover より前に確かめる
+    for (current of targets) {
+      releases.push(lockRunsRoot(current.config.runsRoot));
+      claimOwner(current.config);
+    }
+    // 一部だけを復旧した状態にしないよう、先に全部を確かめる
+    for (current of targets) assertNoLegacyStates(current.config.runsRoot);
+    return await serve(targets, opts);
   } catch (e) {
-    if (!(e instanceof RunsRootError)) throw e;
-    console.error(e.message);
+    if (!(e instanceof RunsRootError) && !(e instanceof LegacyStateError)) throw e;
+    console.error(about(current?.name, e.message));
     return 1;
   } finally {
-    release?.();
+    for (const release of releases) release();
   }
 }
 
-/** 常駐して、issue を処理する。runsRoot を占有している間に呼ぶ */
-async function serve(
-  config: Config,
-  { token, proposer, note, herdr }: { token: string; proposer: NonNullable<Config["proposer"]>; note?: string; herdr: ReturnType<typeof takeHerdrPane> },
-): Promise<number> {
-  const log: Logger = (level, message, meta) =>
-    console.log(JSON.stringify({ ts: new Date().toISOString(), level, message, ...meta }));
+/** 常駐して、issue を処理する。全部の runsRoot を占有している間に呼ぶ */
+async function serve(targets: Target[], { token, note, herdr, slots }: RunOptions): Promise<number> {
+  const logger = (project?: string): Logger => (level, message, meta) =>
+    console.log(JSON.stringify({ ts: new Date().toISOString(), level, message, project, ...meta }));
+  const log = logger();
   if (note) log("warn", note);
 
-  const orchestrator = new Orchestrator({
-    config,
-    tracker: new GitHubTracker({ owner: config.repo.owner, repo: config.repo.name, token, apiBase: config.repo.apiBase }),
-    proposer: new CommandProposer({ command: proposer.command, timeoutMs: proposer.timeoutMs }),
-    git: new GitOps(config.git),
-    runner: new ProcessRunner({ ...config.sandbox, git: config.git }),
-    log,
-    onPermissionDenied: () => void stop(1),
-  });
-
-  try {
-    orchestrator.recover();
-  } catch (e) {
-    if (!(e instanceof LegacyStateError)) throw e;
-    console.error(e.message);
-    return 1;
-  }
-
-  const releaseHerdr = herdr ? reportToHerdr(herdr, config.runsRoot, log) : undefined;
+  /** apiBase → rate limit の待ち。トークンは全体で 1 つなので、同じ API への要求はまとめて止める */
+  const limits = new Map<string, RateLimit>();
+  const limitFor = (apiBase: string) => {
+    const key = apiBase.replace(/\/+$/, "").toLowerCase();
+    const limit = limits.get(key) ?? { limitedUntil: 0 };
+    limits.set(key, limit);
+    return limit;
+  };
 
   let stopping = false;
-  let ticking: Promise<void> = Promise.resolve();
-  const tick = async () => {
-    try {
-      await orchestrator.tick();
-    } catch (e) {
-      log("error", "tick failed", { error: (e as Error).message });
-    }
-  };
-  const loop = async () => {
-    while (!stopping) {
-      await (ticking = tick());
-      await new Promise((r) => setTimeout(r, config.pollIntervalMs));
-    }
-  };
+  /** 権限の不足で止めたプロジェクトがある。終了コードは 1 */
+  let failed = false;
   let finish = (_code: number) => {};
   const stopped = new Promise<number>((resolve) => (finish = resolve));
+
+  const projects = targets.map(({ name, config }) => {
+    const projectLog = logger(name);
+    const project = {
+      name,
+      config,
+      log: projectLog,
+      /** 権限の不足で、このプロジェクトだけを止めた */
+      denied: false,
+      ticking: Promise.resolve(),
+      orchestrator: new Orchestrator({
+        config,
+        tracker: new GitHubTracker({
+          owner: config.repo.owner, repo: config.repo.name, token, apiBase: config.repo.apiBase, rateLimit: limitFor(config.repo.apiBase),
+        }),
+        // 常駐する前に、有無を確かめてある
+        proposer: new CommandProposer({ command: config.proposer!.command, timeoutMs: config.proposer!.timeoutMs }),
+        git: new GitOps(config.git),
+        runner: new ProcessRunner({ ...config.sandbox, git: config.git }),
+        log: projectLog,
+        slots: slots?.queue(name!),
+        onPermissionDenied: () => {
+          project.denied = failed = true;
+          if (projects.every((p) => p.denied)) void stop(1);
+          else void project.orchestrator.shutdown();
+        },
+      }),
+    };
+    return project;
+  });
+
+  for (const p of projects) p.orchestrator.recover();
+
+  // 止めたプロジェクトの run は動かないので、伝える状態に含めない
+  const releaseHerdr = herdr
+    ? reportToHerdr(herdr, () => projects.filter((p) => !p.denied).map((p) => ({ runsRoot: p.config.runsRoot, project: p.name })), log)
+    : undefined;
+
+  const loop = async (p: (typeof projects)[number]) => {
+    const tick = async () => {
+      try {
+        await p.orchestrator.tick();
+      } catch (e) {
+        p.log("error", "tick failed", { error: (e as Error).message });
+      }
+    };
+    while (!stopping && !p.denied) {
+      await (p.ticking = tick());
+      await new Promise((r) => setTimeout(r, p.config.pollIntervalMs));
+    }
+  };
   const stop = async (code: number) => {
     if (stopping) return; // sandbox の終了待ち。killGraceMs を過ぎれば SIGKILL されるので、必ず終わる
     stopping = true;
     // 処理中の tick は 3 秒だけ待つ（途中で終わっても、次の起動で続きから処理する）
-    await Promise.all([releaseHerdr?.(), orchestrator.shutdown(), Promise.race([ticking, new Promise((r) => setTimeout(r, 3_000))])]);
-    finish(code);
+    const ticking = Promise.all(projects.map((p) => p.ticking));
+    await Promise.all([
+      releaseHerdr?.(),
+      ...projects.map((p) => p.orchestrator.shutdown()),
+      Promise.race([ticking, new Promise((r) => setTimeout(r, 3_000))]),
+    ]);
+    finish(failed ? 1 : code);
   };
   for (const sig of ["SIGINT", "SIGTERM"] as const) {
     process.on(sig, () => {
@@ -196,11 +304,13 @@ async function serve(
       void stop(0);
     });
   }
-  log("info", "started; waiting for issues", {
-    repo: `${config.repo.owner}/${config.repo.name}`,
-    label: config.labels.ready,
-    runsRoot: config.runsRoot,
-  });
-  void loop();
+  for (const p of projects) {
+    p.log("info", "started; waiting for issues", {
+      repo: `${p.config.repo.owner}/${p.config.repo.name}`,
+      label: p.config.labels.ready,
+      runsRoot: p.config.runsRoot,
+    });
+  }
+  for (const p of projects) void loop(p);
   return stopped;
 }

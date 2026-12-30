@@ -108,3 +108,18 @@ $ snpa status --follow ./runs
 - 一覧からの回答、停止、run の選択などの操作
 - 通知（`snpa watch` と herdr への報告が担う）
 - 1 件の詳細表示の変更
+
+
+## 確定事項（Issue #204 / 承認: kaz）
+
+### multi-dir-partial-empty: `snpa status` に複数の `<dir>` を渡し、どれも存在するが、一部の `<dir>` だけ run が 0 件のときは、どうしますか（`--follow` の開始時も含みます）。
+
+複数の `<dir>` を渡したときは、全部を合わせて run が 0 件の場合だけ、理由を示して 30 で終わる。1 件でも見つかれば一覧を出して 0 で終わり、run が 0 件の `<dir>` は「run がありません」と `<dir>` の名前を添えて示す。`--follow` の開始時も同じ判定とし、始めた後にその `<dir>` に run ができれば一覧に加える。存在しない `<dir>` が 1 つでもあれば、ほかに run があっても、理由を示して 30 で終わる。
+
+### dir-is-run-itself: 一覧になる場合に、渡した `<dir>` 自体が run（`out/status.json` か `stops/` がある）なら、その run を一覧に含めますか。たとえば `snpa status runs/issue-1 runs/issue-2`（`runs/*` を含む）や、`stops/` だけがあって `status.json` が無い run を 1 つ渡した場合です。
+
+一覧を出す場合に、渡した `<dir>` のどれか 1 つでもそれ自体が run（`out/status.json` か `stops/` がある）なら、一覧を出さず、その `<dir>` と理由を示して 30 で終わる。`stops/` だけがあり `status.json` が無い run を 1 つだけ渡した場合も同じ。`status.json` がある run を 1 つだけ渡した場合は、今までどおり詳細を出す。
+
+### all-duplicate-runsroot: `snpa status --all` で、複数のプロジェクトの `runsRoot` が同じ場所を指す場合は、どう表示しますか。
+
+`--all` で、複数のプロジェクトの `runsRoot` が同じ場所を指す場合は、一覧を出さず、重なったプロジェクトの名前と理由を示して 30 で終わる。`--follow` も始めない。

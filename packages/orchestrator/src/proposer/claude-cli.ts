@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import type { BlockerProposal } from "../orchestrator/ports.js";
-import { checkProposals, envWithoutGitHubTokens, inputJson, INSTRUCTIONS, parseJson, ProposerOutput, runCli, runProposer, VERSION_TIMEOUT_MS } from "./common.js";
+import { checkProposals, CliExitError, envWithoutGitHubTokens, inputJson, INSTRUCTIONS, InvalidOutputError, outputJsonSchema, parseJson, runCli, runProposer, VERSION_TIMEOUT_MS } from "./common.js";
 import type { ProposeOptions, ProposerInput } from "./common.js";
 
 /** `claude -p --output-format json` の出力のうち、使う項目 */
@@ -13,6 +13,10 @@ const ClaudeResult = z.object({
   result: z.string().optional(),
   structured_output: z.unknown().optional(),
 });
+
+/** claude が、スキーマに合う出力を作れなかったときの subtype。CLI のエラーだが、出力の不正とみなす */
+const SCHEMA_ERROR = "error_max_structured_output_retries";
+const SchemaError = z.object({ subtype: z.literal(SCHEMA_ERROR) });
 
 /** サブスクリプションのトークンがあれば API キーを除く（両方あると claude は API キーを使い、従量課金になる。sandbox と揃える）。 */
 function childEnv(): NodeJS.ProcessEnv {
@@ -26,7 +30,7 @@ async function proposeWithClaude(input: ProposerInput, o: ProposeOptions): Promi
   const args = [
     "-p",
     "--output-format", "json",
-    "--json-schema", JSON.stringify(z.toJSONSchema(ProposerOutput, { target: "draft-7" })),
+    "--json-schema", JSON.stringify(outputJsonSchema(input.blockers)),
     "--system-prompt", INSTRUCTIONS,
     "--tools", "",
     "--safe-mode",
@@ -39,14 +43,28 @@ async function proposeWithClaude(input: ProposerInput, o: ProposeOptions): Promi
   try {
     const stdout = await runCli({ name: "claude", bin: o.bin, args, stdin: inputJson(input), cwd, env: childEnv(), timeoutMs: o.timeoutMs });
     return checkProposals(structuredOutput(stdout), input.blockers);
+  } catch (e) {
+    if (e instanceof CliExitError && isSchemaError(e.stdout)) throw schemaError();
+    throw e;
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
 }
 
+const schemaError = () => new InvalidOutputError(`claude がスキーマに合う出力を作れませんでした (${SCHEMA_ERROR})`);
+
+function isSchemaError(stdout: string): boolean {
+  try {
+    return SchemaError.safeParse(JSON.parse(stdout)).success;
+  } catch {
+    return false;
+  }
+}
+
 function structuredOutput(stdout: string): unknown {
+  if (isSchemaError(stdout)) throw schemaError();
   const res = ClaudeResult.safeParse(parseJson("claude", stdout));
-  if (!res.success) throw new Error(`claude の出力が想定した形式ではありません: ${res.error.message}`);
+  if (!res.success) throw new InvalidOutputError(`claude の出力が想定した形式ではありません: ${res.error.message}`);
   if (res.data.is_error) throw new Error(`claude がエラーを返しました: ${(res.data.result ?? res.data.subtype ?? "不明").slice(0, 400)}`);
   return res.data.structured_output;
 }

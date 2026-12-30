@@ -428,13 +428,17 @@ flowchart TD
     |---|---|---|
     | 使う CLI | `claude -p` | Copilot CLI（`copilot`） |
     | 認証 | ホストの `claude` のログイン状態や環境変数。`CLAUDE_CODE_OAUTH_TOKEN` があれば `ANTHROPIC_API_KEY` は渡さない（D16） | 下記「Copilot CLI の認証とモデル」 |
-    | 出力の形 | JSON Schema で指定する | 指示で伝える（指定する機能が見当たらない）。守られる保証は無い |
+    | 出力の形 | JSON Schema で指定する（質問の ID をキーにし、全 ID を必須、ほかのキーは禁止） | 指示で伝える（指定する機能が見当たらない）。守られる保証は無い |
     | CLI の場所 | `--claude-bin <パス>`（既定 `claude`） | `--copilot-bin <パス>`（既定 `copilot`） |
 
   - `command` は、`--check` を付けて呼ばれたら、AI を呼ばずに動かせるかだけを確かめ、動かせるなら 0 で終わる（起動前の点検で使う。stdin は空）。同梱のコマンドは、CLI の `--version` を実行する
   - 共通の引数: `--model <名前>`（任意）、`--timeout-ms <ms>`（既定 240000。`proposer.timeoutMs` より短くする。先に外側で止めると CLI のプロセスが残る）
   - issue と仕様の本文は信頼できない入力なので、ツール・MCP・ユーザー設定を使わせず、空の一時ディレクトリで動かし、オーケストレーター用の GitHub のトークンを環境変数から除く。Copilot では `COPILOT_HOME` も空の一時ディレクトリにし、ツールを自動で許可する `COPILOT_ALLOW_ALL` も除く
-  - 出力に全ブロッカーがちょうど 1 回ずつ無ければ失敗とする。妥当な案を出せないブロッカーは `answer` を空にし、人が埋める
+  - AI には、質問の ID をキーにしたオブジェクト `{"proposals": {"<id>": {"answer", "rationale"}}}` を返させる。コマンドの stdout は、`{blockerId, answer, rationale}` の配列。妥当な案を出せないブロッカーは `answer` を空にし、人が埋める
+  - 次の出力は不正とする: JSON でない、形が違う、回答案の抜け、未知の ID、同じ ID のキーが 2 回以上ある。最後の重複は生の出力から調べる（Copilot のみ。Claude は解析済みの値を返すので、スキーマで防ぐ）
+  - 不正なら、AI を 1 回だけ呼び直す。Claude CLI が `subtype: error_max_structured_output_retries` を返した場合も、終了コードによらず同じ。起動の失敗、そのほかの CLI のエラー、時間切れでは呼び直さない。2 回を合わせて `--timeout-ms` に収める
+  - 呼び直したことと理由は `snpa propose` の stderr に出す。2 回目も駄目なら、stderr の内容が `snpa start` の `failed to draft answers` のログに入る。呼び直して成功した場合は、`snpa start` のログには残らない
+  - 未確認: 質問の ID をキーにしたスキーマを本物の Claude CLI がどこまで守るか、`error_max_structured_output_retries` の実際の名前と終了コード
 - `SandboxRunner`: `start(req) → RunHandle`、`stopOrphan(outputDir)`、`clean(outputDir)`。実装は `ProcessRunner`。
 
 ### Copilot CLI の認証とモデル
@@ -459,4 +463,4 @@ flowchart TD
 - `test/replies.test.ts`（回答の検証）、`test/git.test.ts`（反映コミットの検索と後始末、応答しないリモートの打ち切り）、`test/reply-script.test.ts`（`scripts/reply.ts`。制御文字を端末に出さないことも）
 - `test/real/e2e.test.ts`: `e2e.test.ts` と同じ本体を、本物の sandbox CLI で動かす（`pnpm test:real`。Docker が必要。[contract-test.md](contract-test.md)）
 - 偽 CLI は issue タイトルの `[ok|loop|blocked|blocked_empty|cancelled|slow_stop|flaky|crash|fatal|fatal10|stall|hang|loop_blocked|loop_crash|gate|blocked_gate]` で挙動を切り替える
-- `test/proposer.test.ts`: 回答案を作るコマンド（偽の `claude` と `copilot`。出力の検証、異常終了、タイムアウト、トークンを渡さないこと。`copilot` は、子プロセスと一時ディレクトリが残らないことも）
+- `test/proposer.test.ts`: 回答案を作るコマンド（偽の `claude` と `copilot`。出力の検証と作り直し、異常終了、タイムアウト、トークンを渡さないこと。`copilot` は、子プロセスと一時ディレクトリが残らないことも）

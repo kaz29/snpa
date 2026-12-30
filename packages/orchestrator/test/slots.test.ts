@@ -151,7 +151,8 @@ async function open(s: Setup, n: number) {
   await until(() => existsSync(status));
   writeFileSync(join(dirOf(s, n), "out", "release"), "");
   await until(() => (JSON.parse(readFileSync(status, "utf8")) as { state: string }).state !== "running");
-  await sleep(300); // プロセスの終了が、オーケストレーターに届くまで
+  // status.json を書いてからプロセスが終わるまでの時間は決まっていない。sandbox.pid は、終了がオーケストレーターに届くと消える
+  await until(() => !existsSync(join(dirOf(s, n), "out", "sandbox.pid")));
 }
 
 describe("枠を共有するオーケストレーター", { concurrency: 4 }, () => {

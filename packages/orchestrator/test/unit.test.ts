@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import fs, { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -8,7 +9,7 @@ import { Config } from "../src/orchestrator/config.js";
 import { TrackerPermissionError } from "../src/orchestrator/ports.js";
 import { isSafeSpecPath, parseDependencies, resolveSpecFile } from "../src/orchestrator/orchestrator.js";
 import { renderSpecAddendum } from "../src/orchestrator/proposal.js";
-import { LegacyStateError, assertNoLegacyStates } from "../src/orchestrator/state.js";
+import { LegacyStateError, assertNoLegacyStates, listRunIds } from "../src/orchestrator/state.js";
 import type { Blocker } from "@snpa/common";
 
 const blockers: Blocker[] = [
@@ -100,6 +101,27 @@ describe("旧 state の検出", () => {
       assert.match(e.message, /issue-5: .*pendingEscalation/);
       return true;
     });
+  });
+});
+
+describe("run の一覧", () => {
+  it("確かめた直後に runsRoot が消えても、例外にせず空の一覧を返す", (t) => {
+    const gone = join(mkdtempSync(join(tmpdir(), "runs-gone-")), "runs");
+    // 確かめたときには、まだあったことにする
+    const exists = t.mock.method(fs, "existsSync", () => true);
+    syncBuiltinESMExports();
+    try {
+      assert.deepEqual(listRunIds(gone), []);
+    } finally {
+      exists.mock.restore();
+      syncBuiltinESMExports();
+    }
+  });
+
+  it("runsRoot を読めないほかの理由は、空の一覧にせず例外にする", () => {
+    const file = join(mkdtempSync(join(tmpdir(), "runs-file-")), "runs");
+    writeFileSync(file, "");
+    assert.throws(() => listRunIds(file), { code: "ENOTDIR" });
   });
 });
 

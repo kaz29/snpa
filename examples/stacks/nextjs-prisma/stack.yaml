@@ -1,0 +1,21 @@
+# Next.js + Prisma + PostgreSQL 用のサンプル。~/.snpa/stacks/ に写して使う。前提は docs/services.md の「Prisma を使うサンプル」。
+# image、setup、lint、depDirs、lockfiles は node-npm から継承する。
+extends: node-npm
+# スキーマの変更を反映するため、generate は setup ではなく test に書く（setup はロックファイルが同じなら省かれる）
+test: npx prisma generate && npx prisma migrate deploy && npm test
+allowHosts: # 継承元のリストは置き換わるので、npm の宛先も書く
+  - registry.npmjs.org
+  - binaries.prisma.sh # Prisma のエンジン
+  # next/font/google を使うリポジトリを next build するときは、次の 2 つも要る
+  # - fonts.googleapis.com
+  # - fonts.gstatic.com
+env:
+  DATABASE_URL: postgresql://test:test@db:5432/test # 使い捨ての値。本物のパスワードを書かない
+  CHECKPOINT_DISABLE: "1" # Prisma の更新の確認と利用統計を止める
+  NEXT_TELEMETRY_DISABLED: "1" # Next.js の利用統計の送信を止める
+services:
+  db:
+    image: postgres:16-alpine
+    env: { POSTGRES_USER: test, POSTGRES_PASSWORD: test, POSTGRES_DB: test }
+    ready: pg_isready -h 127.0.0.1 -U test
+conventions: conventions.md

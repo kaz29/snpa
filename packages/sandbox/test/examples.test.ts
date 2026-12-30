@@ -131,3 +131,130 @@ describe("CakePHP + PostgreSQL のサンプルのスタック", () => {
     assert.match(text, /ビルド/);
   });
 });
+
+const PRISMA = [
+  {
+    name: "nestjs-prisma",
+    test: "npx prisma generate && npx prisma migrate deploy && npm test && npm run test:e2e",
+    env: {},
+  },
+  {
+    name: "nextjs-prisma",
+    test: "npx prisma generate && npx prisma migrate deploy && npm test",
+    env: { NEXT_TELEMETRY_DISABLED: "1" },
+  },
+];
+
+for (const sample of PRISMA) {
+  const path = `examples/stacks/${sample.name}`;
+  const dir = resolve(ROOT, path);
+  const copy = () => {
+    const home = mkdtempSync(join(tmpdir(), "examples-"));
+    const stacksDir = join(home, ".snpa", "stacks");
+    cpSync(dir, join(stacksDir, sample.name), { recursive: true });
+    return { home, stacksDir };
+  };
+
+  describe(`${sample.name} のサンプルのスタック`, () => {
+    it("stack.yaml と conventions.md だけが置いてある（Dockerfile は要らない）", () => {
+      assert.deepEqual(readdirSync(dir).sort(), ["conventions.md", "stack.yaml"]);
+    });
+
+    it("利用者の置き場に写すと、node-npm を継承して Prisma と PostgreSQL を使う定義になる", () => {
+      const { stack, source, origins } = load(copy().stacksDir, sample.name);
+      const base = load(undefined, "node-npm").stack;
+      assert.equal(source.base?.name, "node-npm");
+      assert.equal(stack.image, "node:22-bookworm");
+      assert.equal(stack.test, sample.test);
+      assert.deepEqual([...stack.allowHosts].sort(), ["binaries.prisma.sh", "registry.npmjs.org"]);
+      assert.deepEqual(stack.env, {
+        ...base.env,
+        DATABASE_URL: "postgresql://test:test@db:5432/test",
+        CHECKPOINT_DISABLE: "1",
+        ...sample.env,
+      });
+      assert.deepEqual(Object.keys(stack.services), ["db"]);
+      const { image, env, ready } = stack.services.db!;
+      assert.deepEqual({ image, env, ready }, {
+        image: "postgres:16-alpine",
+        env: { POSTGRES_USER: "test", POSTGRES_PASSWORD: "test", POSTGRES_DB: "test" },
+        ready: "pg_isready -h 127.0.0.1 -U test",
+      });
+      for (const key of ["image", "setup", "lint", "depDirs", "lockfiles"] as const) {
+        assert.deepEqual(stack[key], base[key], `${key} は継承する`);
+        assert.equal(origins[key], "base", `${key} は書かない`);
+      }
+      assert.equal(origins.conventions, "own");
+    });
+
+    it("写した後の snpa stacks validate が通る", () => {
+      const r = cli(copy().home, "stacks", "validate", sample.name);
+      assert.equal(r.code, 0, r.out);
+    });
+
+    it("AI による破壊的な操作を止める Prisma の仕組みを外さない", () => {
+      for (const file of ["stack.yaml", "conventions.md"]) {
+        assert.doesNotMatch(read(`${path}/${file}`), /PRISMA_USER_CONSENT_FOR_DANGEROUS_AI_ACTION["']?\s*[:=]/);
+      }
+    });
+
+    it("規約は、node-npm の内容を残して、マイグレーション、生成物、DB の決まりを足す", () => {
+      const own = read(`${path}/conventions.md`);
+      for (const line of read("stacks/node-npm/conventions.md").split("\n").filter((l) => l.startsWith("- "))) {
+        assert.ok(own.includes(line), `元の規約を写す: ${line}`);
+      }
+      assert.match(own, /npx prisma migrate dev --name/);
+      assert.match(own, /書き換えない/);
+      assert.match(own, /自分が作った.*編集も削除もしない.*新しいマイグレーションを足す/);
+      assert.ok(own.includes("npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --script"), "migrate dev が確認を求めて失敗するときの、代わりの手順を書く");
+      assert.match(own, /クライアント.*コミットしない/);
+      assert.match(own, /空に戻る/);
+      assert.match(own, /prisma migrate reset.*使わない/);
+    });
+
+    it("同梱のスタックには加えない", () => {
+      assert.ok(!listStacks(BUNDLED_STACKS_DIR).some((s) => s.name === sample.name));
+    });
+
+    it("検証用のアプリは Prisma を 7 に固定し、ロックファイルを置く", () => {
+      const app = `packages/sandbox/test/stacks/${sample.name}`;
+      const pkg = JSON.parse(read(`${app}/package.json`)) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
+      const lock = JSON.parse(read(`${app}/package-lock.json`)) as { packages: Record<string, { version: string }> };
+      const deps = { ...pkg.dependencies, ...pkg.devDependencies };
+      for (const name of ["prisma", "@prisma/client", "@prisma/adapter-pg"]) {
+        assert.match(deps[name] ?? "", /^7\.\d+\.\d+$/, `${name} は版を固定する`);
+        assert.equal(lock.packages[`node_modules/${name}`]?.version, deps[name], name);
+      }
+    });
+  });
+}
+
+describe("Prisma のサンプルの案内と注意", () => {
+  it("nextjs-prisma は、next/font/google を使う build に要る宛先を、許可せずコメントに書く", () => {
+    const comments = read("examples/stacks/nextjs-prisma/stack.yaml").split("\n").flatMap((l) => (l.includes("#") ? [l.slice(l.indexOf("#"))] : [])).join("\n");
+    for (const text of ["next/font/google", "fonts.googleapis.com", "fonts.gstatic.com"]) {
+      assert.ok(comments.includes(text), `コメントに書く: ${text}`);
+    }
+  });
+
+  for (const doc of ["docs/services.md", "docs/egress.md"]) {
+    it(`${doc} から 2 つのサンプルを案内する`, () => {
+      for (const { name } of PRISMA) assert.ok(read(doc).includes(`examples/stacks/${name}`), name);
+    });
+  }
+
+  it("文書に、サンプルの前提を書く", () => {
+    const docs = `${read("docs/services.md")}\n${read("docs/egress.md")}`;
+    for (const text of ["Prisma 7", "prisma.config.ts", "datasource.url", "アダプター", "DATABASE_URL", "Prisma 6", "Prisma 8", "test:e2e", "create-next-app", "extends: node-pnpm"]) {
+      assert.ok(docs.includes(text), `前提に書く: ${text}`);
+    }
+  });
+
+  it("文書に、通信先ごとの扱いの表を書く", () => {
+    const rows = `${read("docs/services.md")}\n${read("docs/egress.md")}`.split("\n").filter((l) => l.startsWith("|"));
+    const row = (host: string) => rows.find((l) => l.split("|")[1]!.includes(host)) ?? "";
+    assert.match(row("binaries.prisma.sh"), /\|\s*許可する/);
+    assert.match(row("checkpoint.prisma.io"), /許可しない/);
+    assert.match(row("telemetry.nextjs.org"), /許可しない/);
+  });
+});

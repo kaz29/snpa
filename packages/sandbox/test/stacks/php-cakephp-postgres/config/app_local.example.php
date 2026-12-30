@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use function Cake\Core\env;
+
 return [
     'Datasources' => [
         'default' => [

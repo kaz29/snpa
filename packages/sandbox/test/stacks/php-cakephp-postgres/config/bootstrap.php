@@ -10,6 +10,8 @@ use Cake\Core\Configure;
 use Cake\Core\Configure\Engine\PhpConfig;
 use Cake\Datasource\ConnectionManager;
 
+require CAKE . 'functions.php';
+
 Configure::config('default', new PhpConfig());
 Configure::load('app', 'default', false);
 if (file_exists(CONFIG . 'app_local.php')) {

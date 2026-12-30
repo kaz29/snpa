@@ -226,6 +226,17 @@ for (const sample of PRISMA) {
         assert.equal(lock.packages[`node_modules/${name}`]?.version, deps[name], name);
       }
     });
+
+    it("検証用のアプリは、Prisma 7 が指定する脆弱な版の依存を、overrides で修正版に替える", () => {
+      const app = `packages/sandbox/test/stacks/${sample.name}`;
+      const { overrides = {} } = JSON.parse(read(`${app}/package.json`)) as { overrides?: Record<string, string> };
+      const lock = JSON.parse(read(`${app}/package-lock.json`)) as { packages: Record<string, { version: string }> };
+      for (const name of ["mysql2", "effect"]) {
+        const locked = Object.entries(lock.packages).filter(([path]) => path.endsWith(`node_modules/${name}`)).map(([, p]) => p.version);
+        assert.ok(overrides[name], `${name} の版を指定する`);
+        assert.deepEqual(locked, [overrides[name]], name);
+      }
+    });
   });
 }
 

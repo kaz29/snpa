@@ -85,7 +85,7 @@ describe("一部の runsRoot が読めないときの herdr への報告", { con
 
     // 読めるようになれば、また全体の状態を伝える
     restore(h.a);
-    writeClosed(runDir(h.a, "issue-1"), { stopId: stop.stopId, closedAt: new Date().toISOString(), reason: "aborted" });
+    writeClosed(runDir(h.a, "issue-1"), { stopId: stop.stopId, closedAt: new Date().toISOString(), reason: "superseded" });
     await h.shows("blocked 回答待ち 1 件: b/issue-3");
   });
 

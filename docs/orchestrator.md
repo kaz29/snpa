@@ -45,6 +45,8 @@ flowchart LR
 - `proposer` が無い（`--check` では、点検の NG にする）
 - 同じリポジトリ（`apiBase` / `owner` / `name`。大文字と小文字、`apiBase` の末尾の `/` は区別しない）や、同じ `runsRoot`（シンボリックリンクは解決して比べる）のプロジェクトがある
 
+重複は、設定の形が正しければ、ほかの誤り（相対パスの `runsRoot`、`proposer` が無い）があるプロジェクトも含めて調べる。相対パスの `runsRoot` は、指す場所が決まらないので比べない。
+
 **起動**（`src/start.ts`）。1 件の `snpa start` も同じ経路を通る。全プロジェクトの `runsRoot` の占有と持ち主の確認（「runsRoot の占有と持ち主」）と、以前の版の state の確認を、先に済ませる。1 つでも失敗したら、取得済みの占有を手放して 1 で終わる。
 
 **全体の枠**（`src/orchestrator/slots.ts`）。同時に動く sandbox の合計を `--max-runs`（既定 3）までにする。各設定の `concurrency` も効く。
@@ -130,7 +132,7 @@ GITHUB_TOKEN=... snpa start --check [-f <path> | <config>]
 | どちらも無い | `idle` | なし |
 
 - 環境変数 `HERDR_ENV=1`、`HERDR_BIN_PATH`、`HERDR_PANE_ID` がそろっているときだけ伝える。`--check` と `snpa run` では伝えない
-- `--all` では、全プロジェクトの `runsRoot` を合わせて 1 つの状態にし、`回答待ち 2 件: order-api/issue-4, user-api/issue-3` のように出す。権限の不足で止めたプロジェクトは含めない。読めない `runsRoot` は飛ばす
+- `--all` では、全プロジェクトの `runsRoot` を合わせて 1 つの状態にし、`回答待ち 2 件: order-api/issue-4, user-api/issue-3` のように出す。権限の不足で止めたプロジェクトは含めない。読めない `runsRoot` は、前回読めた内容を使う。一度も読めていないものがあって、回答待ちも実行中も無ければ、`idle` とは決めずに何も伝えない
 - `recover` の後に最初の状態を伝える。その後は tick とは別に 1 秒ごとに `runs/` を読み、状態かメッセージが変わったときだけ伝える
 - 終了の合図や権限の不足で終わるときは、状態を取り消す。SIGKILL などで落ちた場合は取り消せない
 

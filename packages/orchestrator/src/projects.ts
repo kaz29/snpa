@@ -42,15 +42,23 @@ function canonical(path: string): string {
   }
 }
 
-/** 1 件の設定を読む。誤りがあれば、理由の文を返す */
-function loadProject(dir: string, { transform = (raw) => raw, requireProposer }: LoadOptions): Config | string {
+interface Loaded {
+  /** 解析できた設定。ほかの誤りがあっても、重複の検出に使う */
+  config?: Config;
+  errors: string[];
+  /** 相対パスの runsRoot は、指す場所が決まらないので、重複を比べない */
+  relativeRuns?: boolean;
+}
+
+/** 1 件の設定を読む */
+function loadProject(dir: string, { transform = (raw) => raw, requireProposer }: LoadOptions): Loaded {
   const path = join(dir, "config.yaml");
   let raw: unknown;
   try {
     raw = parse(readFileSync(path, "utf8"));
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return `config.yaml がありません: ${path}`;
-    return `設定を読めません: ${path}: ${(e as Error).message.trim()}`;
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return { errors: [`config.yaml がありません: ${path}`] };
+    return { errors: [`設定を読めません: ${path}: ${(e as Error).message.trim()}`] };
   }
   let relativeRuns: string | undefined;
   if (isMap(raw)) {
@@ -63,7 +71,7 @@ function loadProject(dir: string, { transform = (raw) => raw, requireProposer }:
   const errors = relativeRuns ? [relativeRuns] : [];
   if (!parsed.success) errors.push(`設定が不正です: ${path}\n${z.prettifyError(parsed.error)}`);
   else if (requireProposer && !parsed.data.proposer) errors.push(`proposer が未設定です（ブロッカー解消案を作るコマンド）: ${path}`);
-  return errors.length || !parsed.success ? errors.join("\n") : parsed.data;
+  return { config: parsed.data, errors, relativeRuns: relativeRuns !== undefined };
 }
 
 /** 同じキーを持つプロジェクトがあれば、名前を並べて誤りにする */
@@ -90,19 +98,23 @@ export function loadProjects(projectsDir: string, opts: LoadOptions): { projects
   if (!names.length) return fail(`プロジェクトがありません。${join(dir, "<名前>", "config.yaml")} を作ってください`);
 
   const projects: Project[] = [];
+  const withRuns: Project[] = [];
   const errors: string[] = [];
   for (const { name, link } of names) {
-    const loaded = link
-      ? `プロジェクトがシンボリックリンクです。実体のディレクトリを置いてください: ${join(dir, name)}`
+    const loaded: Loaded = link
+      ? { errors: [`プロジェクトがシンボリックリンクです。実体のディレクトリを置いてください: ${join(dir, name)}`] }
       : loadProject(join(dir, name), opts);
-    if (typeof loaded === "string") errors.push(`${name}: ${loaded}`);
-    else projects.push({ name, config: loaded });
+    if (loaded.errors.length) errors.push(`${name}: ${loaded.errors.join("\n")}`);
+    if (!loaded.config) continue;
+    const project = { name, config: loaded.config };
+    projects.push(project);
+    if (!loaded.relativeRuns) withRuns.push(project);
   }
 
   const repoOf = ({ config: { repo } }: Project) => `${repo.apiBase.replace(/\/+$/, "")}/${repo.owner}/${repo.name}`.toLowerCase();
   errors.push(
     ...duplicates(projects, repoOf, (p) => `同じリポジトリ ${p.config.repo.owner}/${p.config.repo.name} です。1 つのリポジトリは 1 つのプロジェクトにしてください`),
-    ...duplicates(projects, (p) => canonical(p.config.runsRoot), (p) => `runsRoot が重なっています: ${p.config.runsRoot}\nプロジェクトごとに分けてください`),
+    ...duplicates(withRuns, (p) => canonical(p.config.runsRoot), (p) => `runsRoot が重なっています: ${p.config.runsRoot}\nプロジェクトごとに分けてください`),
   );
   return { projects, errors: errors.map(printable) };
 }

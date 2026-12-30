@@ -5,20 +5,42 @@ import { shellQuote } from "@snpa/common";
 import { DEFAULT_CONFIG, isDefaultConfigTracked, isRunsRootTracked, localGit, printable, repositoryRoot, RUNS_ROOT } from "./default-config.js";
 import { Config } from "./orchestrator/config.js";
 import { GitOps } from "./orchestrator/git.js";
+import { defaultProjectsDir } from "./projects.js";
 
 const USAGE = `usage: snpa init [-f <path>] [--stack <name>]
+       snpa init --project [<name>] [--projects-dir <dir>] [--stack <name>]
   対象リポジトリの中で実行し、設定ファイルを作る
-  -f, --file <path>   作る場所（既定はリポジトリの直下の ${DEFAULT_CONFIG}）
-      --stack <name>  defaultStack に書くスタック`;
+  -f, --file <path>         作る場所（既定はリポジトリの直下の ${DEFAULT_CONFIG}）
+      --project [<name>]    snpa start --all のプロジェクトとして作る（<置き場>/<name>/config.yaml）。
+                            <name> の既定は origin のリポジトリ名。-f とは一緒に使えない
+      --projects-dir <dir>  --project の置き場（既定は ~/.snpa/projects）
+      --stack <name>        defaultStack に書くスタック`;
 
 /** 理由と直し方を示して止める。message はそのまま利用者に見せる */
 class InitError extends Error {}
 
+/** --project の指定。name を省くと、origin のリポジトリ名 */
+interface ProjectTarget {
+  name?: string;
+  /** --projects-dir の指定 */
+  dir?: string;
+}
+
 function readArgs(args: string[]) {
   try {
-    const { values } = parseArgs({ args, options: { file: { type: "string", short: "f" }, stack: { type: "string" }, help: { type: "boolean", short: "h" } } });
-    if (values.file === "" || values.stack?.trim() === "") throw new Error("-f と --stack には、空でない値を指定してください");
-    return values;
+    const { values, positionals } = parseArgs({
+      args,
+      // --project は値を省略できるが、parseArgs は扱えないので、名前は位置引数で受け取る
+      allowPositionals: true,
+      options: { file: { type: "string", short: "f" }, stack: { type: "string" }, project: { type: "boolean" }, "projects-dir": { type: "string" }, help: { type: "boolean", short: "h" } },
+    });
+    const { file, stack, help, project, "projects-dir": dir } = values;
+    if (file === "" || stack?.trim() === "" || dir === "") throw new Error("-f、--stack、--projects-dir には、空でない値を指定してください");
+    if (project && file !== undefined) throw new Error("--project と -f は、一緒に使えません");
+    if (!project && dir !== undefined) throw new Error("--projects-dir は、--project と一緒に指定してください");
+    if (positionals.length > (project ? 1 : 0)) throw new Error(`余分な引数があります: ${positionals.slice(project ? 1 : 0).join(" ")}`);
+    const target: ProjectTarget | undefined = project ? { name: positionals[0], dir } : undefined;
+    return { file, stack, help, project: target };
   } catch (e) {
     console.error(`${(e as Error).message}\n${USAGE}`);
     process.exit(2);
@@ -147,13 +169,56 @@ function committable(path: string): boolean {
 
 const exists = (path: string) => lstatSync(path, { throwIfNoEntry: false }) !== undefined;
 
-async function create(file: string | undefined, stack: string | undefined): Promise<void> {
-  let root: string;
+/** 置き場の下のディレクトリ名にできない名前は止める。. で始まるものは、snpa start --all が無視する */
+function checkProjectName(name: string): void {
+  const reason = name === "" ? "空です" : name.includes("/") ? "/ を含みます" : name.startsWith(".") ? ". で始まります" : undefined;
+  if (reason) throw new InitError(`プロジェクトの名前に使えません（${reason}）: ${printable(JSON.stringify(name))}\nsnpa init --project <名前> で、別の名前を指定してください`);
+}
+
+/** 対象リポジトリから読み取って、runsRoot 以外の設定の値を作る */
+async function readRepository(root: string, stack: string | undefined): Promise<Omit<Values, "runsRoot">> {
+  const origin = gitConfig(root, "--get-all", "remote.origin.url")?.split("\n")[0];
+  if (!origin) throw new InitError("origin がありません。git remote add origin https://github.com/<owner>/<name>.git で追加してから実行してください");
+  const { owner, name } = parseOrigin(origin);
+  const userName = gitConfig(root, "--get", "user.name") || undefined;
+  const userEmail = gitConfig(root, "--get", "user.email") || undefined;
+  const baseBranch = await defaultBranch(root, Config.shape.git.parse({ userName, userEmail }));
+  return { repo: { owner, name, cloneUrl: origin, baseBranch }, userName, userEmail, stack };
+}
+
+/** 親のディレクトリごと作って書く。すでにあれば present() で止める */
+function writeNew(path: string, content: string, present: () => InitError): void {
+  mkdirSync(dirname(path), { recursive: true });
   try {
-    root = repositoryRoot(process.cwd());
+    writeFileSync(path, content, { flag: "wx" });
+  } catch (e) {
+    throw (e as NodeJS.ErrnoException).code === "EEXIST" && existsSync(path) ? present() : e;
+  }
+}
+
+/** 作った後の案内。next は、設定と前提を点検するコマンド */
+function report(path: string, { userName, userEmail, stack }: Omit<Values, "runsRoot">, next: string, note?: string): void {
+  console.log(`設定を作りました: ${path}`);
+  if (note) console.log(note);
+  const missing = [...(userName === undefined ? ["user.name"] : []), ...(userEmail === undefined ? ["user.email"] : [])];
+  if (missing.length > 0) {
+    console.log(`git config の ${missing.join(" と ")} が無いので、書いていません（コミットの作者は agent-orchestrator になります）。`);
+    for (const key of missing) console.log(`  git config --global ${key} <値> で設定するか、設定の git.${key === "user.name" ? "userName" : "userEmail"} に書いてください`);
+  }
+  if (stack === undefined) console.log("issue に stack: のラベルを付けないなら、設定に defaultStack: node-pnpm のように書き足してください（一覧は snpa stacks list）");
+  console.log(`次は、設定と前提を点検します: ${next}`);
+}
+
+function targetRoot(): string {
+  try {
+    return repositoryRoot(process.cwd());
   } catch (e) {
     throw new InitError(`Git のリポジトリを読めません。対象リポジトリの clone の中で実行してください: ${(e as Error).message}`);
   }
+}
+
+async function create(file: string | undefined, stack: string | undefined): Promise<void> {
+  const root = targetRoot();
   const path = file === undefined ? join(root, DEFAULT_CONFIG) : resolve(file);
   const present = () => new InitError(`すでにあるので、上書きしません: ${path}\n作り直すなら、このファイルを消してから実行してください`);
   if (exists(path)) throw present();
@@ -164,44 +229,49 @@ async function create(file: string | undefined, stack: string | undefined): Prom
   // 既定の場所の設定は、追跡されていると、作っても snpa start が読まない
   if (path === join(root, DEFAULT_CONFIG) && isDefaultConfigTracked(root)) throw tracked(DEFAULT_CONFIG);
 
-  const origin = gitConfig(root, "--get-all", "remote.origin.url")?.split("\n")[0];
-  if (!origin) throw new InitError("origin がありません。git remote add origin https://github.com/<owner>/<name>.git で追加してから実行してください");
-  const { owner, name } = parseOrigin(origin);
-  const userName = gitConfig(root, "--get", "user.name") || undefined;
-  const userEmail = gitConfig(root, "--get", "user.email") || undefined;
-  const baseBranch = await defaultBranch(root, Config.shape.git.parse({ userName, userEmail }));
-  const content = render({ repo: { owner, name, cloneUrl: origin, baseBranch }, runsRoot: join(root, RUNS_ROOT), userName, userEmail, stack });
+  const values = await readRepository(root, stack);
+  const content = render({ ...values, runsRoot: join(root, RUNS_ROOT) });
 
   const snpaDir = join(root, dirname(DEFAULT_CONFIG));
   mkdirSync(snpaDir, { recursive: true });
   if (!exists(join(snpaDir, ".gitignore"))) writeFileSync(join(snpaDir, ".gitignore"), "*\n", { flag: "wx" });
-  mkdirSync(dirname(path), { recursive: true });
-  try {
-    writeFileSync(path, content, { flag: "wx" });
-  } catch (e) {
-    throw (e as NodeJS.ErrnoException).code === "EEXIST" && existsSync(path) ? present() : e;
-  }
+  writeNew(path, content, present);
 
-  console.log(`設定を作りました: ${path}`);
-  if (committable(path)) console.log("この場所は Git に無視されません。このファイルはコミットしないでください");
-  const missing = [...(userName === undefined ? ["user.name"] : []), ...(userEmail === undefined ? ["user.email"] : [])];
-  if (missing.length > 0) {
-    console.log(`git config の ${missing.join(" と ")} が無いので、書いていません（コミットの作者は agent-orchestrator になります）。`);
-    for (const key of missing) console.log(`  git config --global ${key} <値> で設定するか、設定の git.${key === "user.name" ? "userName" : "userEmail"} に書いてください`);
+  const note = committable(path) ? "この場所は Git に無視されません。このファイルはコミットしないでください" : undefined;
+  report(path, values, `snpa start --check${file === undefined ? "" : ` -f ${shellQuote(file)}`}`, note);
+}
+
+/** snpa start --all の置き場に作る。対象リポジトリの中には何も書かない */
+async function createProject({ name: given, dir }: ProjectTarget, stack: string | undefined): Promise<void> {
+  if (given !== undefined) checkProjectName(given);
+  const values = await readRepository(targetRoot(), stack);
+  const name = given ?? values.repo.name;
+  checkProjectName(name);
+
+  const projectsDir = resolve(dir ?? defaultProjectsDir());
+  const option = dir === undefined ? "" : ` --projects-dir ${shellQuote(projectsDir)}`;
+  const projectDir = join(projectsDir, name);
+  const path = join(projectDir, "config.yaml");
+  const present = () =>
+    new InitError(`すでにあるので、上書きしません: ${path}\n別の名前を指定してください: snpa init --project <別の名前>${option}`);
+  if (lstatSync(projectDir, { throwIfNoEntry: false })?.isSymbolicLink()) {
+    throw new InitError(`プロジェクトがシンボリックリンクなので、作りません（snpa start --all は読みません）: ${projectDir}\n実体のディレクトリにするか、別の名前を指定してください`);
   }
-  if (stack === undefined) console.log("issue に stack: のラベルを付けないなら、設定に defaultStack: node-pnpm のように書き足してください（一覧は snpa stacks list）");
-  console.log(`次は、設定と前提を点検します: snpa start --check${file === undefined ? "" : ` -f ${shellQuote(file)}`}`);
+  if (exists(path)) throw present();
+  writeNew(path, render({ ...values, runsRoot: join(projectDir, "runs") }), present);
+
+  report(path, values, `snpa start --all --check${option}`);
 }
 
 /** 終了コードを返す */
 export async function init(argv: string[]): Promise<number> {
-  const { file, stack, help } = readArgs(argv);
+  const { file, stack, help, project } = readArgs(argv);
   if (help) {
     console.log(USAGE);
     return 0;
   }
   try {
-    await create(file, stack);
+    await (project ? createProject(project, stack) : create(file, stack));
     return 0;
   } catch (e) {
     console.error(e instanceof InitError ? e.message : `設定を作れません: ${printable((e as Error).message)}`);

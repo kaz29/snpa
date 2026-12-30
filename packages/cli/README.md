@@ -142,7 +142,30 @@ snpa start --all --check         # 全部を点検する
 snpa start --all --max-runs 4    # 全部を常駐させる
 ```
 
-`config.yaml` は `snpa init` で作ったものを写して、`runsRoot` の行を消すと使える。置くのは設定と `runs/` だけで、作業用の clone は置かない。
+`config.yaml` は、対象リポジトリの clone の中で `snpa init --project` を実行して作る。対象リポジトリの中には何も書かない。置くのは設定と `runs/` だけで、作業用の clone は置かない。
+
+```bash
+cd ~/dev/order-api
+snpa init --project --stack node-pnpm    # ~/.snpa/projects/order-api/config.yaml を作る
+snpa init --project orders               # 名前を指定する
+```
+
+- 名前の既定は `origin` のリポジトリ名。空、`/` を含む、`.` で始まる名前は使えない
+- `runsRoot` には `~/.snpa/projects/<名前>/runs` の絶対パスを書く
+- すでに設定があれば上書きしない。別の名前を指定する
+- `-f` とは一緒に使えない。置き場は `--projects-dir <dir>` で変える
+
+#### 既存の `.snpa/config.yaml` から移す
+そのリポジトリの `snpa start` を止めてから、設定だけを移す。
+
+```bash
+mkdir -p ~/.snpa/projects/order-api
+mv ~/dev/order-api/.snpa/config.yaml ~/.snpa/projects/order-api/config.yaml
+snpa start --all --check
+```
+
+`snpa init` で作った設定の `runsRoot` は絶対パスなので、書き換えずに、今の記録（`.snpa/runs`）をそのまま使える。`runsRoot` を相対パスで書いていたら、同じ場所を指す絶対パスに直す。`.snpa/runs` と `.snpa/.gitignore` は、移さず、消さない。
+
 
 - 置き場は `--projects-dir <dir>` で変えられる。`.` で始まる名前は無視する
 - `runsRoot` は省略でき、`<プロジェクト>/runs` になる。書くなら絶対パスで書く

@@ -5,7 +5,7 @@ Symphony 方式のポーリング型オーケストレーター。状態はト�
 ## 起動
 ```bash
 export GITHUB_TOKEN=...
-snpa init             # 対象リポジトリの中で、.snpa/config.yaml を作る
+snpa init             # 対象リポジトリの中で、.snpa/config.yaml を作る（--project なら ~/.snpa/projects に作る）
 snpa start --check    # 起動せずに、設定と前提を点検する
 snpa start            # 別の場所の設定は -f <path>
 ```

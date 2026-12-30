@@ -73,3 +73,25 @@ flowchart LR
 - `repo.apiBase` の混在
 - clone と push の認証の設定（今と同じく、ホストの git の認証を使う）
 - Copilot の認証（`COPILOT_GITHUB_TOKEN`）
+
+
+## 確定事項（Issue #226 / 承認: kaz）
+
+### gh-token-precedence: `githubTokenEnv` を指定したプロジェクトの子プロセス（sandbox、`clean`、proposer、git、`--check`）で、起動した環境にある `GH_TOKEN` / `GH_ENTERPRISE_TOKEN` / `GITHUB_ENTERPRISE_TOKEN` はどう扱いますか。取り除きますか、専用の値に置き換えますか、そのまま渡しますか。
+
+`githubTokenEnv` を指定したプロジェクトの子プロセス（sandbox の `run` と `clean`、proposer、git、`--check` の点検）には、起動した環境の `GH_TOKEN`、`GH_ENTERPRISE_TOKEN`、`GITHUB_ENTERPRISE_TOKEN` を渡さない。専用の値は `GITHUB_TOKEN` だけに入れて渡す。
+
+- `githubTokenEnv` の無いプロジェクトでは、この 3 つの変数の扱いは今のままとする。ただし、どれかのプロジェクトの `auth` に書かれた名前であれば、ほかの名前と同じく取り除く。
+- GHES で git の credential helper に `gh` を使う場合、`GITHUB_TOKEN` は git の認証に使われないことがある。その場合は、ホスト側で git の認証を設定しておく必要があることを `docs/orchestrator.md` に書く。
+- 起動した環境に 3 つの変数があっても、`githubTokenEnv` を指定したプロジェクトの子プロセスには渡らないことをテストする。
+
+### doctor-message-var-name: `--check` の中の `sandbox.cli` の doctor の出力は、専用の変数を使っていても `GITHUB_TOKEN` などの固定の名前で表示されます。「実際に使う変数名を示す」は、オーケストレーター自身の点検の文だけでよいですか。それとも doctor の出力にも、元の変数名が分かる表示が必要ですか。
+
+`--check` で実際の変数名を示すのは、オーケストレーターが自分で出す文とする。`doctor` の出力は書き換えず、子プロセス内の名前（`GITHUB_TOKEN` など）のまま表示する。
+
+`auth` を指定したプロジェクトで `sandbox.cli` の点検が NG になり、`doctor` の出力を表示するときは、変数名の対応をオーケストレーターが書き添える。
+
+- 指定した項目ごとに 1 行とし、「`ANTHROPIC_API_KEY` には `ANTHROPIC_API_KEY_ORDER_API` の値を渡しています」の形にする。
+- 示すのは変数名だけで、値は出さない。
+- `auth` の無いプロジェクトでは書き添えず、表示は今のままとする。
+- 対応の行が、`auth` を指定したプロジェクトでは出て、指定の無いプロジェクトでは出ないことをテストする。

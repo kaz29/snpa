@@ -46,7 +46,7 @@ const Registry = z.strictObject({
   tokenEnv: z
     .string()
     .regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "トークンを入れた環境変数の名前だけを書いてください")
-    .refine((k) => !/^(gh[pousr]_|github_pat_)/.test(k), "トークンの値ではなく、環境変数の名前を書いてください")
+    .refine((k) => !/^(gh[pousr]_|github_pat_|npm_[A-Za-z0-9]{36}$)/.test(k), "トークンの値ではなく、環境変数の名前を書いてください")
     .refine((k) => !NOT_REGISTRY_TOKEN.includes(k), "Claude と GitHub の認証情報は、レジストリのトークンにできません"),
 });
 const Registries = z.array(Registry).superRefine((list, ctx) => {

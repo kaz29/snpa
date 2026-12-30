@@ -28,6 +28,8 @@ export interface SpecRunOptions {
   runsRoot: string;
   signal: AbortSignal;
   env?: NodeJS.ProcessEnv;
+  /** 利用者に知らせる注意。準備が後で失敗しても伝わるように、起きた時点で呼ぶ */
+  warn?: (message: string) => void;
 }
 
 export interface Prepared {
@@ -103,7 +105,9 @@ export async function prepareRun(o: SpecRunOptions): Promise<Prepared> {
   const tree = await WorkTree.open(workdir, ident, tokens);
   if (!isNew) {
     if ((await tree.currentBranch()) !== branch) throw fatal("BRANCH_MISMATCH", `専用の clone のブランチが変わっています。${branch} に戻してください: ${workdir}`);
-    if (await tree.stashLeftovers(`snpa: ${runId} の書きかけ`)) forgetSetup(outputDir); // 強制終了で残ったもの
+    const leftovers = await tree.stashLeftovers(`snpa: ${runId} の書きかけ`); // 強制終了で残ったもの
+    if (leftovers) forgetSetup(outputDir);
+    if (leftovers === "discarded") o.warn?.(`前回の書きかけにレジストリのトークンがあるので、stash に退避せず、コミットされていない変更をすべて捨てました: ${workdir}`);
     const before = await tree.readFile("HEAD", spec.path);
     await tree.pull(branch, o.signal);
     const after = await tree.readFile("HEAD", spec.path);

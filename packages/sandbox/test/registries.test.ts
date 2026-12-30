@@ -239,6 +239,10 @@ describe("トークンを含む書きかけ（run の始め）", () => {
     });
   }
 
+  /** 書きかけの扱いを終えて、コンテナの用意まで進んだ。Docker が無い場所では、prepareImage の前の docker の呼び出しで止まる */
+  const assertReachedContainer = (error: { code: string } | null | undefined) =>
+    assert.match(error?.code ?? "", /^(STOP|DOCKER_UNAVAILABLE)$/, JSON.stringify(error));
+
   /** 中身がほぼ 0 の、300MB のファイル */
   function huge(dir: string, tail = "") {
     const path = join(dir, "core.dump");
@@ -253,7 +257,7 @@ describe("トークンを含む書きかけ（run の始め）", () => {
     const path = huge(s.workdir);
     t.after(() => rmSync(path, { force: true }));
     await s.run();
-    assert.equal(s.status().error?.code, "STOP", JSON.stringify(s.status().error));
+    assertReachedContainer(s.status().error);
     assert.match(s.stashes(), /書きかけ/);
     assert.equal(s.changes(), "");
   });
@@ -263,7 +267,7 @@ describe("トークンを含む書きかけ（run の始め）", () => {
     const path = huge(s.workdir, TOKEN);
     t.after(() => rmSync(path, { force: true }));
     await s.run();
-    assert.equal(s.status().error?.code, "STOP", JSON.stringify(s.status().error));
+    assertReachedContainer(s.status().error);
     assert.equal(s.stashes(), "");
     assert.equal(s.changes(), "");
   });

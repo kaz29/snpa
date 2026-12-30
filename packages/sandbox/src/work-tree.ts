@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { lstatSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { RunRequest } from "@snpa/common";
@@ -20,10 +20,10 @@ class GitError extends Error {
   }
 }
 
-const run = (cwd: string, args: string[], opts: { env?: NodeJS.ProcessEnv; input?: string; signal?: AbortSignal; timeout?: number; encoding?: BufferEncoding } = {}) =>
+const run = (cwd: string, args: string[], opts: { env?: NodeJS.ProcessEnv; input?: string; signal?: AbortSignal; timeout?: number } = {}) =>
   new Promise<string>((done, reject) => {
-    const { env, signal, timeout, encoding = "utf8" } = opts;
-    const child = execFile("git", args, { cwd, env, signal, timeout, encoding, maxBuffer: 256 * 1024 * 1024 }, (e, stdout, stderr) => {
+    const { env, signal, timeout } = opts;
+    const child = execFile("git", args, { cwd, env, signal, timeout, maxBuffer: 256 * 1024 * 1024 }, (e, stdout, stderr) => {
       if (e) reject(new GitError(`git ${args.find((a) => /^[a-z][a-z-]*$/.test(a))} に失敗しました: ${stderr.trim() || e.message}`, stdout));
       else done(stdout);
     });
@@ -338,11 +338,32 @@ export class WorkTree {
       const [, mode, , sha, status] = parts[i]!.split(" ");
       const path = parts[i + 1]!;
       if (status === "D") continue;
-      // latin1 なら、バイナリでもバイト列がそのまま残る。トークンは ASCII だけ
-      const content = mode === "160000" ? "" : await run(this.workdir, [...SAFE_ARGS, "cat-file", "blob", sha!], { env: this.env, encoding: "latin1" });
-      leaks.push(...this.textLeaks(path, `${path}\n${content}`));
+      leaks.push(...this.textLeaks(path, path));
+      if (mode !== "160000") leaks.push(...(await this.blobLeaks(sha!, path)));
     }
     return leaks;
+  }
+
+  /** コアダンプのような大きなファイルもありうるので、少しずつ読む。切れ目にかかる値は、前の末尾をつないで見つける */
+  private blobLeaks(sha: string, path: string): Promise<Leak[]> {
+    return new Promise((done, reject) => {
+      const child = spawn("git", [...SAFE_ARGS, "cat-file", "blob", sha], { cwd: this.workdir, env: this.env, stdio: ["ignore", "pipe", "pipe"] });
+      const overlap = Math.max(...this.secrets.map((s) => s.token.length)) - 1;
+      const found = new Set<Secret>();
+      let tail = Buffer.alloc(0);
+      let stderr = "";
+      child.stdout.on("data", (chunk: Buffer) => {
+        const data = Buffer.concat([tail, chunk]);
+        for (const s of this.secrets) if (data.includes(s.token)) found.add(s);
+        tail = data.subarray(Math.max(0, data.length - overlap));
+      });
+      child.stderr.on("data", (chunk: Buffer) => void (stderr += chunk));
+      child.on("error", reject);
+      child.on("close", (code) => {
+        if (code === 0) done([...found].map(({ tokenEnv }) => ({ where: path, tokenEnv })));
+        else reject(new GitError(`git cat-file に失敗しました: ${stderr.trim()}`, ""));
+      });
+    });
   }
 
   private textLeaks(where: string, text: string): Leak[] {

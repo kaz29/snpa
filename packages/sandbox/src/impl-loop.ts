@@ -272,7 +272,8 @@ function toCheck(command: string, r: ExecResult, timeoutMs: number): Check {
     ok: r.code === 0 && !r.timedOut,
     exitCode: r.timedOut ? null : r.code,
     note: r.timedOut ? `${Math.round(timeoutMs / 1000)} 秒以内に終わらないため打ち切り` : undefined,
-    output: r.tail.slice(-OUTPUT_CHARS),
+    // 切った後だと、切れ目にかかった秘密情報の残りが、伏せられなくなる
+    output: createRedactor()(r.tail).slice(-OUTPUT_CHARS),
   };
 }
 

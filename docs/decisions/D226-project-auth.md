@@ -1,0 +1,25 @@
+# D226: GitHub と Claude の認証情報は、プロジェクトの設定で上書きできる
+
+## 決定
+- 設定の `auth` に、値の入った**環境変数の名前**を書く。値は書かない。指定の無い項目は、共通の値を使う
+- 指定した環境変数が無いか空なら止める。共通の値には戻さない
+- 子プロセスには、プロジェクトの値をいつもの名前で渡し、`auth` に書かれた名前の変数は取り除く。契約と sandbox は変えない
+- `githubTokenEnv` を指定したプロジェクトには、`GH_TOKEN`、`GH_ENTERPRISE_TOKEN`、`GITHUB_ENTERPRISE_TOKEN` も渡さない
+- rate limit の待ちは、同じトークンのプロジェクトの間だけで共有する。D206 の「トークンは全体で 1 つ」を改める
+
+## 理由
+- 組織やリポジトリごとに権限を絞ったトークンを使い分け、案件ごとに Claude の契約や課金先を分けたい
+- 共通の値に戻すと、意図しない権限や課金先で動いても気づけない
+- `gh` は `GH_TOKEN` を `GITHUB_TOKEN` より優先するので、残すと専用のトークンを指定しても別の認証で動く
+
+## 選ばなかった案
+- **設定に値を書く**: 認証情報がファイルに残る
+- **認証情報を取得するコマンドや `.env` の指定**: 今回は扱わない
+
+## 残ること
+- `repo.apiBase` が違うプロジェクトは、まとめて動かせないまま
+- clone と push はホストの git の認証を使う。GHES で credential helper に `gh` を使う場合は、`GITHUB_TOKEN` が使われないことがある（未確認）
+
+## 関連
+- 実装: `packages/orchestrator/src/orchestrator/auth.ts`、`start.ts`、`check.ts`
+- 指示書: [docs/specs/issue-226.md](../specs/issue-226.md)

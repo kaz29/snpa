@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { CREDENTIAL_URL } from "@snpa/common";
 import { GitHubTracker } from "./adapters/github.js";
+import { authEntries, githubTokenName, missingAuthMessage, type AuthEntry } from "./orchestrator/auth.js";
 import type { Config } from "./orchestrator/config.js";
 import { GitOps } from "./orchestrator/git.js";
 import { RunsRootError, checkOwner, runningNote } from "./orchestrator/runs-root.js";
@@ -22,6 +23,10 @@ export interface Check {
 export interface CheckOptions {
   config: Config;
   token: string | undefined;
+  /** このプロジェクトの子プロセスに渡す環境変数（projectEnv）。省略すれば process.env */
+  env?: NodeJS.ProcessEnv;
+  /** auth に指定したのに、環境変数が無いか空のもの */
+  missing?: AuthEntry[];
   fetch?: typeof fetch;
 }
 
@@ -32,13 +37,24 @@ const warn = (name: string, detail: string): Check => ({ level: "warn", name, de
 const ng = (name: string, detail: string): Check => ({ level: "ng", name, detail });
 
 /** 設定の値が実際に使えるかを点検する。GitHub とリモートのリポジトリは変更しない。 */
-export async function diagnose({ config, token, fetch: f = fetch }: CheckOptions): Promise<Check[]> {
-  const groups = await Promise.all([checkGitHub(config, token, f), checkRemote(config), checkRunsRootAndSandbox(config), checkProposer(config)]);
-  return groups.flat();
+export async function diagnose({ config, token, env = process.env, missing = [], fetch: f = fetch }: CheckOptions): Promise<Check[]> {
+  const auth = missing.map((e) => ng("認証情報", missingAuthMessage(e)));
+  // 専用のトークンが無ければ、GitHub は確かめられない（理由は「認証情報」の NG が示す）
+  const noToken = missing.some((e) => e.field === "githubTokenEnv");
+  // 渡せた値だけを、doctor の出力に書き添える
+  const passed = authEntries(config.auth).filter((e) => !missing.some((m) => m.field === e.field));
+  const groups = await Promise.all([
+    noToken ? [] : checkGitHub(config, token, f),
+    checkRemote(config, env),
+    checkRunsRootAndSandbox(config, env, passed),
+    checkProposer(config, env),
+  ]);
+  return [...auth, ...groups.flat()];
 }
 
-async function checkGitHub({ repo, labels }: Config, token: string | undefined, f: typeof fetch): Promise<Check[]> {
+async function checkGitHub({ repo, labels, auth }: Config, token: string | undefined, f: typeof fetch): Promise<Check[]> {
   const [issues, body, label, pulls] = ["GitHub の issue", "issue の本文", "ラベル", "GitHub の PR"];
+  const tokenName = githubTokenName(auth);
   if (!token) return [ng(issues, "環境変数 GITHUB_TOKEN が未設定です。gh を使っているなら、export GITHUB_TOKEN=$(gh auth token) で設定できます")];
   const tracker = new GitHubTracker({
     owner: repo.owner, repo: repo.name, token, apiBase: repo.apiBase,
@@ -47,19 +63,19 @@ async function checkGitHub({ repo, labels }: Config, token: string | undefined, 
   try {
     await tracker.listByLabel(labels.ready);
   } catch (e) {
-    return [ng(issues, `読めません。GITHUB_TOKEN が有効で、このリポジトリの Issues の権限があるか、repo.owner / repo.name / repo.apiBase が正しいかを確かめてください: ${reason(e)}`)];
+    return [ng(issues, `読めません。${tokenName} が有効で、このリポジトリの Issues の権限があるか、repo.owner / repo.name / repo.apiBase が正しいかを確かめてください: ${reason(e)}`)];
   }
   const readable = ok(issues, `${repo.owner}/${repo.name} を読めます（書き込みの権限は確かめていません）`);
   const [bodyCheck, labelChecks, pullCheck] = await Promise.all([
     tracker.readGraphql().then(
       () => ok(body, "GraphQL で読めます"),
-      (e) => warn(body, `GraphQL で読めないので、\`spec:\` の行が無い issue（本文を指示書にするもの）には着手できません。repo.apiBase と、GITHUB_TOKEN の権限を確かめてください: ${reason(e)}`),
+      (e) => warn(body, `GraphQL で読めないので、\`spec:\` の行が無い issue（本文を指示書にするもの）には着手できません。repo.apiBase と、${tokenName} の権限を確かめてください: ${reason(e)}`),
     ),
     tracker.listLabels().then((l) => checkLabels(l, labels, repo), (e) => [ng(label, `一覧を取得できません: ${reason(e)}`)]),
     // 足りないと、Claude が実装を終えた後の PR の作成で失敗する
     tracker.readForPullRequest(repo.baseBranch).then(
       () => ok(pulls, "ブランチと PR を読めます（書き込みの権限は確かめていません）"),
-      (e) => ng(pulls, `ブランチか PR を読めないので、PR を作れません。repo.baseBranch と、GITHUB_TOKEN に Contents の読み取りと Pull requests の書き込みの権限があるかを確かめてください: ${reason(e)}`),
+      (e) => ng(pulls, `ブランチか PR を読めないので、PR を作れません。repo.baseBranch と、${tokenName} に Contents の読み取りと Pull requests の書き込みの権限があるかを確かめてください: ${reason(e)}`),
     ),
   ]);
   return [readable, bodyCheck, ...labelChecks, pullCheck];
@@ -84,13 +100,13 @@ function checkLabels(existing: string[], labels: Config["labels"], repo: Config[
 
 const quote = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
 
-async function checkRemote({ repo, git: ident, runsRoot }: Config): Promise<Check[]> {
+async function checkRemote({ repo, git: ident, runsRoot, auth }: Config, env: NodeJS.ProcessEnv): Promise<Check[]> {
   const [read, push] = ["cloneUrl", "push"];
   if (CREDENTIAL_URL.test(repo.cloneUrl)) {
     // URL は表示しない。git を動かすとエラーに出るので、この先も確かめない
     return [ng(read, "認証情報が埋め込まれています。clone はコンテナから読めるので、sandbox が CREDENTIAL_IN_CLONE で止まります。URL から外し、git の credential helper（gh auth setup-git など）か SSH を使ってください")];
   }
-  const git = new GitOps(ident);
+  const git = new GitOps(ident, { env });
   // run の clone と同じ認証が選ばれるよう、runsRoot の下の一時リポジトリで点検する
   let gitDir: string;
   let base: string | undefined;
@@ -103,14 +119,14 @@ async function checkRemote({ repo, git: ident, runsRoot }: Config): Promise<Chec
     gitDir = mkdtempSync(join(tmpdir(), "snpa-check-"));
   }
   try {
-    const checks = await checkRepository(git, gitDir, repo);
+    const checks = await checkRepository(git, gitDir, repo, githubTokenName(auth));
     return base === undefined || base === runsRoot ? checks : unsettled(checks, base, runsRoot);
   } finally {
     rmSync(gitDir, { recursive: true, force: true });
   }
 }
 
-async function checkRepository(git: GitOps, gitDir: string, repo: Config["repo"]): Promise<Check[]> {
+async function checkRepository(git: GitOps, gitDir: string, repo: Config["repo"], tokenName: string): Promise<Check[]> {
   const [read, push] = ["cloneUrl", "push"];
   try {
     await git.initProbe(gitDir);
@@ -123,14 +139,14 @@ async function checkRepository(git: GitOps, gitDir: string, repo: Config["repo"]
       return [ng(read, `ブランチ ${repo.baseBranch} がありません。repo.baseBranch を確かめてください: ${repo.cloneUrl}`)];
     }
   } catch (e) {
-    return [ng(read, `読めません。repo.cloneUrl と、このマシンの git の認証（GITHUB_TOKEN は使いません）を確かめてください: ${reason(e)}`)];
+    return [ng(read, `読めません。repo.cloneUrl と、このマシンの git の認証（${tokenName} は使いません）を確かめてください: ${reason(e)}`)];
   }
   const readable = ok(read, `${repo.cloneUrl}（${repo.baseBranch}）`);
   try {
     await git.tryPush(gitDir, repo.cloneUrl);
     return [readable, ok(push, "できます（--dry-run で確認。ブランチの保護などの規則は確かめていません）")];
   } catch (e) {
-    return [readable, ng(push, `できません。このマシンの git の認証（GITHUB_TOKEN は使いません）に、書き込みの権限があるか確かめてください: ${reason(e)}`)];
+    return [readable, ng(push, `できません。このマシンの git の認証（${tokenName} は使いません）に、書き込みの権限があるか確かめてください: ${reason(e)}`)];
   }
 }
 
@@ -152,7 +168,7 @@ function makeTempUnder(runsRoot: string): { base: string; dir: string } {
 }
 
 /** sandbox CLI は、起動した場所とは別の場所（run の clone）で動く。相対パスを見つけられるよう、runsRoot に作った一時ディレクトリで動かす。 */
-async function checkRunsRootAndSandbox(config: Config): Promise<Check[]> {
+async function checkRunsRootAndSandbox(config: Config, env: NodeJS.ProcessEnv, passed: AuthEntry[]): Promise<Check[]> {
   const { runsRoot } = config;
   const name = "runsRoot";
   let dir: string | undefined;
@@ -177,30 +193,34 @@ async function checkRunsRootAndSandbox(config: Config): Promise<Check[]> {
   const running = note === null ? [] : [warn(name, note)];
   const cwd = dir ?? mkdtempSync(join(tmpdir(), "snpa-check-"));
   try {
-    return [root, ...running, await checkSandbox(config, cwd)];
+    return [root, ...running, await checkSandbox(config, cwd, env, passed)];
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
 }
 
-async function checkSandbox({ sandbox, defaultStack, git }: Config, cwd: string): Promise<Check> {
+async function checkSandbox({ sandbox, defaultStack, git }: Config, cwd: string, env: NodeJS.ProcessEnv, passed: AuthEntry[]): Promise<Check> {
   const name = "sandbox.cli";
   const args = ["doctor", ...(defaultStack === undefined ? [] : ["--stack", defaultStack])];
   // run と同じ環境変数で動かす
   const ident = { GIT_AUTHOR_NAME: git.userName, GIT_AUTHOR_EMAIL: git.userEmail, GIT_COMMITTER_NAME: git.userName, GIT_COMMITTER_EMAIL: git.userEmail };
-  const r = await exec([...sandbox.cli, ...args], { cwd, env: { ...process.env, ...ident } });
+  const r = await exec([...sandbox.cli, ...args], { cwd, env: { ...env, ...ident } });
   if (r.ok) {
     const notes = r.stdout.split("\n").filter((l) => l.startsWith("注意"));
     return notes.length > 0 ? warn(name, `doctor は通りましたが、注意があります\n${notes.join("\n")}`) : ok(name, "doctor が通りました");
   }
-  if (r.stdout.trim()) return ng(name, `doctor が通りません\n${r.stdout.trim()}`);
+  if (r.stdout.trim()) {
+    // doctor は、子プロセス内の名前で表示する
+    const names = passed.map((e) => `\n${e.target} には ${e.variable} の値を渡しています`).join("");
+    return ng(name, `doctor が通りません\n${r.stdout.trim()}${names}`);
+  }
   return ng(name, `doctor を実行できません。clone の中で動かすので、パスは絶対パスで書いてください: ${r.message}`);
 }
 
-async function checkProposer({ proposer }: Config): Promise<Check> {
+async function checkProposer({ proposer }: Config, env: NodeJS.ProcessEnv): Promise<Check> {
   const name = "proposer.command";
   if (!proposer) return ng(name, '未設定です。回答案を作るコマンドを指定してください（例: "command": ["snpa", "propose", "claude"]）');
-  const r = await exec([...proposer.command, "--check"]);
+  const r = await exec([...proposer.command, "--check"], { env });
   return r.ok
     ? ok(name, `起動できます（AI の認証は確かめていません）${r.stdout.trim() ? `: ${r.stdout.trim().split("\n")[0]}` : ""}`)
     : ng(name, `--check を付けて実行すると失敗します。コマンドの場所と、使う AI の CLI が入っているかを確かめてください（自作のコマンドは --check に対応させてください）: ${r.message}`);

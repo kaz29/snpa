@@ -5,7 +5,7 @@
 - 引数なしの `snpa start` は変えない
 - 設定の誤りは、まとめて示して 1 つも起動しない。動作中の失敗は、プロジェクトごとに閉じる
 - 同時に動く run の合計は `--max-runs`（既定 3）。空き待ちは先着順
-- `GITHUB_TOKEN` は全体で 1 つ。rate limit の待ちも、全体で共有する
+- `GITHUB_TOKEN` と Claude の認証情報は共通。プロジェクトの設定で上書きでき、rate limit の待ちは同じトークンの間で共有する（[D226](D226-project-auth.md) で改めた）
 - `repo.apiBase` が違うプロジェクトは、まとめて動かさない。起動時の誤りにする
 
 ## 理由
@@ -22,7 +22,7 @@
 
 ## 残ること
 - 空いた枠は、待っているプロジェクトの次の tick まで空けておく。`pollIntervalMs` が長いと、その分は使われない
-- 動作中のプロジェクトの追加と削除、プロジェクトごとのトークンは無い
+- 動作中のプロジェクトの追加と削除は無い
 
 ## 関連
 - 実装: `packages/orchestrator/src/projects.ts`、`start.ts`、`orchestrator/slots.ts`

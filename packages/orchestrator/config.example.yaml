@@ -8,6 +8,10 @@ repo: # 対象のリポジトリ
 runsRoot: ./runs
 sandbox:
   stallTimeoutMs: 300000 # 出力が無い run を止めるまでの時間
+# このプロジェクトだけで使う認証情報。値ではなく、値の入った環境変数の名前を書く。書かなければ共通の GITHUB_TOKEN などを使う
+# auth:
+#   githubTokenEnv: GITHUB_TOKEN_ORDER_API
+#   anthropicApiKeyEnv: ANTHROPIC_API_KEY_ORDER_API # サブスクリプションなら claudeOauthTokenEnv（どちらか 1 つ）
 # 停止したときに、回答案を作るコマンド
 proposer:
   command: [snpa, propose, claude]

@@ -26,7 +26,7 @@ const KILL_GRACE_MS = 2_000;
 const MAX_OUTPUT = 16 * 1024 * 1024;
 
 /** パスワードなどを聞かれても答える人がいないので、待たずに失敗させる */
-const noPromptEnv = (): NodeJS.ProcessEnv => ({ ...process.env, GIT_TERMINAL_PROMPT: "0", SSH_ASKPASS: "false", SSH_ASKPASS_REQUIRE: "force" });
+const noPromptEnv = (base: NodeJS.ProcessEnv): NodeJS.ProcessEnv => ({ ...base, GIT_TERMINAL_PROMPT: "0", SSH_ASKPASS: "false", SSH_ASKPASS_REQUIRE: "force" });
 
 const seconds = (ms: number) => String(Math.round(ms / 100) / 10);
 
@@ -52,10 +52,10 @@ process.on("exit", () => {
  * 別のプロセスグループで動かし、時間切れなら git が起動した ssh や credential helper ごと止める。
  * 端末から切り離されるので、ssh が端末でパスフレーズを聞くこともない。
  */
-function runGit(args: string[], opts: { cwd?: string; timeoutMs: number; raw?: boolean }): Promise<string> {
+function runGit(args: string[], opts: { cwd?: string; timeoutMs: number; raw?: boolean; env?: NodeJS.ProcessEnv }): Promise<string> {
   const name = `git ${args.find((a) => /^[a-z][a-z-]*$/.test(a)) ?? ""}`.trim();
   return new Promise((resolve, reject) => {
-    const child = spawn("git", args, { cwd: opts.cwd, env: noPromptEnv(), stdio: ["ignore", "pipe", "pipe"], detached: true });
+    const child = spawn("git", args, { cwd: opts.cwd, env: noPromptEnv(opts.env ?? process.env), stdio: ["ignore", "pipe", "pipe"], detached: true });
     const { pid } = child;
     if (pid !== undefined) running.add(pid);
     let out = "";
@@ -98,8 +98,11 @@ function runGit(args: string[], opts: { cwd?: string; timeoutMs: number; raw?: b
 /** git CLI の薄いラッパ。作業ブランチの作成・同期・コミット・push だけを担う。 */
 export class GitOps {
   private readonly timeoutMs: number;
+  private readonly env?: NodeJS.ProcessEnv;
 
-  constructor(private readonly ident: { userName: string; userEmail: string }, opts: { timeoutMs?: number } = {}) {
+  /** env は、git（と credential helper）に渡す環境変数。省略すれば process.env */
+  constructor(private readonly ident: { userName: string; userEmail: string }, opts: { timeoutMs?: number; env?: NodeJS.ProcessEnv } = {}) {
+    this.env = opts.env;
     this.timeoutMs = opts.timeoutMs ?? GIT_TIMEOUT_MS;
   }
 
@@ -107,7 +110,7 @@ export class GitOps {
     return runGit(
       // パスは issue 本文から来る。`*` などを pathspec として展開させない
       ["--literal-pathspecs", ...SAFE_CONFIG, "-c", `user.name=${this.ident.userName}`, "-c", `user.email=${this.ident.userEmail}`, ...args],
-      { cwd, timeoutMs, raw },
+      { cwd, timeoutMs, raw, env: this.env },
     );
   }
 
@@ -157,7 +160,7 @@ export class GitOps {
       mkdirSync(dirname(opts.workdir), { recursive: true });
       const fresh = !existsSync(opts.workdir);
       try {
-        await runGit(["clone", "--", opts.cloneUrl, opts.workdir], { timeoutMs: this.timeoutMs });
+        await runGit(["clone", "--", opts.cloneUrl, opts.workdir], { timeoutMs: this.timeoutMs, env: this.env });
       } catch (e) {
         // 作りかけが残ると、次は clone を省いて、壊れた clone で進んでしまう
         if (fresh) rmSync(opts.workdir, { recursive: true, force: true });

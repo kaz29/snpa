@@ -76,7 +76,7 @@ flowchart LR
     A["order-api の Orchestrator<br/>tick のループ"]
     B["user-api の Orchestrator<br/>tick のループ"]
     S["全体の枠（--max-runs）"]
-    L["rate limit の待ち<br/>（全体で 1 つ）"]
+    L["rate limit の待ち<br/>（トークンごと）"]
   end
   A -- 予約 / 返却 --> S
   B -- 予約 / 返却 --> S
@@ -90,8 +90,9 @@ flowchart LR
 - `config.yaml` が無い・読めない・形が不正、プロジェクトがシンボリックリンク
 - `runsRoot` が相対パス（省略すれば `<プロジェクト>/runs`）
 - `proposer` が無い（`--check` では、点検の NG にする）
+- `auth` に指定した環境変数が無いか空（`--check` では、点検の NG にする）。共通の `GITHUB_TOKEN` は、`githubTokenEnv` の無いプロジェクトがあるときだけ要る
 - 同じリポジトリ（`apiBase` / `owner` / `name`。大文字と小文字、`apiBase` の末尾の `/` は区別しない）や、同じ `runsRoot`（シンボリックリンクは解決して比べる）のプロジェクトがある
-- `repo.apiBase` が違うプロジェクトがある（大文字と小文字、末尾の `/` は区別しない）。`GITHUB_TOKEN` は 1 つなので、混ざると無関係のホストにも送ってしまう。`--check` でも、要求を送る前に止める
+- `repo.apiBase` が違うプロジェクトがある（大文字と小文字、末尾の `/` は区別しない）。共通の `GITHUB_TOKEN` があるので、混ざると無関係のホストにも送ってしまう。`--check` でも、要求を送る前に止める
 
 重複は、設定の形が正しければ、ほかの誤り（相対パスの `runsRoot`、`proposer` が無い）があるプロジェクトも含めて調べる。相対パスの `runsRoot` は、指す場所が決まらないので比べない。
 
@@ -105,7 +106,7 @@ flowchart LR
 - その回の tick で予約を求めなかったプロジェクト（issue が無くなった、取得に失敗した、自分の `concurrency` に達したなど）は、列から抜ける
 - 枠は、待っているプロジェクトの次の tick まで、そのプロジェクトのために空けておく。`pollIntervalMs` が長いプロジェクトや、tick が長引いているプロジェクトがあると、その分の枠は空いたままになる
 
-**失敗の分離**。tick のループはプロジェクトごとに独立している。状態ラベルを変える権限が無いプロジェクトは、その sandbox を終わらせてループを止め、ほかは続ける。`snpa start` は最後に 1 で終わる。全部止まったら、その時点で終わる。rate limit の待ちだけは、全プロジェクトで共有する（トークンと `apiBase` が 1 つのため）。
+**失敗の分離**。tick のループはプロジェクトごとに独立している。状態ラベルを変える権限が無いプロジェクトは、その sandbox を終わらせてループを止め、ほかは続ける。`snpa start` は最後に 1 で終わる。全部止まったら、その時点で終わる。rate limit の待ちだけは、同じトークン（変数名ではなく値で比べる）のプロジェクトの間で共有する（`apiBase` は 1 つ）。
 
 ログは、プロジェクトの行に `project`（置き場のディレクトリ名）を足す。`--check` は、プロジェクトごとに見出しを付けて順に点検し、NG が 1 件でもあれば 1。
 
@@ -115,6 +116,22 @@ flowchart LR
 - 指定なしで読む `.snpa/config.yaml` が Git に追跡されていたら、読まずに終了コード 2 で終える。`.snpa` や設定が追跡されたシンボリックリンクやサブモジュールの場合、リンクの先が追跡されている場合、OS が同じ名前とみなす別の文字（macOS の `.ſnpa` など）で追跡されている場合も同じ（`src/default-config.ts`、[D201](decisions/D201-init-and-yaml-config.md)）。指定した場所の設定は、追跡されていても読む
 - `snpa init`（`src/init.ts`）は、`origin`、`git ls-remote --symref origin HEAD`、`git config` から設定を作る。`.snpa` 自体か `.snpa/runs` が追跡されていたら、`-f` があっても作らない（`runsRoot` の場所をリポジトリに決めさせない）。既定の場所に作るときは、上の条件で設定が追跡されている場合も作らない。使い方は [packages/cli/README.md](../packages/cli/README.md)
 - `snpa init --project` は、同じ値を `<置き場>/<名前>/config.yaml` に書き、`runsRoot` はその下の `runs` の絶対パスにする（[D207](decisions/D207-init-project.md)）。対象リポジトリの中には何も書かないので、`.snpa` の追跡は調べない。名前が空、`/` を含む、`.` で始まるとき、設定がすでにあるとき、プロジェクトのディレクトリがシンボリックリンクのとき、作る場所が対象リポジトリの中のときは作らない。対象リポジトリに `.snpa/config.yaml` があれば、作った後に、両方を同時に動かさないことと移し方を案内する
+
+### 認証情報（`auth`）
+設定の `auth` に、値の入った環境変数の名前を書くと、そのプロジェクトだけ別の認証情報を使う（`src/orchestrator/auth.ts`、[D226](decisions/D226-project-auth.md)）。使い方は [packages/cli/README.md](../packages/cli/README.md)。
+
+```mermaid
+flowchart LR
+  E["起動した環境<br/>GITHUB_TOKEN<br/>GITHUB_TOKEN_ORDER_API"] --> R{auth の指定}
+  R -- ある --> A["order-api<br/>GITHUB_TOKEN = 専用の値"]
+  R -- 無い --> B["user-api<br/>GITHUB_TOKEN = 共通の値"]
+```
+
+- プロジェクトごとの環境変数を `projectEnv` で作り、`GitHubTracker` のトークン、sandbox の `run` と `clean`、proposer、git、`--check` の点検に使う。`process.env` は書き換えない
+- 一緒に動かすプロジェクトの `auth` に書かれた名前の変数は取り除き、値は `GITHUB_TOKEN`、`CLAUDE_CODE_OAUTH_TOKEN`、`ANTHROPIC_API_KEY` の名前で渡す
+- `githubTokenEnv` を指定したプロジェクトには、`GH_TOKEN`、`GH_ENTERPRISE_TOKEN`、`GITHUB_ENTERPRISE_TOKEN` を渡さない
+- git の credential helper が `gh` だと、git の認証にも `GITHUB_TOKEN` が使われる。ただし GHES では `GITHUB_TOKEN` が git の認証に使われないことがある。その場合は、ホスト側で git の認証を設定しておく
+- `--check` で `doctor` が通らないときは、`doctor` の出力（子プロセス内の名前で表示する）に、どの変数の値を渡したかを書き添える
 
 ### GitHub のトークン（`GITHUB_TOKEN`）に必要な権限
 対象のリポジトリだけを選んだ fine-grained PAT なら、次の権限を付ける。オーケストレーターと sandbox（PR の作成）で同じトークンを使う。
@@ -145,7 +162,7 @@ flowchart LR
 ```bash
 GITHUB_TOKEN=... snpa start --check [-f <path> | <config>]
 ```
-起動せずに、設定の値が実際に使えるかを点検し、結果と直し方をまとめて表示する（`src/check.ts`）。NG が 1 つでもあれば 1、引数や設定の形が不正なら 2 で終わる。GitHub とリモートのリポジトリは変更しない。常駐させるときと同じユーザーと環境変数で実行する。
+起動せずに、設定の値が実際に使えるかを点検し、結果と直し方をまとめて表示する（`src/check.ts`）。NG が 1 つでもあれば 1、引数や設定の形が不正なら 2 で終わる。GitHub とリモートのリポジトリは変更しない。常駐させるときと同じユーザーと環境変数で実行する。`auth` を指定したプロジェクトは、その認証情報で点検し、表の `GITHUB_TOKEN` は `githubTokenEnv` の変数に読み替える。指定した環境変数が無いか空なら、「認証情報」を NG にする（`githubTokenEnv` が無いときは、GitHub の項目を確かめない）。
 
 | 項目 | 確かめること | NG にしないもの・確かめないこと |
 |---|---|---|
@@ -499,6 +516,7 @@ flowchart TD
 | `sandbox.cleanIntervalMs` | 600000 | 片付けと、保持期間が過ぎた run を調べる間隔 |
 | `sandbox.stallTimeoutMs` / `killGraceMs` / `monitorIntervalMs` | 300000 / 10000 / 1000 | |
 | `proposer.command` / `timeoutMs` | （main では必須）/ 300000 | stdin JSON → stdout JSON 配列。同梱のものは `["snpa", "propose", "claude"]` と `["snpa", "propose", "copilot"]`。先頭の `snpa` は `sandbox.cli` と同じ扱い（下記「差し替え可能なポート」） |
+| `auth.githubTokenEnv` / `claudeOauthTokenEnv` / `anthropicApiKeyEnv` | なし | このプロジェクトで使う認証情報の入った環境変数の名前。Claude の 2 つは片方だけ（「認証情報」） |
 | `labels.*` | `ai:ready` 等 | |
 | `concurrency` | 3 | 同時実行数。`--all` では、`--max-runs` の合計の上限も効く |
 | `pollIntervalMs` | 30000 | |

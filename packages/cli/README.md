@@ -107,14 +107,53 @@ issue の本文に指示を書き、`ai:ready` ラベルを付けると着手す
 リポジトリにある指示書を使うなら、本文に `spec: <指示書のパス>` の行を書く。
 
 ### 複数のリポジトリを動かす
-1 つの `snpa start` が扱うのは 1 つのリポジトリ。複数のリポジトリは、リポジトリごとに設定ファイルと `runsRoot` を分けて、1 つずつ起動する。
+1 つの設定が扱うのは 1 つのリポジトリ。複数のリポジトリは、プロジェクトごとの設定を置き場に並べて、1 つのプロセスでまとめて動かせる。
+
+```
+~/.snpa/projects/
+  order-api/
+    config.yaml      # snpa start の設定と同じ形
+    runs/            # clone と記録（snpa が作る）
+  user-api/
+    config.yaml
+```
+
+```bash
+snpa start --all --check         # 全部を点検する
+snpa start --all --max-runs 4    # 全部を常駐させる
+```
+
+`config.yaml` は `snpa init` で作ったものを写して、`runsRoot` の行を消すと使える。置くのは設定と `runs/` だけで、作業用の clone は置かない。
+
+- 置き場は `--projects-dir <dir>` で変えられる。`.` で始まる名前は無視する
+- `runsRoot` は省略でき、`<プロジェクト>/runs` になる。書くなら絶対パスで書く
+- 設定に誤りがあれば、すべてまとめて示して、1 つも起動しない。`config.yaml` が無いディレクトリ、シンボリックリンクのプロジェクト、同じリポジトリや `runsRoot` の重複も誤り
+- 同時に動く run の合計は `--max-runs`（既定 3）まで。各設定の `concurrency` も効く。空いた枠は、待ち始めたプロジェクトから順に使う
+- 1 つのプロジェクトの失敗では、ほかは止まらない。ラベルを変える権限が無いプロジェクトは、それだけを止めて、`snpa start` は最後に 1 で終わる
+- `GITHUB_TOKEN` は全体で 1 つ。すべてのリポジトリに権限を付ける
+- `repo.apiBase` が違うプロジェクトは、まとめて動かせない（トークンを別のホストに送らないため）。github.com と GitHub Enterprise Server を併用するなら、置き場を分け、それぞれの `GITHUB_TOKEN` で `snpa start --all --projects-dir <dir>` を起動する
+- プロジェクトの追加や削除、設定の変更は、起動し直すと反映する
+- 回答と集計は、プロジェクトの `runs` を指定する（例: `snpa reply ~/.snpa/projects/order-api/runs`）
+
+#### GitHub の API の要求数の目安
+偽の GitHub で数えた、確認 1 回（`pollIntervalMs`、既定 30 秒）あたりの、リポジトリ 1 つの要求数。
+
+| 状態 | 要求 | 既定の間隔で 1 時間あたり |
+|---|---|---|
+| 着手できる issue が無い | 1 件 | 約 120 件 |
+| 枠の空きを待っている | 2 件 | 約 240 件 |
+| 依存の issue が閉じるのを待っている | 約 3 件（待っている issue が 1 件のとき） | 約 360 件 |
+
+このほか、issue が開いたままの完了した run は、10 分（`sandbox.cleanIntervalMs`）ごとに 1 件ずつ確かめる。実行中の run や、本文を指示書にする issue の GraphQL の要求も加わる。
+
+GitHub の上限はトークンの持ち主ごとで、REST は通常 1 時間に 5,000 件（`gh` などほかの利用と合わせた数）。既定の間隔なら、20 リポジトリで何も無いときに約 2,400 件になる。これより多いときは、各設定の `pollIntervalMs` を長くする（リポジトリの数 × 2 秒以上が目安）。上限に達すると、全プロジェクトが、戻る時刻まで要求を止める。
+
+設定を指定して、リポジトリごとに `snpa start` を 1 つずつ動かすこともできる。このときは `runsRoot` を分ける。合計の上限は無い。
 
 ```bash
 snpa start -f config-app.yaml    # runsRoot: ./runs-app
 snpa start -f config-web.yaml    # runsRoot: ./runs-web（別の端末で）
 ```
-
-同時に動く run の上限 `concurrency` は、それぞれの `snpa start` の上限で、合計の上限は無い。
 
 `runsRoot` の取り違えは、起動時に止める。
 
@@ -163,7 +202,7 @@ snpa watch ./runs --since 2026-01-01T00:00:00Z   # この時刻より後に済�
 ```
 
 ### herdr で回答待ちに気づく
-`snpa start` を [herdr](https://herdr.dev/) のペインの中で動かすと、回答待ち（`blocked`）、実行中（`working`）、何も無い（`idle`）を herdr に伝える。件数と runId も添える。設定は要らない。
+`snpa start` を [herdr](https://herdr.dev/) のペインの中で動かすと、回答待ち（`blocked`）、実行中（`working`）、何も無い（`idle`）を herdr に伝える。件数と runId も添える。`--all` では、全プロジェクトを合わせた 1 つの状態にして、`order-api/issue-12` のように出す。設定は要らない。
 
 ### 実行中の run を 1 件だけ止める
 issue から `ai:running` を外すか、`ai:needs-human` を付ける。1 分ほどで止まり、`resume` で続けられる。やめるなら issue を閉じる。

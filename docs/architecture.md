@@ -46,6 +46,8 @@ flowchart LR
 | sandbox CLI | `packages/sandbox` | 1 issue 分の開発フロー実行（コンテナ内 Claude）、push・PR 作成 | 実装済み（[cli-spec.md](cli-spec.md)） |
 | proposer | `packages/orchestrator/src/proposer/`（外部コマンド） | ブロッカーへの回答案生成（`claude -p` か Copilot CLI） | 実装済み |
 
+orchestrator は、1 つのリポジトリを扱う単位（`Orchestrator`）を、設定ごとに 1 つ作る。`snpa start --all` は、`~/.snpa/projects` のプロジェクトをまとめて 1 つのプロセスで動かし、同時に動く sandbox の合計を抑える（[orchestrator.md](orchestrator.md)「複数のプロジェクト」）。
+
 ## 境界（疎結合の原則）
 オーケストレーターと sandbox は **CLI 境界のみ**で繋がる。互いのコードを import しない。共有するのは `@snpa/common` の契約だけ。
 
@@ -82,6 +84,8 @@ DB は持たない。現在の実装では、状態は次の 2 か所だけに�
       sandbox.pid              # 実行中の sandbox の PID（オーケストレーターが書き、終われば消す）
 ```
 
+`snpa start --all` では、`~/.snpa/projects/<プロジェクト>/` に `config.yaml` を置き、`runsRoot` を省略すれば、上の形が `<プロジェクト>/runs/` にできる。
+
 ## Git の流れ
 1. オーケストレーターが issue 着手時に `work/` へ clone し、`ai/issue-<N>` を base から作って push する（既にリモートにあれば再利用）。
 2. sandbox はその HEAD からコミットを積む（ブランチは切らない）。
@@ -104,6 +108,7 @@ packages/
     fixtures/                契約のサンプル（テストで検証）
   orchestrator/
     src/start.ts             `snpa start`（設定の読み込み・ポーリングループ・シグナル処理）
+    src/projects.ts          `snpa start --all` のプロジェクトの一覧、読み込み、検証
     src/reply.ts             `snpa reply`（停止の表示と回答の書き込み）
     src/report.ts            `snpa report`（run の記録の集計）
     src/watch.ts             `snpa watch`（run の記録を見張り、停止や完了を 1 行ずつ出す。読むだけ）

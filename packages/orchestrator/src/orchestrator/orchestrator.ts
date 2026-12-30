@@ -23,6 +23,7 @@ import {
   type StopKind,
 } from "@snpa/common";
 import type { Config } from "./config.js";
+import type { SlotQueue } from "./slots.js";
 import { OrchestratorEvents } from "./events.js";
 import { GitTimeoutError, type GitOps } from "./git.js";
 import { TrackerPermissionError, type Issue, type Logger, type Proposer, type Tracker } from "./ports.js";
@@ -54,6 +55,8 @@ export interface Deps {
   now?: () => Date;
   /** 状態ラベルを変える権限が無いと分かったときに 1 回だけ呼ぶ。呼び出し側は shutdown して終える */
   onPermissionDenied?: () => void;
+  /** `--all` の全体の枠。省略すれば、config.concurrency だけが上限 */
+  slots?: SlotQueue;
 }
 
 const runIdFor = (issue: Pick<Issue, "number">) => `issue-${issue.number}`;
@@ -200,6 +203,8 @@ export class Orchestrator {
   private readonly log: Logger;
   private readonly now: () => Date;
   private actions = 0;
+  /** この tick で全体の枠を取れなかった。同じ tick の後の処理が、先に待っている run を追い越さないようにする */
+  private noSlot = false;
 
   constructor(private readonly d: Deps) {
     this.cfg = d.config;
@@ -320,6 +325,17 @@ export class Orchestrator {
   /** 1回分のポーリング。何か処理したら件数を返す（0 なら静か）。 */
   async tick(): Promise<number> {
     this.actions = 0;
+    this.noSlot = false;
+    try {
+      await this.runSteps();
+    } finally {
+      // この tick で起動したいものが無ければ（取得に失敗した場合も含む）、待ちを残さない。残すと、ほかのプロジェクトが枠を使えない
+      if (!this.noSlot) this.d.slots?.withdraw();
+    }
+    return this.actions;
+  }
+
+  private async runSteps(): Promise<void> {
     for (const runId of [...this.orphans]) if (!this.orphanAlive(runId)) this.orphans.delete(runId);
     for (const step of [
       this.flushLabels,
@@ -337,7 +353,14 @@ export class Orchestrator {
       if (this.denied) break;
       await step.call(this);
     }
-    return this.actions;
+  }
+
+  /** 全体の枠を予約し、返す関数を返す。空きが無ければ null。予約は起動の準備（await）の前に行う */
+  private reserveSlot(): (() => void) | null {
+    if (!this.d.slots) return () => {};
+    const release = this.noSlot ? null : this.d.slots.reserve();
+    if (!release) this.noSlot = true;
+    return release;
   }
 
   /**
@@ -436,6 +459,7 @@ export class Orchestrator {
   /** 子プロセスを止め、すべて終わるまで待つ（再起動時は recover で再開される）。以後の tick は sandbox を起動しない。 */
   async shutdown(): Promise<void> {
     this.stopping = true;
+    this.d.slots?.withdraw();
     const handles = [...this.running.values()].map((r) => r.handle);
     for (const h of handles) h.cancel();
     await Promise.all(handles.map((h) => h.done));
@@ -445,7 +469,7 @@ export class Orchestrator {
 
   private async dispatchReady(): Promise<void> {
     const L = this.cfg.labels;
-    if (this.stopping || this.running.size >= this.cfg.concurrency) return;
+    if (this.stopping || this.noSlot || this.running.size >= this.cfg.concurrency) return;
     const ready = await this.d.tracker.listByLabel(L.ready);
     const readyRuns = new Set(ready.map(runIdFor));
     for (const runId of this.prepareRetries.keys()) if (!readyRuns.has(runId)) this.prepareRetries.delete(runId); // 人が ready を外した
@@ -514,49 +538,55 @@ export class Orchestrator {
 
       const loaded = await this.loadStateOrStop(issue, runId);
       if (!loaded) continue;
-      const existing = loaded.state;
-      let state: RunStateFile;
+      const release = this.reserveSlot();
+      if (!release) break;
       try {
-        const branch = branchFor(issue);
-        const baseSha = await this.d.git.prepareWorkspace({
-          cloneUrl: this.cfg.repo.cloneUrl,
-          workdir: workDir(this.cfg.runsRoot, runId),
-          baseBranch: this.cfg.repo.baseBranch,
-          branch,
-        });
-        if (existing) await this.d.git.syncBranch(workDir(this.cfg.runsRoot, runId), branch);
-        if (issueSpec !== undefined) await this.commitIssueSpec(issue.number, branch, issueSpec, existing?.issueSpec);
-        state = existing
-          ? { ...existing, issueTitle: issue.title, specPath, stack, retries: 0, round: 0, instructions: undefined } // 人が再度 ready にした = 仕切り直し
-          : RunStateFile.parse({
-              runId, issueId: issue.id, issueNumber: issue.number, issueTitle: issue.title, branch, baseSha, specPath, stack, status: "running",
-            });
-        if (issueSpec !== undefined) state.issueSpec = issueSpec;
-        const last = readStops(this.dir(runId)).at(-1);
-        if (last && !last.closed) state.lastClosed = { stopId: last.stopId, reason: "restarted" };
-        this.prepareRun(state, issue, "restart");
-        saveState(this.cfg.runsRoot, state);
-        if (!existing) this.emit(runId, { type: "branch_created", branch, baseSha });
-      } catch (e) {
-        const error = (e as Error).message;
-        if (e instanceof CannotStartError) {
-          await cannotStart(`着手できません。${error}`);
+        const existing = loaded.state;
+        let state: RunStateFile;
+        try {
+          const branch = branchFor(issue);
+          const baseSha = await this.d.git.prepareWorkspace({
+            cloneUrl: this.cfg.repo.cloneUrl,
+            workdir: workDir(this.cfg.runsRoot, runId),
+            baseBranch: this.cfg.repo.baseBranch,
+            branch,
+          });
+          if (existing) await this.d.git.syncBranch(workDir(this.cfg.runsRoot, runId), branch);
+          if (issueSpec !== undefined) await this.commitIssueSpec(issue.number, branch, issueSpec, existing?.issueSpec);
+          state = existing
+            ? { ...existing, issueTitle: issue.title, specPath, stack, retries: 0, round: 0, instructions: undefined } // 人が再度 ready にした = 仕切り直し
+            : RunStateFile.parse({
+                runId, issueId: issue.id, issueNumber: issue.number, issueTitle: issue.title, branch, baseSha, specPath, stack, status: "running",
+              });
+          if (issueSpec !== undefined) state.issueSpec = issueSpec;
+          const last = readStops(this.dir(runId)).at(-1);
+          if (last && !last.closed) state.lastClosed = { stopId: last.stopId, reason: "restarted" };
+          this.prepareRun(state, issue, "restart");
+          saveState(this.cfg.runsRoot, state);
+          if (!existing) this.emit(runId, { type: "branch_created", branch, baseSha });
+        } catch (e) {
+          const error = (e as Error).message;
+          if (e instanceof CannotStartError) {
+            await cannotStart(`着手できません。${error}`);
+            continue;
+          }
+          const failures = (this.prepareRetries.get(runId)?.failures ?? 0) + 1;
+          // 通信の一時的な失敗なら、ready のまま後で試す。時間切れは、待つ間ほかの run の処理も止まるので、繰り返さない
+          if (failures <= this.cfg.maxRetries && !(e instanceof GitTimeoutError)) {
+            const wait = this.cfg.retryBackoffMs * 2 ** (failures - 1);
+            this.prepareRetries.set(runId, { failures, at: this.now().getTime() + wait });
+            this.log("error", "failed to prepare workspace; will try again", { runId, failures, wait, error });
+            continue;
+          }
+          await cannotStart(`ワークスペースの準備に失敗しました${failures > 1 ? `（${failures} 回試しました）` : ""}: ${error}`);
           continue;
         }
-        const failures = (this.prepareRetries.get(runId)?.failures ?? 0) + 1;
-        // 通信の一時的な失敗なら、ready のまま後で試す。時間切れは、待つ間ほかの run の処理も止まるので、繰り返さない
-        if (failures <= this.cfg.maxRetries && !(e instanceof GitTimeoutError)) {
-          const wait = this.cfg.retryBackoffMs * 2 ** (failures - 1);
-          this.prepareRetries.set(runId, { failures, at: this.now().getTime() + wait });
-          this.log("error", "failed to prepare workspace; will try again", { runId, failures, wait, error });
-          continue;
-        }
-        await cannotStart(`ワークスペースの準備に失敗しました${failures > 1 ? `（${failures} 回試しました）` : ""}: ${error}`);
-        continue;
+        this.prepareRetries.delete(runId);
+        this.settleClosed(state);
+        await this.launch(issue, state, existing ? "resume" : "new", release);
+      } finally {
+        if (!this.running.has(runId)) release(); // 起動しなかった
       }
-      this.prepareRetries.delete(runId);
-      this.settleClosed(state);
-      await this.launch(issue, state, existing ? "resume" : "new");
     }
   }
 
@@ -627,7 +657,7 @@ export class Orchestrator {
   }
 
   /** 保存済みの state で sandbox を起動する。ラベルの更新に失敗しても起動し、ラベルは次の tick でやり直す。例外は投げない。 */
-  private async launch(issue: Issue, state: RunStateFile, mode: "new" | "resume"): Promise<void> {
+  private async launch(issue: Issue, state: RunStateFile, mode: "new" | "resume", release: () => void): Promise<void> {
     const { runId } = state;
     if (this.stopping) return; // state は running で保存済み。次の起動で recover が再開する
     this.actions++;
@@ -663,7 +693,11 @@ export class Orchestrator {
     }
     this.running.set(runId, { handle, issue });
     this.retryQueue.delete(runId);
-    void handle.done.then((exit) => this.finished.push(exit));
+    // 枠は sandbox が終わった時点で返す。結果の扱いをやり直している間も、ほかのプロジェクトを止めない
+    void handle.done.then((exit) => {
+      release();
+      this.finished.push(exit);
+    });
     this.log("info", "run started", { runId, mode });
   }
 
@@ -870,17 +904,21 @@ export class Orchestrator {
     for (const [runId, at] of [...this.retryQueue]) {
       if (this.denied || this.running.size >= this.cfg.concurrency) return;
       if (at > this.now().getTime() || this.orphans.has(runId)) continue;
+      const release = this.reserveSlot();
+      if (!release) return;
       // 1 件の失敗で他の run を止めない。キューから外すのは、起動・終了・停止のいずれかが済んでから
       try {
-        await this.startRetry(runId);
+        await this.startRetry(runId, release);
       } catch (e) {
         this.retryQueue.set(runId, this.now().getTime() + this.cfg.retryBackoffMs);
         this.log("error", "retry could not be processed; will try again", { runId, error: (e as Error).message });
+      } finally {
+        if (!this.running.has(runId)) release();
       }
     }
   }
 
-  private async startRetry(runId: string): Promise<void> {
+  private async startRetry(runId: string, release: () => void): Promise<void> {
     // キューに積むのは issue-<N> の run だけなので、issue は runId から分かる
     const loaded = await this.loadStateOrStop({ id: issueIdFrom(runId) ?? runId }, runId);
     if (!loaded) return;
@@ -905,7 +943,7 @@ export class Orchestrator {
       await this.startFailed({ id: state.issueId }, state, e as Error);
       return;
     }
-    await this.launch(issue, state, "resume");
+    await this.launch(issue, state, "resume", release);
   }
 
   /** 起動の失敗も 1 回の再試行として数える。上限に達していれば停止にする。 */
@@ -1188,6 +1226,24 @@ export class Orchestrator {
     if (this.running.size >= this.cfg.concurrency) return; // 空きが出るまで未処理のまま残す
     const retry = this.replyRetries.get(runId);
     if (retry?.replyId === replyId && retry.at > this.now().getTime()) return;
+    const release = this.reserveSlot();
+    if (!release) return; // 上と同じく、未処理のまま残す
+    try {
+      await this.resumeWithReply(accepted, state, displaced, retry, release);
+    } finally {
+      if (!this.running.has(runId)) release();
+    }
+  }
+
+  private async resumeWithReply(
+    accepted: AcceptableReply,
+    state: RunStateFile,
+    displaced: RejectedReply | null,
+    retry: { replyId: string; failures: number } | undefined,
+    release: () => void,
+  ): Promise<void> {
+    const { replyId, reply, stop } = accepted;
+    const { runId } = state;
 
     const blocked = stop.kind === "blocked";
     const wd = workDir(this.cfg.runsRoot, runId);
@@ -1235,7 +1291,7 @@ export class Orchestrator {
     if (this.settleClosed(next) && displaced) this.rejectReply(runId, displaced);
     this.emit(runId, { type: "reply_accepted", replyId, stopId: stop.stopId, action: "resume", repliedBy: reply.repliedBy });
     this.emit(runId, { type: "resumed", fromSha: specCommit });
-    await this.launch(issue, next, "resume");
+    await this.launch(issue, next, "resume", release);
   }
 
   /**
@@ -1371,9 +1427,11 @@ export class Orchestrator {
     this.denied = true;
     this.stopping = true; // ラベルを付けられないまま sandbox を起動しない
     const { owner, name } = this.cfg.repo;
+    // 枠を渡されるのは `--all` のときだけ。止まるのは、このプロジェクトだけ
+    const [action, command] = this.d.slots ? ["このプロジェクトを止めます", "snpa start --all"] : ["終了します", "snpa start"];
     this.log(
       "error",
-      `状態ラベルを変える権限がないため、終了します。トークンに Issues: Read and write の権限があるか、トークンの対象にリポジトリ ${owner}/${name} が入っているかを確かめ、直した後に snpa start を起動し直してください。`,
+      `状態ラベルを変える権限がないため、${action}。トークンに Issues: Read and write の権限があるか、トークンの対象にリポジトリ ${owner}/${name} が入っているかを確かめ、直した後に ${command} を起動し直してください。`,
       { issueId, error: e.message },
     );
     this.d.onPermissionDenied?.();

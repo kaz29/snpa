@@ -109,6 +109,16 @@ describe("補完の候補", () => {
     assert.deepEqual(complete("start", "-f", "c.yaml", "").filter((c) => !c.startsWith("-")), []);
   });
 
+  it("start の --all と、--projects-dir、--max-runs を補完できる", () => {
+    const options = complete("start", "-");
+    for (const option of ["--all", "--projects-dir", "--max-runs"]) assert.ok(options.includes(option), options.join());
+    assert.deepEqual(complete("start", "--all", "--projects-dir", ""), [":dirs"]);
+    assert.deepEqual(complete("start", "--all", "--max-runs", ""), [], "件数は候補を出せない");
+    // --all は設定を取らない
+    assert.deepEqual(complete("start", "--all", "").filter((c) => !c.startsWith("-")), []);
+    assert.ok(!complete("start", "--all", "-").includes("--file"));
+  });
+
   it("ファイルとディレクトリは、シェルの補完に任せる", () => {
     for (const words of [["start", ""], ["start", "--check", ""], ["run", "--spec", ""]]) assert.deepEqual(complete(...words), [":files"], words.join(" "));
     for (const words of [["status", ""], ["reply", ""], ["report", "--json", ""], ["clean", "--output-dir", ""]]) assert.deepEqual(complete(...words), [":dirs"], words.join(" "));

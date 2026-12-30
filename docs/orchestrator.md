@@ -5,6 +5,7 @@
 ## 起動
 ```bash
 snpa init [-f <path>] [--stack <name>]              # 対象リポジトリの中で、設定を作る
+snpa init --project [<name>] [--projects-dir <dir>] [--stack <name>]        # --all の置き場に作る
 GITHUB_TOKEN=... snpa start [--json] [-f <path> | <config>]                 # --json は「ログの出力」
 GITHUB_TOKEN=... snpa start --all [--json] [--projects-dir <dir>] [--max-runs <n>]   # 「複数のプロジェクト」
 ```
@@ -113,6 +114,7 @@ flowchart LR
 - 場所は `-f <path>` か位置引数で指定する。指定が無ければ、リポジトリの直下の `.snpa/config.yaml`
 - 指定なしで読む `.snpa/config.yaml` が Git に追跡されていたら、読まずに終了コード 2 で終える。`.snpa` や設定が追跡されたシンボリックリンクやサブモジュールの場合、リンクの先が追跡されている場合、OS が同じ名前とみなす別の文字（macOS の `.ſnpa` など）で追跡されている場合も同じ（`src/default-config.ts`、[D201](decisions/D201-init-and-yaml-config.md)）。指定した場所の設定は、追跡されていても読む
 - `snpa init`（`src/init.ts`）は、`origin`、`git ls-remote --symref origin HEAD`、`git config` から設定を作る。`.snpa` 自体か `.snpa/runs` が追跡されていたら、`-f` があっても作らない（`runsRoot` の場所をリポジトリに決めさせない）。既定の場所に作るときは、上の条件で設定が追跡されている場合も作らない。使い方は [packages/cli/README.md](../packages/cli/README.md)
+- `snpa init --project` は、同じ値を `<置き場>/<名前>/config.yaml` に書き、`runsRoot` はその下の `runs` の絶対パスにする（[D207](decisions/D207-init-project.md)）。対象リポジトリの中には何も書かないので、`.snpa` の追跡は調べない。名前が空、`/` を含む、`.` で始まるとき、設定がすでにあるとき、プロジェクトのディレクトリがシンボリックリンクのとき、作る場所が対象リポジトリの中のときは作らない。対象リポジトリに `.snpa/config.yaml` があれば、作った後に、両方を同時に動かさないことと移し方を案内する
 
 ### GitHub のトークン（`GITHUB_TOKEN`）に必要な権限
 対象のリポジトリだけを選んだ fine-grained PAT なら、次の権限を付ける。オーケストレーターと sandbox（PR の作成）で同じトークンを使う。

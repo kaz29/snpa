@@ -58,7 +58,15 @@ const COMMANDS: Record<string, Command> = {
   },
   clean: { about: "run のコンテナと専用 volume を消す", options: { "--output-dir": ["dirs", "run の出力先"] } },
   doctor: { about: "Docker や認証などの前提を点検する", options: { "--stack": ["stack", "スタック"], "--stacks-dir": stacksDir } },
-  init: { about: "start の設定を作る", options: { "--file": ["files", "作る場所"], "--stack": ["stack", "defaultStack に書くスタック"] } },
+  init: {
+    about: "start の設定を作る",
+    options: {
+      "--file": ["files", "作る場所"],
+      "--project": ["flag", "start --all のプロジェクトとして作る"],
+      "--projects-dir": ["dirs", "プロジェクトの置き場"],
+      "--stack": ["stack", "defaultStack に書くスタック"],
+    },
+  },
   start: {
     about: "常駐して、issue ごとに run を動かす",
     args: ["files"],
@@ -146,9 +154,10 @@ function candidates(words: string[]): Candidate[] {
   // status は、<dir> をいくつでも取る
   const arg = none ? undefined : command.args?.[name === "status" ? 0 : args.length];
   if (arg && !current.startsWith("-")) return values(arg);
-  // --all は --file や status の <dir> と、start の --json は --check と一緒に使えない
+  // --all は --file や status の <dir> と、start の --json は --check と、init の --project は --file と一緒に使えない
   const excluded = (option: string) =>
     (option === "--file" && name === "start" && given.has("--all")) ||
+    (name === "init" && ((option === "--file" && (given.has("--project") || given.has("--projects-dir"))) || ((option === "--project" || option === "--projects-dir") && given.has("--file")))) ||
     (name === "start" && ((option === "--json" && given.has("--check")) || (option === "--check" && given.has("--json")))) || (option === "--all" && (given.has("--file") || (name === "status" && args.length > 0)));
   return Object.entries(command.options ?? {}).flatMap(([option, [, about]]): Candidate[] =>
     (given.has(option) && !REPEATABLE.includes(option)) || excluded(option) ? [] : [[option, about]],

@@ -10,7 +10,7 @@ import { describe, it } from "node:test";
 import { parse, stringify } from "yaml";
 import { Labels } from "../../orchestrator/src/orchestrator/config.js";
 
-/* `snpa init` と、YAML の設定を読む `snpa start`（docs/specs/issue-201.md） */
+/* `snpa init` と、YAML の設定を読む `snpa start`（docs/specs/issue-201.md）。`--project` は docs/specs/issue-207.md */
 
 /** SNPA_CLI で、配布物の入口に替えられる（pnpm test:package） */
 const BIN = process.env.SNPA_CLI ?? resolve(import.meta.dirname, "../bin/snpa.mjs");
@@ -100,7 +100,7 @@ exec '${REAL_GIT}' "$@"
     writeFileSync(resolve(work, path), content);
   };
   const status = () => git(work, "status", "--porcelain", "--untracked-files=all");
-  return { root, work, remote, snpa, snpaAsync, git, read, config, exists, write, status };
+  return { root, home, work, remote, snpa, snpaAsync, git, read, config, exists, write, status };
 }
 
 const succeeds = (r: { code: number | null; all: string }) => assert.equal(r.code, 0, r.all);
@@ -755,5 +755,242 @@ proposer: { command: ${command} }
     p.write(CONFIG, minimal(p.root));
     p.git(p.work, "add", "-f", CONFIG);
     for (const args of [["start", "-f", CONFIG], ["start", CONFIG]]) assert.match(p.snpa(args).err, READ_OK, args.join(" "));
+  });
+});
+
+/** 置き場（既定は $HOME/.snpa/projects）の、name の設定の場所 */
+const projectConfig = (home: string, name: string) => join(home, ".snpa/projects", name, "config.yaml");
+/** 対象リポジトリの作業ツリーにあるもの（.git は除く） */
+const treeOf = (work: string) => (readdirSync(work, { recursive: true }) as string[]).filter((f) => f !== ".git" && !f.startsWith(".git/")).sort();
+
+describe("snpa init --project", { concurrency: 4 }, () => {
+  it("名前の既定は origin のリポジトリ名。~/.snpa/projects に作り、runsRoot はその下の runs の絶対パス", () => {
+    // ディレクトリ名（work）ではなく、origin の名前を使う
+    const p = project({ origin: "git@github.com:octo/order-api.git" });
+    const r = p.snpa(["init", "--project"]);
+    succeeds(r);
+    const path = projectConfig(p.home, "order-api");
+    assert.ok(r.all.includes(path), r.all);
+    const c = p.config(path);
+    assert.deepEqual(c.repo, { owner: "octo", name: "order-api", cloneUrl: "git@github.com:octo/order-api.git", baseBranch: "trunk" });
+    assert.equal(c.runsRoot, join(p.home, ".snpa/projects/order-api/runs"));
+    assert.deepEqual(c.proposer, { command: ["snpa", "propose", "claude"] });
+    assert.deepEqual(c.git, { userName: "Hanako", userEmail: "hanako@example.com" });
+    assert.ok(!("defaultStack" in c));
+  });
+
+  it("名前を指定できる。repo.name は origin のまま。--stack も使える", () => {
+    for (const args of [["init", "--project", "orders", "--stack", "node-pnpm"], ["init", "--stack", "node-pnpm", "--project", "orders"]]) {
+      const p = project();
+      succeeds(p.snpa(args));
+      const c = p.config(projectConfig(p.home, "orders"));
+      assert.equal(c.repo.name, "demo");
+      assert.equal(c.runsRoot, join(p.home, ".snpa/projects/orders/runs"));
+      assert.equal(c.defaultStack, "node-pnpm");
+      assert.ok(!existsSync(join(p.home, ".snpa/projects/demo")));
+    }
+  });
+
+  it("対象リポジトリの中には何も書かない（サブディレクトリで実行しても）", () => {
+    const p = project();
+    const sub = join(p.work, "a/b");
+    mkdirSync(sub, { recursive: true });
+    const before = treeOf(p.work);
+    succeeds(p.snpa(["init", "--project"]));
+    succeeds(p.snpa(["init", "--project", "orders"], { cwd: sub }));
+    assert.deepEqual(treeOf(p.work), before);
+    assert.equal(p.status(), "");
+    assert.ok(existsSync(projectConfig(p.home, "orders")));
+  });
+
+  it("作る場所が対象リポジトリの中なら、理由と直し方を示して止め、何も書かない", () => {
+    const p = project({ dirName: "demo" });
+    const sub = join(p.work, "sub");
+    mkdirSync(sub);
+    const link = join(p.root, "link");
+    symlinkSync(p.work, link);
+    const before = treeOf(p.work);
+    // 最後の 1 つは、置き場はリポジトリの外だが、<置き場>/demo がリポジトリ自身になる
+    for (const [dir, cwd] of [[".", p.work], [".", sub], ["new/projects", p.work], [p.work, p.work], [link, p.work], [join(link, "new"), p.work], ["..", p.work]] as const) {
+      const r = p.snpa(["init", "--project", "--projects-dir", dir], { cwd });
+      stops(r);
+      assert.match(r.all, /対象リポジトリの中/, dir);
+      assert.match(r.all, /--projects-dir/, dir);
+      assert.deepEqual(treeOf(p.work), before, dir);
+    }
+    assert.equal(p.status(), "");
+  });
+
+  it("名前が対象リポジトリで始まるだけの、隣の場所には作れる", () => {
+    const p = project();
+    succeeds(p.snpa(["init", "--project", "--projects-dir", `${p.work}-projects`]));
+    assert.ok(existsSync(join(`${p.work}-projects`, "demo/config.yaml")));
+  });
+
+  it("リポジトリに .snpa/config.yaml があっても作れる。元の設定は変えず、同時に動かさないことと移し方を案内する", () => {
+    const p = project();
+    succeeds(p.snpa(["init"]));
+    const before = p.read();
+    const r = p.snpa(["init", "--project"], { cwd: join(p.work, ".snpa") });
+    succeeds(r);
+    assert.equal(p.read(), before);
+    const path = projectConfig(p.home, "demo");
+    assert.equal(p.config(path).runsRoot, join(p.home, ".snpa/projects/demo/runs"));
+    assert.match(r.all, /前の設定/);
+    assert.match(r.all, /同時に動かさない/);
+    assert.ok(r.all.includes(`mv ${join(p.work, CONFIG)} ${path}`), r.all);
+  });
+
+  it("リポジトリに .snpa/config.yaml が無ければ、前の設定の案内は出さない", () => {
+    const r = project().snpa(["init", "--project"]);
+    succeeds(r);
+    assert.doesNotMatch(r.all, /前の設定/);
+  });
+
+  it("案内は snpa start --all --check。コミットの注意は出さない", () => {
+    const r = project().snpa(["init", "--project"]);
+    succeeds(r);
+    assert.match(r.all, /snpa start --all --check/);
+    assert.doesNotMatch(r.all, /snpa start --check|--projects-dir|コミットしない/);
+  });
+
+  it("--projects-dir で置き場所を変える。相対パスは実行した場所から見て、runsRoot は絶対パス。案内にも付ける", () => {
+    const p = project();
+    const sub = join(p.root, "elsewhere");
+    mkdirSync(sub);
+    for (const [dir, expected, name] of [[join(p.root, "my projects"), join(p.root, "my projects"), "a"], ["../elsewhere/rel", join(sub, "rel"), "b"]] as const) {
+      const r = p.snpa(["init", "--project", name, "--projects-dir", dir]);
+      succeeds(r);
+      assert.equal(p.config(join(expected, name, "config.yaml")).runsRoot, join(expected, name, "runs"));
+      assert.match(r.all, /snpa start --all --check --projects-dir /);
+    }
+    assert.ok(!existsSync(join(p.home, ".snpa")), "既定の置き場には作らない");
+    assert.equal(p.status(), "");
+  });
+
+  it("すでに設定があれば、上書きせずに止め、別の名前を指定できることを示す", () => {
+    const p = project();
+    const path = projectConfig(p.home, "demo");
+    p.write(path, "# 手で書いた\n");
+    for (const args of [["init", "--project"], ["init", "--project", "demo"]]) {
+      const r = p.snpa(args);
+      stops(r);
+      assert.match(r.all, /すでに|上書き/);
+      assert.match(r.all, /別の名前/);
+      assert.match(r.all, /--project /);
+      assert.ok(r.all.includes(path), r.all);
+      assert.equal(p.read(path), "# 手で書いた\n");
+    }
+    succeeds(p.snpa(["init", "--project", "demo-2"]));
+  });
+
+  it("設定の無いプロジェクトのディレクトリがあれば、そこに作る（移す前の runs が残っていてもよい）", () => {
+    const p = project();
+    const kept = join(p.home, ".snpa/projects/demo/runs/issue-1/keep");
+    p.write(kept, "x");
+    succeeds(p.snpa(["init", "--project"]));
+    assert.equal(p.config(projectConfig(p.home, "demo")).repo.name, "demo");
+    assert.equal(p.read(kept), "x");
+  });
+
+  it("使えない名前（空、/ を含む、. で始まる）は、理由を示して止め、何も作らない", () => {
+    const p = project();
+    const before = treeOf(p.work);
+    for (const name of ["", "a/b", "/abs", "demo/", ".", "..", "../x", ".hidden"]) {
+      const r = p.snpa(["init", "--project", name]);
+      stops(r);
+      assert.match(r.all, /名前/, JSON.stringify(name));
+      assert.ok(!existsSync(join(p.home, ".snpa")), JSON.stringify(name));
+    }
+    assert.deepEqual(treeOf(p.work), before);
+  });
+
+  it("origin のリポジトリ名が . で始まるときは止め、名前を指定すれば作れる", () => {
+    const p = project({ origin: "https://github.com/octo/.github.git" });
+    const r = p.snpa(["init", "--project"]);
+    stops(r);
+    assert.match(r.all, /名前/);
+    assert.ok(!existsSync(join(p.home, ".snpa")));
+    succeeds(p.snpa(["init", "--project", "dotgithub"]));
+    assert.equal(p.config(projectConfig(p.home, "dotgithub")).repo.name, ".github");
+  });
+
+  it("-f との併用は、使い方の誤り", () => {
+    const p = project();
+    const out = join(p.root, "mine.yaml");
+    for (const args of [["init", "--project", "-f", out], ["init", "--file", out, "--project", "orders"]]) {
+      const r = p.snpa(args);
+      assert.equal(r.code, 2, r.all);
+      assert.match(r.all, /一緒に|併用|同時に/, args.join(" "));
+      assert.match(r.all, /snpa init/);
+      assert.ok(!existsSync(out), args.join(" "));
+      assert.ok(!existsSync(join(p.home, ".snpa")), args.join(" "));
+    }
+  });
+
+  it("引数の誤りは、何も作らずに止める", () => {
+    const p = project();
+    const before = treeOf(p.work);
+    for (const args of [
+      ["init", "--project", "a", "b"],
+      ["init", "--project", "--projects-dir"],
+      ["init", "--project", "--projects-dir", ""],
+      ["init", "--projects-dir", join(p.root, "dir")], // --project が無い
+    ]) {
+      const r = p.snpa(args);
+      assert.equal(r.code, 2, r.all);
+      assert.match(r.all, /snpa init .*--project/, args.join(" "));
+      assert.deepEqual(treeOf(p.work), before, args.join(" "));
+      assert.ok(!existsSync(join(p.home, ".snpa")), args.join(" "));
+      assert.ok(!existsSync(join(p.root, "dir")), args.join(" "));
+    }
+  });
+
+  it("origin が無い、github.com でないときは、置き場に何も作らずに止める", () => {
+    for (const [origin, expected] of [[null, /origin がありません/], ["https://ghe.example.com/octo/demo.git", /apiBase/]] as const) {
+      const p = project({ origin });
+      const r = p.snpa(["init", "--project", "orders"]);
+      stops(r);
+      assert.match(r.all, expected);
+      assert.ok(!existsSync(join(p.home, ".snpa")));
+    }
+  });
+
+  it("使い方に --project と --projects-dir が載っている", () => {
+    const p = project();
+    const own = p.snpa(["init", "--help"]);
+    succeeds(own);
+    assert.match(own.out, /--project\b(?!s)/);
+    assert.match(own.out, /--projects-dir/);
+    assert.match(p.snpa(["--help"]).out, /snpa init .*--project\b/);
+  });
+
+  it("作った設定を、snpa start --all --check が読んで点検できる", async () => {
+    const p = project();
+    succeeds(p.snpa(["init", "--project", "orders", "--stack", "node-pnpm"]));
+    const server = createServer((req, res) => {
+      const labels = Object.values(Labels.parse({})).map((name) => ({ name }));
+      res.setHeader("Content-Type", "application/json").end(JSON.stringify(req.url === "/graphql" ? { data: { repository: { id: "x" } } } : req.url!.includes("/labels") ? labels : []));
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    try {
+      // 本物の GitHub と Docker は使わない
+      const path = projectConfig(p.home, "orders");
+      const c = p.config(path);
+      c.repo.apiBase = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      const cli = join(p.root, "sandbox.mjs");
+      writeFileSync(cli, `console.log("OK   偽の doctor");`);
+      c.sandbox = { cli: [process.execPath, cli] };
+      p.write(path, stringify(c));
+      mkdirSync(c.runsRoot);
+      const r = await p.snpaAsync(["start", "--all", "--check"], { GITHUB_TOKEN: "dummy-token" });
+      assert.equal(r.code, 0, r.all);
+      assert.match(r.out, /^== orders（octo\/demo）$/m);
+      assert.match(r.out, /^OK {3}cloneUrl: /m);
+      assert.match(r.out, /^OK {3}push: /m);
+      assert.match(r.out, /^OK {3}proposer\.command: /m);
+    } finally {
+      server.close();
+    }
   });
 });

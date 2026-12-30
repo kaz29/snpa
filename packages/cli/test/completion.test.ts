@@ -109,12 +109,21 @@ describe("補完の候補", () => {
 
   it("init のオプションと値、start の -f を補完できる", () => {
     assert.ok(complete("").includes("init"));
-    assert.deepEqual(complete("init", "-").filter((c) => c.startsWith("--")).sort(), ["--file", "--stack"]);
+    assert.deepEqual(complete("init", "-").filter((c) => c.startsWith("--")).sort(), ["--file", "--project", "--projects-dir", "--stack"]);
     assert.ok(complete("init", "--stack", "").includes("node-pnpm"));
     for (const words of [["init", "-f", ""], ["init", "--file", ""], ["start", "-f", ""], ["start", "--check", "-f", ""]]) {
       assert.deepEqual(complete(...words), [":files"], words.join(" "));
     }
     assert.deepEqual(complete("start", "-f", "c.yaml", "").filter((c) => !c.startsWith("-")), []);
+  });
+
+  it("init の --project は値を取らず、--file とは一緒に出さない", () => {
+    assert.ok(complete("init", "--project", "-").includes("--projects-dir"));
+    assert.ok(!complete("init", "--project", "-").includes("--file"));
+    assert.ok(!complete("init", "-f", "c.yaml", "-").includes("--project"));
+    assert.ok(complete("init", "--project", "--stack", "").includes("node-pnpm"));
+    assert.deepEqual(complete("init", "--project", "--projects-dir", ""), [":dirs"]);
+    assert.deepEqual(complete("init", "--project", "").filter((c) => !c.startsWith("-")), [], "名前は候補を出せない");
   });
 
   it("start の --all と、--projects-dir、--max-runs を補完できる", () => {

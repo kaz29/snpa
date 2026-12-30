@@ -201,7 +201,8 @@ interface Repo {
   apiBase?: string;
 }
 
-const normalizeBase = (url: string) => url.replace(/\/+$/, "").toLowerCase();
+/** 同じ API を指すかを比べるための apiBase */
+export const normalizeBase = (url: string) => url.replace(/\/+$/, "").toLowerCase();
 const sameRepo = (a: Repo, b: Repo) =>
   a.owner.toLowerCase() === b.owner.toLowerCase() &&
   a.name.toLowerCase() === b.name.toLowerCase() &&

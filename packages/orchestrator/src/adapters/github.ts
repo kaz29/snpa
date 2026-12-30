@@ -25,7 +25,7 @@ interface GhEvent {
 /** これより小さい時計のずれは補正しない（Date ヘッダーは秒単位なので、補正するとかえって誤差が増える） */
 const CLOCK_SKEW_MIN_MS = 5_000;
 
-/** rate limit の待ち。同じ apiBase（同じトークン）を使う tracker の間で共有する */
+/** rate limit の待ち。同じトークンと apiBase を使う tracker の間で共有する */
 export interface RateLimit {
   /** rate limit のため、この時刻までは要求を送らない。送り続けると、制限が延びることがある */
   limitedUntil: number;

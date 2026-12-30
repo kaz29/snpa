@@ -9,6 +9,7 @@ import { parse } from "yaml";
 import { z } from "zod";
 import { printable } from "./default-config.js";
 import { Config } from "./orchestrator/config.js";
+import { normalizeBase } from "./orchestrator/runs-root.js";
 
 export const defaultProjectsDir = () => join(homedir(), ".snpa", "projects");
 
@@ -74,11 +75,31 @@ function loadProject(dir: string, { transform = (raw) => raw, requireProposer }:
   return { config: parsed.data, errors, relativeRuns: relativeRuns !== undefined };
 }
 
-/** 同じキーを持つプロジェクトがあれば、名前を並べて誤りにする */
-function duplicates(projects: Project[], key: (p: Project) => string, message: (p: Project) => string): string[] {
+function groupBy(projects: Project[], key: (p: Project) => string): Project[][] {
   const groups = new Map<string, Project[]>();
   for (const p of projects) groups.set(key(p), [...(groups.get(key(p)) ?? []), p]);
-  return [...groups.values()].filter((g) => g.length > 1).map((g) => `${g.map((p) => p.name).join("、")}: ${message(g[0]!)}`);
+  return [...groups.values()];
+}
+
+const namesOf = (projects: Project[]) => projects.map((p) => p.name).join("、");
+
+/** 同じキーを持つプロジェクトがあれば、名前を並べて誤りにする */
+function duplicates(projects: Project[], key: (p: Project) => string, message: (p: Project) => string): string[] {
+  return groupBy(projects, key).filter((g) => g.length > 1).map((g) => `${namesOf(g)}: ${message(g[0]!)}`);
+}
+
+/** apiBase が 1 種類でなければ誤りにする。GITHUB_TOKEN は 1 つなので、混ざると無関係のホストにも送ってしまう */
+function mixedApiBases(projects: Project[]): string[] {
+  const groups = groupBy(projects, (p) => normalizeBase(p.config.repo.apiBase));
+  if (groups.length <= 1) return [];
+  const lines = groups.map((g) => {
+    const { protocol, host, pathname } = new URL(g[0]!.config.repo.apiBase); // URL に認証情報があっても出さない
+    return `  ${protocol}//${host}${pathname.replace(/\/+$/, "")}: ${namesOf(g)}`;
+  });
+  return [
+    `repo.apiBase が違うプロジェクトは、まとめて動かせません（GITHUB_TOKEN は 1 つなので、別のホストにも送ってしまうため）\n${lines.join("\n")}\n` +
+      "apiBase ごとに置き場を分け、それぞれの GITHUB_TOKEN で snpa start --all --projects-dir <dir> を起動してください",
+  ];
 }
 
 /** errors が空でなければ、1 つも起動してはいけない */
@@ -111,8 +132,9 @@ export function loadProjects(projectsDir: string, opts: LoadOptions): { projects
     if (!loaded.relativeRuns) withRuns.push(project);
   }
 
-  const repoOf = ({ config: { repo } }: Project) => `${repo.apiBase.replace(/\/+$/, "")}/${repo.owner}/${repo.name}`.toLowerCase();
+  const repoOf = ({ config: { repo } }: Project) => `${normalizeBase(repo.apiBase)}/${repo.owner}/${repo.name}`.toLowerCase();
   errors.push(
+    ...mixedApiBases(projects),
     ...duplicates(projects, repoOf, (p) => `同じリポジトリ ${p.config.repo.owner}/${p.config.repo.name} です。1 つのリポジトリは 1 つのプロジェクトにしてください`),
     ...duplicates(withRuns, (p) => canonical(p.config.runsRoot), (p) => `runsRoot が重なっています: ${p.config.runsRoot}\nプロジェクトごとに分けてください`),
   );

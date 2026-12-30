@@ -221,14 +221,8 @@ async function serve(targets: Target[], { token, note, herdr, slots }: RunOption
   const log = logger();
   if (note) log("warn", note);
 
-  /** apiBase → rate limit の待ち。トークンは全体で 1 つなので、同じ API への要求はまとめて止める */
-  const limits = new Map<string, RateLimit>();
-  const limitFor = (apiBase: string) => {
-    const key = apiBase.replace(/\/+$/, "").toLowerCase();
-    const limit = limits.get(key) ?? { limitedUntil: 0 };
-    limits.set(key, limit);
-    return limit;
-  };
+  /** トークンも apiBase も全体で 1 つ（loadProjects が確かめる）なので、rate limit の待ちは全プロジェクトで共有する */
+  const rateLimit: RateLimit = { limitedUntil: 0 };
 
   let stopping = false;
   /** 権限の不足で止めたプロジェクトがある。終了コードは 1 */
@@ -248,7 +242,7 @@ async function serve(targets: Target[], { token, note, herdr, slots }: RunOption
       orchestrator: new Orchestrator({
         config,
         tracker: new GitHubTracker({
-          owner: config.repo.owner, repo: config.repo.name, token, apiBase: config.repo.apiBase, rateLimit: limitFor(config.repo.apiBase),
+          owner: config.repo.owner, repo: config.repo.name, token, apiBase: config.repo.apiBase, rateLimit,
         }),
         // 常駐する前に、有無を確かめてある
         proposer: new CommandProposer({ command: config.proposer!.command, timeoutMs: config.proposer!.timeoutMs }),

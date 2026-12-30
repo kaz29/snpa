@@ -75,14 +75,13 @@ describe("プロジェクトの一覧", { concurrency: 4 }, () => {
     await p.stop();
   });
 
-  it("apiBase が違えば、同じ owner/name でも別のリポジトリとして動かす", T, async () => {
+  it("apiBase の末尾の / と大文字小文字だけの違いは、同じ接続先として動かす", T, async () => {
     const gh = await fakeGitHub();
-    const other = await fakeGitHub();
     const dir = projectsRoot();
-    project(dir, gh, "one", { repo: { name: "api" } });
-    project(dir, other, "two", { repo: { name: "api" } });
+    project(dir, gh, "one");
+    project(dir, gh, "two", { repo: { apiBase: `${gh.apiBase.replace("http:", "HTTP:")}/` } });
     const p = snpaStart(all(dir));
-    await p.wait(() => p.started().length >= 2 && gh.requests.length > 0 && other.requests.length > 0);
+    await p.wait(() => p.started().length >= 2 && gh.count("one") > 0 && gh.count("two") > 0);
     await p.stop();
   });
 
@@ -156,6 +155,30 @@ describe("起動時の誤り", { concurrency: 4 }, () => {
     const output = await refused(gh, all(dir), 2);
     assert.ok(output.includes("first-one") && output.includes("second-one"), output);
   });
+
+  for (const [name, args, file] of [
+    ["常駐", [], {}],
+    ["--check", ["--check"], {}],
+    ["ほかの誤りと、URL に認証情報がある", [], { proposer: undefined }],
+  ] as const) {
+    it(`apiBase が違うプロジェクトがあれば、名前と接続先を示して起動せず、どこにもトークンを送らない（${name}）`, T, async () => {
+      const gh = await fakeGitHub();
+      const other = await fakeGitHub();
+      const dir = projectsRoot();
+      const host = (g: GitHub) => new URL(g.apiBase).host;
+      project(dir, gh, "first-one");
+      project(dir, gh, "second-one");
+      const others = "proposer" in file;
+      project(dir, other, "ghes-one", { repo: others ? { apiBase: `http://user:dummy-secret@${host(other)}/api/v3` } : {}, file });
+      const output = await refused(gh, all(dir, ...args), 2);
+      assert.equal(other.requests.length, 0, output);
+      assert.ok(output.includes(`${host(gh)}: first-one、second-one`), output);
+      assert.ok(output.includes(`${host(other)}${others ? "/api/v3" : ""}: ghes-one`), output);
+      assert.match(output, /--projects-dir/, "直し方を示す");
+      assert.ok(!output.includes("dummy-secret"), "URL の認証情報は出さない");
+      if (others) assert.match(output, /proposer が未設定/);
+    });
+  }
 
   for (const name of ["同じパスを指定", "片方が、もう片方の省略時の場所を指定"]) {
     it(`runsRoot が重なれば、両方の名前を示して起動しない（${name}）`, T, async () => {

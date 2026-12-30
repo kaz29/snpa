@@ -208,16 +208,14 @@ describe("1 つのプロジェクトの失敗", { concurrency: 3 }, () => {
     assert.equal(p.output().split("Read and write").length - 1, 2, p.output());
   });
 
-  it("rate limit の待ちは、同じ apiBase のプロジェクトで共有し、apiBase が違うものは分ける", T, async () => {
+  it("rate limit の待ちは、全プロジェクトで共有する", T, async () => {
     const gh = await fakeGitHub();
-    const other = await fakeGitHub();
     const dir = projectsRoot();
     project(dir, gh, "order-api");
     project(dir, gh, "user-api");
-    project(dir, other, "ghes-api");
     let limited = false;
     const p = snpaStart(all(dir));
-    await p.wait(() => gh.count("order-api") > 1 && gh.count("user-api") > 1 && other.count("ghes-api") > 1, "確認の開始");
+    await p.wait(() => gh.count("order-api") > 1 && gh.count("user-api") > 1, "確認の開始");
     gh.respond = (repo) => {
       if (limited || repo !== "order-api") return null;
       limited = true;
@@ -225,10 +223,9 @@ describe("1 つのプロジェクトの失敗", { concurrency: 3 }, () => {
     };
     await p.wait(() => limited, "429");
     await sleep(700); // 送り済みの要求を待つ
-    const [shared, separate] = [gh.requests.length, other.count("ghes-api")];
+    const shared = gh.requests.length;
     await sleep(1_500);
-    assert.equal(gh.requests.length, shared, "同じ apiBase には、どのプロジェクトからも送らない");
-    assert.ok(other.count("ghes-api") > separate + 3, "別の apiBase は続ける");
+    assert.equal(gh.requests.length, shared, "どのプロジェクトからも送らない");
     await p.stop();
   });
 });

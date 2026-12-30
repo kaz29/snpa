@@ -41,7 +41,7 @@ snpa start --all --max-runs 4    # 全部を常駐
 - `packages/orchestrator/src/start.ts`: `serve` を、1 プロジェクト分の組み立てと tick のループと、シグナル・herdr・終了の取りまとめに分ける。1 件のときも同じ経路を通す。`lockRunsRoot` と `claimOwner` は全プロジェクト分を先に行い、1 つでも失敗したら、取得済みの占有を手放して終わる
 - `packages/orchestrator/src/orchestrator/slots.ts`（新規）: 全体の枠。確認と起動の間に await があり、並行する tick が上限を超えうるので、先に枠を予約し、起動しなければ返す
 - `packages/orchestrator/src/orchestrator/orchestrator.ts`: `running.size >= concurrency` の判定を枠の予約に置き換える。`Deps` の `slots` は省略でき、省略時は今と同じ動作にする
-- `packages/orchestrator/src/adapters/github.ts`: rate limit の待ち（`limitedUntil`）を、プロジェクトの間で共有する。`apiBase` が違うものは分ける
+- `packages/orchestrator/src/adapters/github.ts`: rate limit の待ち（`limitedUntil`）を、プロジェクトの間で共有する。`apiBase` が違うプロジェクトは、トークンを別のホストに送ることになるので、起動時の誤りにする
 - `packages/orchestrator/src/herdr.ts`: 複数の `runsRoot` を受け取る
 - `--check` は、プロジェクトごとに見出しを付けて順に表示する。NG が 1 件でもあれば 1
 - `packages/cli/src/main.ts`、`completion.ts`: 使い方と補完

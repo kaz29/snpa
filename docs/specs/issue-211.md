@@ -104,3 +104,28 @@ PR の URL を取得できなかったときは `pr` を `null` にし、端末�
 - run の中のフェーズ、経過時間、スピナーの表示
 - ログのファイルへの保存、`--log-level` などの絞り込み
 - `snpa watch`、`snpa status` の表示の変更
+
+
+## 確定事項（Issue #211 / 承認: kaz）
+
+### repeat-suppress-scope: 端末で 10 分間省く「あとでやり直す」エラーは、どこまでを指しますか。`message` が `…; will try again` のものだけですか。それとも、`tick failed` のように文言には無いが次の確認でまた試すエラーも含めますか。
+
+端末の表示で 10 分間省く対象は、次のログとする。
+
+- 依存待ち（`dependency still open; skipping`）
+- `message` が `; will try again` で終わるエラー
+- `message` に `will try again` が無くても、次の確認で同じ処理をまた試すため、確認のたびに出うるエラー（`tick failed`、`cannot tell whether a previous sandbox is still running; not starting` など）
+
+対象は、ログの `message` ごとに `log-view.ts` で明示する。error のログを一律には省かない。`failed to record stop` など、1 回の出来事を知らせるエラーは対象にしない。
+
+同じログかどうかは、時刻のほかのすべて（level、`message`、`error` を含む全項目、プロジェクト名）が同じかで決める。1 つでも違えば、すぐに出す。
+
+### unrecorded-stop-display: 停止の記録に失敗したとき（`failed to record stop` と、続けて出る `stopId` の無い `stopped; waiting for human`）、端末には何を出しますか。このとき停止のファイルは無いので、`snpa reply <runsRoot>` では回答できません。
+
+停止の記録に失敗したときは、端末に次のように出す。
+
+- `failed to record stop` は error として ❌（赤）で出す。文は「停止を記録できませんでした」とし、停止の理由の 1 行目と `error` を付ける。回答のコマンドは出さない。
+- `stopId` の無い `stopped; waiting for human` は、停止として 🙋（黄）で出し、種類と理由の 1 行目を付ける。回答のコマンド（`snpa reply <runsRoot>`）は出さず、代わりに 2 行目に「停止を記録できなかったため、snpa reply では回答できません。再開するには、issue に ai:ready を付け直してください」と出す。ラベル名は設定の値を使う。
+- `stopId` のある停止には、これまでの決まりどおり回答のコマンドを出す。
+
+出し分けは `stopId` の有無で決める。JSON の出力は変えない。

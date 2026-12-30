@@ -123,3 +123,14 @@ $ snpa status --follow ./runs
 ### all-duplicate-runsroot: `snpa status --all` で、複数のプロジェクトの `runsRoot` が同じ場所を指す場合は、どう表示しますか。
 
 `--all` で、複数のプロジェクトの `runsRoot` が同じ場所を指す場合は、一覧を出さず、重なったプロジェクトの名前と理由を示して 30 で終わる。`--follow` も始めない。
+
+
+## 確定事項（Issue #204 / 承認: kaz）
+
+### resolved-stop-without-status: 最後の停止が `resumed`・`restarted`・`superseded` で解決済みで、`out/status.json` が無い run は、一覧のどの区分にしますか（回答を適用して再開した直後で、sandbox がまだ status.json を書いていない場合など）。
+
+最後の停止が `resumed`・`restarted`・`superseded` で解決済みで、`out/status.json` が無い run は「再開待ち」とする。`status.json` が無いことだけを理由に「記録を読めません」とはせず、一覧からも省かない。新しい `status.json` が書かれたら、その内容で区分を決め直す。
+
+### overlapping-dirs-same-run: 渡した場所が重なって、同じ run が 2 回見つかる場合はどうしますか。例は `snpa status ./runs ./runs`、`./runs` と `./runs/owner` の併用、`--all` で、あるプロジェクトの `runsRoot` が別のプロジェクトの `runsRoot` の中にある場合です。
+
+渡した `<dir>` どうし、または `--all` のプロジェクトの `runsRoot` どうしが重なる場合（同じ場所と、一方が他方の中にある入れ子）は、一覧を出さず、重なった場所と理由を示して 30 で終わる。`--follow` も始めない。重なりは、シンボリックリンクを解決した実体のパスで判定する。

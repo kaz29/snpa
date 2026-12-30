@@ -232,7 +232,11 @@ async function followCommand(dir: string, redact: Redact, fail: (m: string) => n
 /** 1 つだけ渡した場所を、一覧にするか。無い場所は、今までどおり 1 件の run として理由を示す */
 function isRunList(dir: string): boolean {
   if ([dir, join(dir, "out")].some((d) => existsSync(join(d, "status.json")))) return false;
-  return statSync(dir, { throwIfNoEntry: false })?.isDirectory() ?? false;
+  try {
+    return statSync(dir).isDirectory();
+  } catch {
+    return false;
+  }
 }
 
 async function listCommand(dirs: string[], follow: boolean, redact: Redact, fail: (m: string) => number): Promise<number> {

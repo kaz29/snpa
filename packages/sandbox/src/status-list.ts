@@ -29,10 +29,10 @@ const MAX_CLOSED = 5;
 const MAX_DEPTH = 3;
 
 /* 並べる順 */
-const CATEGORIES = ["waiting", "unreadable", "silent", "running", "resume", "done", "ended"] as const;
+const CATEGORIES = ["waiting", "unreadable", "silent", "running", "preparing", "resume", "done", "ended"] as const;
 type Category = (typeof CATEGORIES)[number];
 const LABEL: Record<Category, string> = {
-  waiting: "回答待ち", unreadable: "記録を読めません", silent: "応答なし", running: "実行中", resume: "再開待ち", done: "完了", ended: "終了",
+  waiting: "回答待ち", unreadable: "記録を読めません", silent: "応答なし", running: "実行中", preparing: "準備中", resume: "再開待ち", done: "完了", ended: "終了",
 };
 const KIND: Record<StopKind, string> = { blocked: "質問", loop_exceeded: "ループの上限", failed: "失敗", needs_human: "人の対応が必要" };
 const RETRYABLE = "失敗（再試行できます）";
@@ -51,8 +51,35 @@ type State = Omit<Row, "name">;
 const row = (category: Category, symbol: string, summary: string, detail = "", at = 0): State => ({ category, symbol, summary, detail, at });
 const unreadable = () => row("unreadable", "❓", LABEL.unreadable);
 
+const isFile = (path: string) => statSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
+const STOP_FILE = /^\d+(\.(draft|closed))?\.json$/;
+
+/** stops という名前のリポジトリや、clone の中のディレクトリと間違えないよう、停止のファイルまで見る */
+function hasStops(dir: string): boolean {
+  const stops = join(dir, "stops");
+  try {
+    return readdirSync(stops, { withFileTypes: true }).some((e) => e.isFile() && STOP_FILE.test(e.name));
+  } catch {
+    // 読めないだけなら、run として「記録を読めません」と出す
+    return statSync(stops, { throwIfNoEntry: false })?.isDirectory() ?? false;
+  }
+}
+
+/** status.json も停止もまだ無い run にあるもの。work は、同じ名前のリポジトリと区別するため、clone かどうかまで見る */
+const PREPARING = [["out", "request.json"], ["out", "status.prev.json"], ["state.json"]];
+const CLONES = ["work", "work.tmp"];
+
 /** それ自体が run か */
-export const isRunDir = (dir: string): boolean => existsSync(join(dir, "out", "status.json")) || existsSync(join(dir, "stops"));
+function isRunDir(dir: string): boolean {
+  try {
+    return (
+      isFile(join(dir, "out", "status.json")) || hasStops(dir) ||
+      PREPARING.some((path) => isFile(join(dir, ...path))) || CLONES.some((name) => existsSync(join(dir, name, ".git")))
+    );
+  } catch {
+    return false; // たどれない場所は、中を読むときに「記録を読めません」になる
+  }
+}
 
 /** 重なりを比べるための実体のパス。まだ無い部分は、そのまま足す */
 function canonical(path: string): string {
@@ -94,7 +121,7 @@ export function checkDirs(dirs: string[]): string | null {
   }
   const runs = dirs.filter(isRunDir);
   if (runs.length) {
-    return `run 自体は、一覧の場所に指定できません（out/status.json か stops/ があります）: ${runs.join("、")}\n` +
+    return `run 自体は、一覧の場所に指定できません（out/ や stops/ などの記録があります）: ${runs.join("、")}\n` +
       "run を並べたディレクトリ（runsRoot）を指定してください。1 件の詳細は、status.json のある run を 1 つだけ指定すると出ます";
   }
   const overlaps = findOverlaps(dirs.map((dir) => ({ name: dir, dir })));
@@ -166,15 +193,16 @@ function classify(runDir: string, now: number): State {
 
   if (stop && !closed) return row("waiting", "🙋", stoppedBy(stop.kind, stop.blockers.length), `${since(stop.createdAt, now)}前に停止`);
   if (!stop) {
-    // 停止も状態も無い run は、何も決められない
-    if (!status) return unreadable();
+    if (!status) return row("preparing", "⏳", LABEL.preparing);
     const { state } = status;
     if (state !== "running" && state !== "succeeded") {
       const summary = retryable(status) ? RETRYABLE : state === "cancelled" ? "中断" : stoppedBy(state, status.blockers.length);
       return row("waiting", "🙋", summary, `${since(status.finishedAt ?? status.updatedAt, now)}前に停止`);
     }
   }
-  if (status?.state === "running") return running(outputDir, status, now);
+  // 強制終了では running のまま残る。停止が解決した後に動いていなければ、解決の理由で決める
+  const stale = closed !== null && status !== null && Date.parse(status.heartbeatAt) < Date.parse(closed.closedAt);
+  if (status?.state === "running" && !stale) return running(outputDir, status, now);
   const ended = closed?.reason === "aborted" || closed?.reason === "issue_closed";
   if (status?.state === "succeeded") return row("done", "🍺", LABEL.done, status.pr?.url ?? "", Date.parse(status.finishedAt ?? status.updatedAt));
   if (ended) return row("ended", "🚫", closed.reason === "aborted" ? "終了（中止）" : "終了（issue が閉じた）", "", Date.parse(closed.closedAt));

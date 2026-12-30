@@ -235,7 +235,7 @@ $ snpa status ./runs
 🍺 issue-9   完了                    https://github.com/your-org/your-repo/pull/41
 ```
 
-**run の探し方**: `<dir>/<runId>`（`snpa start`）と `<dir>/<owner>/<repo>/<runId>`（`snpa run`）。`out/status.json` か `stops/` があるディレクトリを run とし、その中は探さない。`.` で始まるディレクトリとシンボリックリンクはたどらない。
+**run の探し方**: `<dir>/<runId>`（`snpa start`）と `<dir>/<owner>/<repo>/<runId>`（`snpa run`）。次のどれかがあるディレクトリを run とし、その中（`work/` の clone など）は探さない: `out/status.json`、`stops/` の停止のファイル、`out/request.json`、`out/status.prev.json`、`state.json`（有無だけを見る）、`work/` か `work.tmp/` の clone。`.` で始まるディレクトリとシンボリックリンクはたどらない。
 
 **区分**: 上から順に当てはめ、この順に並べる。
 
@@ -243,8 +243,9 @@ $ snpa status ./runs
 |---|---|
 | 回答待ち | `stops/` の最後の停止が未解決。`stops/` が無い run では、`status.json` が `blocked`、`loop_exceeded`、`failed`、`cancelled` |
 | 記録を読めません | `status.json` か最後の停止の記録が壊れている |
-| 応答なし | `running` で、heartbeat が 2 分より古い |
-| 実行中 | `running` |
+| 応答なし | `running` で、heartbeat が 2 分より古い。最後の停止が解決した後に heartbeat が無ければ、強制終了で残った `running` とみなし、下の再開待ちか終了にする |
+| 実行中 | `running`（同上） |
+| 準備中 | `status.json` も停止もまだ無い。clone している、起動した直後、`status.json` を書く前に失敗して再試行を待っている、など |
 | 再開待ち | 最後の停止は `resumed`、`restarted`、`superseded` で解決済みだが、`status.json` は止まったときのままか、無い |
 | 完了 | `succeeded` |
 | 終了 | 最後の停止が `aborted` か `issue_closed` で解決済み |
@@ -255,7 +256,7 @@ $ snpa status ./runs
 - 一覧を出せたら、run の状態によらず 0
 - 次の場合は、一覧を出さずに理由を示して 30
   - `<dir>` が無い
-  - `<dir>` 自体が run（`out/status.json` か `stops/` がある）
+  - `<dir>` 自体が run（上の「run の探し方」）
   - `<dir>` どうしが重なる（同じ場所か入れ子。シンボリックリンクは解決して比べる）
   - 全体で run が 0 件。一部の `<dir>` だけが 0 件なら「run がありません」と添えて、一覧を出す
 

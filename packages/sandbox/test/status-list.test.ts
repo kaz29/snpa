@@ -79,6 +79,41 @@ describe("status: run の一覧（run の探し方）", () => {
     assert.match(out, /実行中 2/);
   });
 
+  it("準備中の run（clone しただけ、依頼や以前の状態だけがある）も出し、clone の中は探さない", () => {
+    const root = tmp();
+    mkdirSync(join(root, "cloned", "work", ".git"), { recursive: true });
+    mkdirSync(join(root, "your-org", "your-repo", "cloning", "work.tmp", ".git"), { recursive: true });
+    write(join(root, "requested", "out", "request.json"), "{}");
+    write(join(root, "retired", "out", "status.prev.json"), "{}");
+    write(join(root, "stated", "state.json"), "{}");
+    for (const run of ["cloned", "requested", "retired", "stated"]) {
+      putStatus(join(root, run, "work", "ghost-status"));
+      putStop(join(root, run, "work", "ghost-stops"));
+    }
+    const out = list(root);
+    for (const name of ["cloned", "your-org/your-repo/cloning", "requested", "retired", "stated"]) assert.match(row(out, name), /準備中/);
+    assert.match(out, /準備中 5/);
+    absent(out, "ghost");
+    assert.doesNotMatch(out, /記録を読めません|回答待ち|実行中/);
+  });
+
+  it("準備中の run だけでも、一覧を出す", () => {
+    const root = tmp();
+    write(join(root, "issue-12", "out", "request.json"), "{}");
+    row(list(root), "issue-12");
+  });
+
+  for (const repo of ["stops", "work", "out", "state.json"]) {
+    it(`リポジトリの名前が ${repo} でも、その下の run を出す`, () => {
+      const root = tmp();
+      putStatus(join(root, "your-org", repo, "issue-1"));
+      putStatus(join(root, "your-org", "other", "issue-2"));
+      const out = list(root);
+      row(out, `your-org/${repo}/issue-1`);
+      row(out, "your-org/other/issue-2");
+    });
+  }
+
   it("<dir> がシンボリックリンクなら、指す先の run を一覧にする", () => {
     const root = tmp();
     putStatus(join(root, "issue-1"));
@@ -196,6 +231,28 @@ describe("status: run の一覧（区分と並び）", () => {
       row(out, "closed-one");
     });
   }
+
+  it("強制終了で status.json が running のまま残っても、その後に停止が解決済みなら、解決の理由で決める", () => {
+    const root = tmp();
+    const killed = { heartbeatAt: ago(30 * MINUTE) };
+    for (const reason of ["aborted", "issue_closed", "resumed"] as const) {
+      putStatus(join(root, `k-${reason}`), killed);
+      close(join(root, `k-${reason}`), putStop(join(root, `k-${reason}`), { kind: "failed" }), reason);
+    }
+    const out = list(root);
+    assert.match(out, /終了 2/);
+    assert.match(out, /再開待ち 1/);
+    assert.match(row(out, "k-aborted"), /終了（中止）/);
+    assert.match(row(out, "k-resumed"), /再開待ち/);
+    assert.doesNotMatch(out, /応答なし|実行中/);
+  });
+
+  it("停止が解決した後に動き出した run の heartbeat が古くなれば、応答なし", () => {
+    const root = tmp();
+    putStatus(join(root, "died-again"), { heartbeatAt: ago(5 * MINUTE) });
+    close(join(root, "died-again"), putStop(join(root, "died-again")), "resumed", 10 * MINUTE);
+    assert.match(row(list(root), "died-again"), /応答なし/);
+  });
 
   it("heartbeat が 2 分より古い running は応答なし。新しければ実行中", () => {
     const root = tmp();
@@ -347,6 +404,15 @@ describe("status: run の一覧（<dir> の指定）", () => {
     for (const args of [["status", none], ["status", root, none], ["status", none, root]]) assert.ok(refused(...args).includes(none), args.join(" "));
   });
 
+  it("<dir> をたどれなければ、例外で落ちずに、その場所を示して 30", () => {
+    const root = tmp();
+    const loop = join(root, "loop");
+    symlinkSync(loop, loop);
+    const reason = refused("status", loop);
+    assert.ok(reason.includes(loop), reason);
+    assert.doesNotMatch(reason, /\n\s+at /);
+  });
+
   it("一覧を出す場合に、<dir> 自体が run なら、その <dir> を示して 30", () => {
     const root = tmp();
     const other = tmp();
@@ -354,11 +420,13 @@ describe("status: run の一覧（<dir> の指定）", () => {
     putStatus(join(root, "issue-1"));
     putStatus(join(root, "issue-2"));
     putStop(join(root, "stops-only"));
+    write(join(root, "preparing", "out", "request.json"), "{}");
     for (const [args, run] of [
       [[join(root, "issue-1"), join(root, "issue-2")], join(root, "issue-")],
       [[other, join(root, "issue-2")], join(root, "issue-2")],
       [[other, join(root, "stops-only")], join(root, "stops-only")],
       [[join(root, "stops-only")], join(root, "stops-only")],
+      [[join(root, "preparing")], join(root, "preparing")],
     ] as const) {
       const reason = refused("status", ...args);
       assert.ok(reason.includes(run), reason);

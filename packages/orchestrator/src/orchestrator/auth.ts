@@ -17,6 +17,12 @@ type Field = keyof typeof FIELDS;
 /** gh が GITHUB_TOKEN より優先したり、GHES で使ったりする変数。専用のトークンを指定したら渡さない */
 const OTHER_GITHUB = ["GH_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"];
 
+/** claude が、OAuth のトークンや API キーより優先する変数。Claude の認証情報を指定したら渡さない */
+const OTHER_CLAUDE = [
+  "ANTHROPIC_AUTH_TOKEN",
+  ...["BEDROCK", "VERTEX", "FOUNDRY", "ANTHROPIC_AWS", "ANTHROPIC_GOOGLE_CLOUD", "MANTLE"].map((provider) => `CLAUDE_CODE_USE_${provider}`),
+];
+
 export interface AuthEntry {
   field: Field;
   /** auth に書かれた、値の入った環境変数の名前 */
@@ -55,8 +61,7 @@ export function projectEnv(auth: Auth, authNames: string[], base: NodeJS.Process
     for (const name of [FIELDS.githubTokenEnv, ...OTHER_GITHUB]) delete env[name];
   }
   if (auth?.claudeOauthTokenEnv !== undefined || auth?.anthropicApiKeyEnv !== undefined) {
-    delete env[FIELDS.claudeOauthTokenEnv];
-    delete env[FIELDS.anthropicApiKeyEnv];
+    for (const name of [FIELDS.claudeOauthTokenEnv, FIELDS.anthropicApiKeyEnv, ...OTHER_CLAUDE]) delete env[name];
   }
   for (const { variable, target } of entries) if (base[variable]) env[target] = base[variable];
   return env;

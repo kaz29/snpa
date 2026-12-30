@@ -1,8 +1,7 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { isTty, launchedByShim, shimNote, useColor } from "@snpa/common";
-import { parse } from "yaml";
 import { z } from "zod";
 import { CommandProposer } from "./adapters/command-proposer.js";
 import { GitHubTracker, type RateLimit } from "./adapters/github.js";
@@ -20,6 +19,7 @@ import { RunsRootError, claimOwner, lockRunsRoot } from "./orchestrator/runs-roo
 import { Slots } from "./orchestrator/slots.js";
 import { LegacyStateError, assertNoLegacyStates } from "./orchestrator/state.js";
 import { defaultProjectsDir, loadProjects, type Project } from "./projects.js";
+import { readYaml } from "./yaml.js";
 
 /** `--all` の、同時に動かす run の合計の上限の既定 */
 const DEFAULT_MAX_RUNS = 3;
@@ -97,7 +97,7 @@ function defaultConfigPath(): string {
 /** 設定は YAML として読む。JSON も読める */
 function readConfig(path: string): unknown {
   try {
-    return parse(readFileSync(path, "utf8"));
+    return readYaml(path);
   } catch (e) {
     stopReading(`設定を読めません: ${path}: ${printable((e as Error).message.trim())}`);
   }
@@ -162,7 +162,7 @@ export async function start(argv: string[], { self }: { self?: string[] } = {}):
   }
   const missing = missingAuth(config.auth, process.env);
   if (missing.length) {
-    console.error(missing.map(missingAuthMessage).join("\n"));
+    console.error(missing.map((e) => `${missingAuthMessage(e)}: ${configPath}`).join("\n"));
     return 2;
   }
   if (!target!.env.GITHUB_TOKEN) {

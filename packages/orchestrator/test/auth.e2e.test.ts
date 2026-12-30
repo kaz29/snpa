@@ -17,6 +17,7 @@ const HOST = {
   GITHUB_TOKEN: "secret-common-github",
   CLAUDE_CODE_OAUTH_TOKEN: "secret-common-oauth",
   ANTHROPIC_API_KEY: "secret-common-apikey",
+  ANTHROPIC_AUTH_TOKEN: "secret-common-auth-token",
   GH_TOKEN: "secret-common-gh",
   GH_ENTERPRISE_TOKEN: "secret-common-gh-enterprise",
   GITHUB_ENTERPRISE_TOKEN: "secret-common-github-enterprise",
@@ -251,7 +252,7 @@ describe("プロジェクトごとの認証情報: 起動時の誤り", { concur
         for (const word of ["order-api", field, variable]) assert.ok(output.includes(word), `${word}:\n${output}`);
         // 1 件の起動でも止める
         const single = await refused(gh, ["-f", join(dir, "order-api", "config.yaml")], env);
-        for (const word of [field, variable]) assert.ok(single.includes(word), `${word}:\n${single}`);
+        for (const word of [field, variable, join(dir, "order-api", "config.yaml")]) assert.ok(single.includes(word), `${word}:\n${single}`);
       });
     }
   }
@@ -293,6 +294,42 @@ describe("プロジェクトごとの認証情報: 起動時の誤り", { concur
       }
     });
   }
+});
+
+describe("プロジェクトごとの認証情報: YAML の誤り", { concurrency: 3 }, () => {
+  for (const [name, auth, message] of [
+    ["文法の誤りがある", "auth: githubTokenEnv: ghp_WrittenByMistake", /設定を読めません: .*config\.yaml.*1 行目の 7 文字目/],
+    ["未定義のエイリアスがある", "auth:\n  githubTokenEnv: *ghp_WrittenByMistake", /設定を読めません: .*config\.yaml/],
+  ] as const) {
+    it(`${name}設定は、書かれたトークンを出さずに止める`, T, async () => {
+      const gh = await fakeGitHub();
+      const dir = projectsRoot();
+      const path = join(dir, "order-api", "config.yaml");
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, `${auth}\n`);
+      for (const args of [all(dir), all(dir, "--check"), ["-f", path]]) {
+        const output = await refused(gh, args, HOST);
+        assert.match(output, message);
+        assert.ok(!output.includes("WrittenByMistake"), output);
+      }
+    });
+  }
+
+  it("値がタグとして読める設定でも、解析の警告で値を出さない", T, async () => {
+    const gh = await fakeGitHub();
+    const dir = projectsRoot();
+    add(dir, gh, "order-api");
+    const path = join(dir, "order-api", "config.yaml");
+    const text = readFileSync(path, "utf8");
+    const tagged = text.replace('"githubTokenEnv":', '"githubTokenEnv": !ghp_WrittenByMistake ');
+    assert.notEqual(tagged, text);
+    writeFileSync(path, tagged);
+    for (const args of [all(dir, "--check"), ["--check", "-f", path]]) {
+      const p = snpaStart(args, { env: { ...HOST, ...DEDICATED } });
+      assert.equal(await p.exitCode(), 0, p.output());
+      assert.ok(!p.output().includes("WrittenByMistake"), p.output());
+    }
+  });
 });
 
 /** `--all --check` の出力のうち、name の見出しから次の見出しまで */

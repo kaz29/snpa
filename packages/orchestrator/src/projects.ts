@@ -2,15 +2,15 @@
  * `snpa start --all` のプロジェクトの置き場（<dir>/<名前>/config.yaml）の一覧、読み込み、検証（docs/orchestrator.md「複数のプロジェクト」）。
  * 誤りは 1 つずつ止めず、まとめて返す。
  */
-import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
-import { parse } from "yaml";
 import { z } from "zod";
 import { printable } from "./default-config.js";
 import { missingAuth, missingAuthMessage } from "./orchestrator/auth.js";
 import { Config } from "./orchestrator/config.js";
 import { normalizeBase } from "./orchestrator/runs-root.js";
+import { readYaml } from "./yaml.js";
 
 export const defaultProjectsDir = () => join(homedir(), ".snpa", "projects");
 
@@ -59,7 +59,7 @@ function loadProject(dir: string, { transform = (raw) => raw, requireProposer, a
   const path = join(dir, "config.yaml");
   let raw: unknown;
   try {
-    raw = parse(readFileSync(path, "utf8"));
+    raw = readYaml(path);
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return { errors: [`config.yaml がありません: ${path}`] };
     return { errors: [`設定を読めません: ${path}: ${(e as Error).message.trim()}`] };

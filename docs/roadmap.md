@@ -70,5 +70,6 @@
 - [x] タグから npm に公開する workflow と手順（[release.md](release.md)、D42） (#106)
 - [x] テストに必要な付随サービス（DB など）。詳細は [services.md](services.md)（D38） (#97, #98)
 - [ ] GHES での動作確認（`repo.apiBase`）。使う環境が出てきたら (#89)
+- [ ] sandbox の中の AI に Copilot CLI も選べるようにする。設計案は [copilot-cli.md](copilot-cli.md)。実装の前に、人が本物の PAT と CLI で確かめる (#77)
 - [ ] クラウドで動かす。設計案は [cloud.md](cloud.md)
 - [ ] 複数リポジトリ対応。設計案は [cloud.md](cloud.md)「複数のリポジトリ」（段階 1 の `snpa start --all` は実装済み）

@@ -2,13 +2,13 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BlockerProposal } from "../orchestrator/ports.js";
-import { checkProposals, duplicateProposalKey, envWithoutGitHubTokens, inputJson, INSTRUCTIONS, InvalidOutputError, parseJson, runCli, runProposer, VERSION_TIMEOUT_MS } from "./common.js";
+import { checkProposals, duplicateProposalKey, envWithoutGitHubTokens, idOfKey, inputJson, INSTRUCTIONS, InvalidOutputError, parseJson, runCli, runProposer, VERSION_TIMEOUT_MS } from "./common.js";
 import type { ProposeOptions, ProposerInput } from "./common.js";
 
 /** Copilot CLI には出力の JSON Schema を指定する引数が無いので、指示で形を伝える。守られる保証は無いので、出力は必ず検証する。 */
 const OUTPUT_FORMAT = `出力は次の形の JSON だけにする。前後に説明文を付けず、コードブロックの記号（\`\`\`）でも囲まない。
 
-{"proposals": {"<blockers の id>": {"answer": "<回答案>", "rationale": "<根拠>"}}}`;
+{"proposals": {"<blockers の key>": {"answer": "<回答案>", "rationale": "<根拠>"}}}`;
 
 /** COPILOT_GITHUB_TOKEN は Copilot 専用の認証なので残す。COPILOT_ALLOW_ALL は、ツールを確認なしで使えるようにするので除く。 */
 function childEnv(home: string): NodeJS.ProcessEnv {
@@ -36,7 +36,7 @@ async function proposeWithCopilot(input: ProposerInput, o: ProposeOptions): Prom
   const stdout = await runCopilot(o.bin, args, stdin, o.timeoutMs);
   const output = parseJson("copilot", stdout);
   const duplicated = duplicateProposalKey(stdout);
-  if (duplicated !== undefined) throw new InvalidOutputError(`blockerId が重複しています: ${duplicated}`);
+  if (duplicated !== undefined) throw new InvalidOutputError(`blockerId が重複しています: ${idOfKey(duplicated, input.blockers)}`);
   return checkProposals(output, input.blockers);
 }
 

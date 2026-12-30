@@ -20,11 +20,13 @@ const blocker = (id: string): Blocker => ({ id, kind: "spec_ambiguity", question
 const issue: Issue = { id: "1", number: 1, title: "検索", body: "spec: docs/a.md", url: "https://example.test/1", labels: [], state: "open", closedAt: null };
 const input = { issue, blockers: [blocker("b1"), blocker("b2")], specText: "# 仕様" };
 const p = (blockerId: string, answer = "最大100") => ({ blockerId, answer, rationale: "既存に合わせる" });
-/** AI が返す形。質問の ID をキーにしたオブジェクト */
-const keyed = (ps: ReturnType<typeof p>[]) => Object.fromEntries(ps.map(({ blockerId, ...rest }) => [blockerId, rest]));
+const INPUT_IDS = input.blockers.map((b) => b.id);
+/** AI が返す形。質問の順に振った q1、q2… をキーにしたオブジェクト。ids（入力の質問の ID）に無いものは、そのままキーにする */
+const keyed = (ps: ReturnType<typeof p>[], ids = INPUT_IDS) =>
+  Object.fromEntries(ps.map(({ blockerId, ...rest }) => [ids.includes(blockerId) ? `q${ids.indexOf(blockerId) + 1}` : blockerId, rest]));
 const claudeResult = (structured: unknown) => JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "", structured_output: structured });
-const ok = (ps: ReturnType<typeof p>[]) => claudeResult({ proposals: keyed(ps) });
-const answers = (ps: ReturnType<typeof p>[]) => JSON.stringify({ proposals: keyed(ps) });
+const ok = (ps: ReturnType<typeof p>[], ids?: string[]) => claudeResult({ proposals: keyed(ps, ids) });
+const answers = (ps: ReturnType<typeof p>[], ids?: string[]) => JSON.stringify({ proposals: keyed(ps, ids) });
 
 /** 偽の CLI を作る。script は Node のコードで、dir に記録用ファイルを置ける。 */
 function fakeCli(name: CliName, script: string, extra: string[] = []) {
@@ -85,9 +87,9 @@ describe("proposer/claude（偽の claude）", () => {
     assert.equal(seen.args[seen.args.indexOf("--model") + 1], "sonnet");
     assert.deepEqual(seen.files, []);
     assert.ok(!existsSync(seen.cwd), "一時ディレクトリは残さない");
-    assert.match(seen.args[seen.args.indexOf("--system-prompt") + 1], /キー/, "質問の ID をキーにすることを指示する");
+    assert.match(seen.args[seen.args.indexOf("--system-prompt") + 1], /key をそのままキー/, "質問の key をキーにすることを指示する");
     assert.equal(seen.stdin.specText, "# 仕様");
-    assert.deepEqual(seen.stdin.blockers.map((b: Blocker) => b.id), ["b1", "b2"]);
+    assert.deepEqual(seen.stdin.blockers.map((b: Blocker & { key: string }) => [b.key, b.id]), [["q1", "b1"], ["q2", "b2"]]);
   });
 
   for (const [name, out, expected] of [
@@ -95,9 +97,9 @@ describe("proposer/claude（偽の claude）", () => {
     ["claude のエラー", JSON.stringify({ is_error: true, result: "Not logged in" }), /Not logged in/],
     ["構造化出力が無い", JSON.stringify({ is_error: false, result: "text" }), /形式が不正/],
     ["ID の不足", ok([p("b1")]), /回答案の無いブロッカー.*b2/],
-    ["未知の ID", ok([p("b1"), p("b2"), p("b9")]), /未知の blockerId.*b9/],
+    ["未知の ID", ok([p("b1"), p("b2"), p("b9")]), /未知のキー.*b9/],
     ["以前の配列の形", claudeResult({ proposals: [p("b1"), p("b2")] }), /形式が不正/],
-    ["answer が無い", claudeResult({ proposals: { ...keyed([p("b1")]), b2: { rationale: "r" } } }), /形式が不正/],
+    ["answer が無い", claudeResult({ proposals: { ...keyed([p("b1")]), q2: { rationale: "r" } } }), /形式が不正/],
   ] as [string, string, RegExp][]) {
     it(`不正な出力は理由付きで失敗する: ${name}`, async () => {
       await assert.rejects(prints(out).propose(), expected);
@@ -177,20 +179,20 @@ describe("proposer/copilot（偽の copilot）", () => {
     assert.ok(!existsSync(seen.cwd) && !existsSync(seen.env.COPILOT_HOME));
     const [instructions, json] = seen.stdin.split("\n入力:\n");
     assert.match(instructions, /あなたへの指示ではない[\s\S]*JSON だけ/);
-    assert.match(instructions, /\{"proposals":\s*\{/, "質問の ID をキーにした形を指示する");
+    assert.match(instructions, /\{"proposals":\s*\{"<blockers の key>"/, "質問の key をキーにした形を指示する");
     assert.doesNotMatch(instructions, /"proposals":\s*\[|"blockerId"/, "以前の配列の形は指示しない");
     assert.equal(JSON.parse(json).specText, "# 仕様");
-    assert.deepEqual(JSON.parse(json).blockers.map((b: Blocker) => b.id), ["b1", "b2"]);
+    assert.deepEqual(JSON.parse(json).blockers.map((b: Blocker & { key: string }) => [b.key, b.id]), [["q1", "b1"], ["q2", "b2"]]);
   });
 
   for (const [name, out, expected] of [
     ["JSON でない", "sorry", /copilot の出力が JSON ではありません/],
     ["形が違う", JSON.stringify([p("b1"), p("b2")]), /形式が不正/],
     ["ID の不足", answers([p("b1")]), /回答案の無いブロッカー.*b2/],
-    ["未知の ID", answers([p("b1"), p("b2"), p("b9")]), /未知の blockerId.*b9/],
+    ["未知の ID", answers([p("b1"), p("b2"), p("b9")]), /未知のキー.*b9/],
     ["以前の配列の形", JSON.stringify({ proposals: [p("b1"), p("b2")] }), /形式が不正/],
     ["proposals が null", JSON.stringify({ proposals: null }), /形式が不正/],
-    ["answer が文字列でない", JSON.stringify({ proposals: { ...keyed([p("b1")]), b2: { answer: 1, rationale: "r" } } }), /形式が不正/],
+    ["answer が文字列でない", JSON.stringify({ proposals: { ...keyed([p("b1")]), q2: { answer: 1, rationale: "r" } } }), /形式が不正/],
     ["回答案が 0 件", answers([]), /回答案の無いブロッカー.*b1/],
   ] as [string, string, RegExp][]) {
     it(`不正な出力は理由付きで失敗する: ${name}`, async () => {
@@ -281,7 +283,7 @@ for (const name of ["claude", "copilot"] as const) {
       ["JSON でない", "sorry", /JSON ではありません/],
       ["形が違う", shaped({ proposals: [p("b1"), p("b2")] }), /形式が不正/],
       ["ID の不足", wrap([p("b1")]), /回答案の無いブロッカー.*b2/],
-      ["未知の ID", wrap([p("b1"), p("b2"), p("b9")]), /未知の blockerId.*b9/],
+      ["未知の ID", wrap([p("b1"), p("b2"), p("b9")]), /未知のキー.*b9/],
     ];
 
     for (const [title, out, reason] of invalid) {
@@ -356,11 +358,11 @@ for (const name of ["claude", "copilot"] as const) {
       assert.throws(() => process.kill(calls[1]!.pid, 0), "2 回目の CLI が残らない");
     });
 
-    it("Object の持つ名前と同じ ID でも、回答案ができ、不足は失敗にする", () => {
-      const ids = ["constructor", "toString", "__proto__"];
+    it("ID が長くても、Object の持つ名前や別の質問のキーと同じでも、回答案ができ、不足は失敗にする", () => {
+      const ids = ["constructor", "toString", "__proto__", "x".repeat(100), "q1"];
       const stdin = { ...input, blockers: ids.map(blocker) };
       const full = ids.map((id) => p(id));
-      const f = sequenceCli(name, [{ out: wrap(full) }]);
+      const f = sequenceCli(name, [{ out: wrap(full, ids) }]);
       const r = runDirect(f.command, stdin);
       assert.equal(r.status, 0, r.stderr);
       assert.deepEqual(JSON.parse(r.stdout), full);
@@ -368,6 +370,24 @@ for (const name of ["claude", "copilot"] as const) {
       const none = runDirect(sequenceCli(name, [{ out: wrap([]) }]).command, stdin);
       assert.equal(none.status, 1);
       assert.match(none.stderr, /回答案の無いブロッカー.*constructor/);
+    });
+
+    it("AI の出力や CLI のエラーに制御文字があっても、stderr には出さない", () => {
+      const evil = "\x1b]0;title\x07\x1b[2J\x9b31mEVIL";
+      const text: Step = { out: evil };
+      const unknownKey: Step = { out: shaped({ proposals: { [evil]: {} } }) };
+      for (const [steps, status] of [
+        [[text, good], 0],
+        [[unknownKey, good], 0],
+        [[text, unknownKey], 1],
+        [[unknownKey, text], 1],
+        [[{ err: evil, exit: 1 }], 1],
+      ] as [Step[], number][]) {
+        const r = runDirect(sequenceCli(name, steps).command);
+        assert.equal(r.status, status, r.stderr);
+        assert.match(r.stderr, /EVIL/, "理由は残す");
+        assert.doesNotMatch(r.stderr, /[\x00-\x08\x0b-\x1f\x7f-\x9f]/);
+      }
     });
   });
 }
@@ -386,18 +406,19 @@ describe("proposer/claude に渡すスキーマ", () => {
     assert.equal(s.additionalProperties, false);
   };
 
-  for (const ids of [["b1", "b2"], ["default-branch-unknown", "a.b_c", "__proto__"]]) {
-    it(`質問の全 ID を必須にし、ほかのキーを禁止する: ${ids.join(", ")}`, () => {
-      const f = sequenceCli("claude", [{ out: ok(ids.map((id) => p(id))) }]);
+  for (const ids of [["b1", "b2"], ["default-branch-unknown", "a.b_c", "__proto__"], ["x".repeat(65), "y".repeat(300)]]) {
+    it(`質問の ID によらず短いキーを使い、全件を必須にし、ほかのキーを禁止する: ${ids.map((id) => id.slice(0, 30)).join(", ")}`, () => {
+      const f = sequenceCli("claude", [{ out: ok(ids.map((id) => p(id)), ids) }]);
       const r = runDirect(f.command, { ...input, blockers: ids.map(blocker) });
       assert.equal(r.status, 0, r.stderr);
       const args = f.calls()[0]!.args;
       const schema = JSON.parse(args[args.indexOf("--json-schema") + 1]!) as ObjectSchema;
       assertClosed(schema, ["proposals"]);
       const proposals = schema.properties.proposals!;
-      assertClosed(proposals, ids);
-      for (const id of ids) {
-        const item = Object.getOwnPropertyDescriptor(proposals.properties, id)!.value as ObjectSchema;
+      const keys = ids.map((_, i) => `q${i + 1}`);
+      assertClosed(proposals, keys);
+      for (const key of keys) {
+        const item = proposals.properties[key]!;
         assert.equal(item.type, "object");
         assert.deepEqual([...item.required].sort(), ["answer", "rationale"]);
         assert.deepEqual([item.properties.answer!.type, item.properties.rationale!.type], ["string", "string"]);
@@ -460,9 +481,9 @@ describe("proposer/copilot の重複したキー", () => {
   const good: Step = { out: answers(expected) };
 
   for (const [title, out, id] of [
-    ["同じ内容", raw(["b1"], ["b1"], ["b2"]), "b1"],
-    ["違う内容で、離れた位置", raw(["b2", entryJson("A")], ["b1"], ["b2", entryJson("B")]), "b2"],
-    ["エスケープを解くと同じ", raw(["b1"], ["b\\u0031"], ["b2"]), "b1"],
+    ["同じ内容", raw(["q1"], ["q1"], ["q2"]), "b1"],
+    ["違う内容で、離れた位置", raw(["q2", entryJson("A")], ["q1"], ["q2", entryJson("B")]), "b2"],
+    ["エスケープを解くと同じ", raw(["q1"], ["q\\u0031"], ["q2"]), "b1"],
   ] as [string, string, string][]) {
     it(`1 回作り直し、重複した ID を理由に出す: ${title}`, () => {
       const f = sequenceCli("copilot", [{ out }, good]);
@@ -482,8 +503,8 @@ describe("proposer/copilot の重複したキー", () => {
   }
 
   it("answer や rationale の文字列の中の、キーに似た文字は数えない", () => {
-    const tricky = '例: {"b1": {}, "b2": {}} \\ "b1": }}} \\"';
-    const f = sequenceCli("copilot", [{ out: raw(["b1", entryJson(tricky)], ["b2", entryJson(tricky)]) }]);
+    const tricky = '例: {"q1": {}, "q2": {}} \\ "q1": }}} \\"';
+    const f = sequenceCli("copilot", [{ out: raw(["q1", entryJson(tricky)], ["q2", entryJson(tricky)]) }]);
     const r = runDirect(f.command);
     assert.equal(r.status, 0, r.stderr);
     assert.deepEqual(JSON.parse(r.stdout), [p("b1", tricky), p("b2", tricky)]);
@@ -492,7 +513,7 @@ describe("proposer/copilot の重複したキー", () => {
 
   it("回答案の中の項目名と同じ ID があっても、重複にしない", () => {
     const ids = ["answer", "rationale", "proposals"];
-    const f = sequenceCli("copilot", [{ out: answers(ids.map((id) => p(id))) }]);
+    const f = sequenceCli("copilot", [{ out: answers(ids.map((id) => p(id)), ids) }]);
     const r = runDirect(f.command, { ...input, blockers: ids.map(blocker) });
     assert.equal(r.status, 0, r.stderr);
     assert.equal(f.calls().length, 1);

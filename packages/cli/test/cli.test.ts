@@ -91,7 +91,7 @@ describe("snpa コマンドの振り分け", () => {
 
   it("propose: 回答案だけを stdout に出す。知らない AI は使い方を出して失敗", () => {
     const proposals = [{ blockerId: "b1", answer: "最大100", rationale: "既存に合わせる" }];
-    const keyed = { b1: { answer: "最大100", rationale: "既存に合わせる" } };
+    const keyed = { q1: { answer: "最大100", rationale: "既存に合わせる" } };
     const claude = fakeClaude(`console.log(${JSON.stringify(JSON.stringify({ is_error: false, structured_output: { proposals: keyed } }))})`);
     const input = JSON.stringify({ issue: { number: 1, title: "t", body: "b" }, blockers: [{ id: "b1", kind: "other", question: "?" }], specText: null });
     const r = snpa(["propose", "claude", "--claude-bin", claude], { input });

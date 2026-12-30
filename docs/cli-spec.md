@@ -176,7 +176,7 @@ reviewPoints: ["セキュリティ", "テストの網羅性", ...]
 - 前提と違うところは、`extends` で変える（[継承](#継承extends)）。たとえば lint が無ければ `lint: null`。
 - 同梱するのは、CI で動かして確かめられるものだけ。`pnpm test:stacks` が、すべての同梱のスタックについて、小さなサンプルの `setup`、テスト、依存の追加を、本物のイメージとレジストリで確かめる。スタックを足すときは `packages/sandbox/test/stacks/<name>/` にサンプルも足す（無いと失敗する）。
 - MySQL などが必要なテストは、継承したスタックに `services` を書いて動かす（[services.md](services.md)）。同梱のスタックには無い。
-- 写して使うサンプルは [examples/stacks/](../examples/stacks/) に置く。今は CakePHP + PostgreSQL 用の `examples/stacks/php-cakephp-postgres` だけ。PHP の版と拡張は案件ごとに違い、イメージは利用者がビルドする。イメージが無いと動かない定義なので同梱しない（`stacks list` などには出ない。[D214](decisions/D214-sample-stacks.md)）。使い方は [container.md](container.md)「PHP の版と拡張」。
+- 写して使うサンプルは [examples/stacks/](../examples/stacks/) に置く。NestJS と Next.js で Prisma を使うための `examples/stacks/nestjs-prisma` と `examples/stacks/nextjs-prisma`（[services.md](services.md)「Prisma を使うサンプル」）と、CakePHP + PostgreSQL 用の `examples/stacks/php-cakephp-postgres` がある。CakePHP のサンプルは、PHP の版と拡張は案件ごとに違い、イメージは利用者がビルドする。イメージが無いと動かない定義なので同梱しない（`stacks list` などには出ない。[D214](decisions/D214-sample-stacks.md)）。使い方は [container.md](container.md)「PHP の版と拡張」。
 
 ### 置き場所
 同梱のスタック（このリポジトリの `stacks/`）は常に使える。利用者は `~/.snpa/stacks/<name>/` に自分のスタックを足せる。チームで共有するときは、別のリポジトリなどに置いて `--stacks-dir <dir>` で指定する（`~/.snpa/stacks` の代わりにそこを見る）。対象リポジトリには置かない（D18）。

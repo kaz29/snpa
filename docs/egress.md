@@ -76,6 +76,17 @@ flowchart LR
 
 プロキシの環境変数を見ないプログラムは、名前解決の失敗（`EAI_AGAIN`、`Could not resolve host` など）になり、断った記録は残らない。そのプログラムの設定で `http://egress-proxy:8080` を指定する。
 
+### Prisma を使うときの通信先
+サンプルの [examples/stacks/nestjs-prisma](../examples/stacks/nestjs-prisma) と [examples/stacks/nextjs-prisma](../examples/stacks/nextjs-prisma) では、npm のレジストリのほかは次のように扱う。使い方と前提は [services.md](services.md)「Prisma を使うサンプル」。
+
+| 宛先 | 扱い | 根拠 |
+|---|---|---|
+| `binaries.prisma.sh` | 許可する | 実案件の run（Prisma 6.19.3）で、断られると `prisma generate` が失敗した |
+| `checkpoint.prisma.io` | 許可しない。環境変数 `CHECKPOINT_DISABLE` で止める | 同じ案件で、断られても `generate` は成功した |
+| `telemetry.nextjs.org` | 許可しない。環境変数 `NEXT_TELEMETRY_DISABLED` で止める | 断られても run は最後まで進んだ |
+
+`next/font/google` を使うリポジトリを `next build` するときは、`fonts.googleapis.com` と `fonts.gstatic.com` も `allowHosts` に足す（この 2 つを足したビルドは未確認）。
+
 ## 中継の本文の検査
 Claude の API は、要求の本文の指定によって、Anthropic の側から外と通信する。中継が本文を見ずに通すと、作業用コンテナの中のプログラムが、これを使って `allowHosts` の外とやり取りできる（#112）。
 

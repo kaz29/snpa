@@ -29,7 +29,7 @@ describe("配布物", () => {
     const stacks = execFileSync("git", ["ls-files", "stacks"], { cwd: repo, encoding: "utf8" }).trim().split("\n");
     assert.deepEqual(files.sort(), [
       "LICENSE", "README.md", "package.json",
-      "dist/snpa.mjs", "dist/proxy-server.mjs", "dist/egress-server.mjs",
+      "dist/snpa.mjs", "dist/proxy-server.mjs", "dist/egress-server.mjs", "dist/registry-preload.cjs",
       ...stacks.map((path) => `dist/${path}`),
       "dist/skills/snpa-watch/SKILL.md",
     ].sort());

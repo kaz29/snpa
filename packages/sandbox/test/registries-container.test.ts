@@ -58,6 +58,8 @@ describe("レジストリの認証（実際の Docker）", { skip: noDocker }, (
   const CONFLICT = [
     "@my-org:registry=https://wrong.example.com/",
     `//${HOST}/:_authToken=\${NODE_AUTH_TOKEN}`,
+    // npm は、パスの長いキーを優先する。tarball は /download/ の下にある
+    `//${HOST}/download/:_authToken=\${NODE_AUTH_TOKEN}`,
     "",
   ].join("\n");
 

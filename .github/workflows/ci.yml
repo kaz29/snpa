@@ -16,9 +16,18 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check:
-    name: typecheck / test
+  # CPU を取り合わないよう、時間のかかるパッケージは別の job にする（docs/contract-test.md）。
+  # 「その他」は除外で書き、パッケージを足したときに漏れないようにする
+  test:
+    name: テスト（${{ matrix.target.name }}）
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - { name: sandbox, script: "pnpm --filter @snpa/sandbox test" }
+          - { name: orchestrator, script: "pnpm --filter @snpa/orchestrator test" }
+          - { name: typecheck・その他, script: "pnpm typecheck && pnpm -r --no-bail --filter '!@snpa/sandbox' --filter '!@snpa/orchestrator' test" }
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7.0.1
@@ -31,8 +40,28 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm typecheck
-      - run: pnpm test
+      - run: ${{ matrix.target.script }}
+
+  # main のルールが求める名前。分けた job がすべて成功したときだけ成功する。
+  # 省略された job は必須のチェックでも成功として扱われるので、always() で必ず動かして確かめる
+  check:
+    name: typecheck / test
+    needs: [test]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: 分けた job がすべて成功したか確かめる
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "結果: $RESULTS"
+          for result in ${RESULTS:-none}; do
+            if [ "$result" != success ]; then
+              echo "::error::分けた job に、成功しなかったものがあります（$result）。「テスト」の各 job を見てください"
+              exit 1
+            fi
+          done
 
   # コンテナのテストどうしが同じマシンで競合しないよう、別の job にする（docs/contract-test.md）
   e2e-real:

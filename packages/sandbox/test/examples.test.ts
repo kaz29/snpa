@@ -35,10 +35,15 @@ const cli = (home: string, ...args: string[]) => {
 /** 見出しから、同じか上の階層の次の見出しまで */
 function section(path: string, title: string): string {
   const lines = read(path).split("\n");
-  const start = lines.findIndex((l) => /^#+ /.test(l) && l.replace(/^#+ /, "") === title);
+  // コードブロックの中の `# ` は、見出しではなくコメント
+  let fenced = false;
+  const levels = lines.map((l) => {
+    if (l.startsWith("```")) fenced = !fenced;
+    return fenced ? undefined : /^(#+) /.exec(l)?.[1]!.length;
+  });
+  const start = lines.findIndex((l, i) => levels[i] !== undefined && l.replace(/^#+ /, "") === title);
   assert.ok(start >= 0, `${path} に「${title}」がある`);
-  const level = lines[start]!.indexOf(" ");
-  const end = lines.findIndex((l, i) => i > start && new RegExp(`^#{1,${level}} `).test(l));
+  const end = levels.findIndex((level, i) => i > start && level !== undefined && level <= levels[start]!);
   return lines.slice(start, end < 0 ? undefined : end).join("\n");
 }
 

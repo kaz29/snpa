@@ -126,6 +126,36 @@ image: my-php:8.4
 ```
 手元にあるイメージは、レジストリから取得せずにそのまま使う。
 
+#### CakePHP + PostgreSQL のサンプル
+CakePHP 5 に必須の `intl` と、PostgreSQL につなぐ `pdo_pgsql` は `composer:2` に無い。この 2 つを足した PHP 8.4 のイメージと、`php-composer` を継承して `postgres:16-alpine` のサービス（[services.md](services.md)）を足すスタックを、[examples/stacks/php-cakephp-postgres](../examples/stacks/php-cakephp-postgres) に置いている。写して使う（snpa のリポジトリの直下で）。
+
+```bash
+docker build -t my-cakephp:8.4 examples/stacks/php-cakephp-postgres
+mkdir -p ~/.snpa/stacks
+cp -R examples/stacks/php-cakephp-postgres ~/.snpa/stacks/
+snpa stacks validate php-cakephp-postgres
+```
+
+PHP の版や拡張が違うときは、写した先の `Dockerfile` と `stack.yaml` の `image` を変える。
+
+前提は、CakePHP 5 の `cakephp/app` のひな形に沿っていること。
+
+| 前提 | 違うとき |
+|---|---|
+| `composer.json` の `scripts` に `test` と `cs-check` がある | `cs-check` が無ければ、`stack.yaml` の `lint` の行を消す |
+| `test` 接続が `DATABASE_TEST_URL` を読む | 読むように直すか、読む変数の名前を `env` に書く。指定が効かないと、ひな形は SQLite を使う。URL の `?encoding=utf8&cacheMetadata=false` は残す（ひな形の `utf8mb4` は PostgreSQL に無く、テーブル定義のキャッシュは DB を空に戻しても残る） |
+| `config/app_local.php` を、`composer install` の後の `App\Console\Installer::postInstall` が作る | `setup` で用意する（下の例） |
+| `tests/bootstrap.php` で `Migrator` を動かす | `test` にマイグレーションを含める（例: `bin/cake migrations migrate -c test && composer test`） |
+
+```yaml
+# config/app_local.php を作るスクリプトが無いとき。setup は丸ごと置き換わるので、composer install も書く
+setup:
+  - composer install
+  - test -f config/app_local.php || cp config/app_local.example.php config/app_local.php
+```
+
+`pnpm test:stacks` が、このサンプルをビルドし、小さなアプリで `setup`、テスト、lint、依存の追加を確かめる。本物の Claude での run は未確認。
+
 ## コンテナの構成
 
 ```mermaid

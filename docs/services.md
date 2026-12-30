@@ -77,6 +77,8 @@ services:
 
 `env` のようにサービスの中までキー単位で重ねると、MySQL を PostgreSQL に替えたときに `MYSQL_…` が残る。
 
+CakePHP + PostgreSQL で使う例は [examples/stacks/php-cakephp-postgres](../examples/stacks/php-cakephp-postgres)。使い方と前提は [container.md](container.md)「PHP の版と拡張」。
+
 ## いつ起動し、いつ作り直すか
 
 ```mermaid

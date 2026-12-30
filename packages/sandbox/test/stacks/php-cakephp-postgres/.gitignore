@@ -1,0 +1,4 @@
+/vendor/
+/config/app_local.php
+/tmp/
+/.phpunit.cache/

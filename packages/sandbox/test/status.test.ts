@@ -95,7 +95,6 @@ describe("status", () => {
       [["status", runDir("{").dir], /壊れているか/],
       [["status", runDir('{"schemaVersion":1}').dir], /契約に合っていません/],
       [["status"], /usage/],
-      [["status", dir, "extra"], /usage/],
       [["status", dir, "--stack", "x"], /usage/],
     ];
     for (const [args, message] of cases) {

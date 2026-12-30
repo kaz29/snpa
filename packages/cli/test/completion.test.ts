@@ -50,9 +50,17 @@ describe("補完の候補", () => {
   });
 
   it("status は --follow を補完でき、その後もディレクトリを補完する", () => {
-    assert.deepEqual(complete("status", "-"), ["--follow"]);
+    assert.deepEqual(complete("status", "-").sort(), ["--all", "--follow", "--projects-dir"]);
     assert.deepEqual(complete("status", "--follow", ""), [":dirs"]);
     assert.ok(!complete("status", "--follow", "-").includes("--follow"));
+  });
+
+  it("status の <dir> は何度も補完し、--all なら <dir> を補完しない", () => {
+    assert.deepEqual(complete("status", "runs", ""), [":dirs"]);
+    assert.deepEqual(complete("status", "--follow", "a", "b", ""), [":dirs"]);
+    assert.deepEqual(complete("status", "--all", "--projects-dir", ""), [":dirs"]);
+    assert.deepEqual(complete("status", "--all", "").filter((c) => !c.startsWith("-")), []);
+    assert.ok(complete("status", "--all", "-").includes("--follow"));
   });
 
   it("watch はディレクトリと --since を、skill は install とそのオプションを補完する", () => {

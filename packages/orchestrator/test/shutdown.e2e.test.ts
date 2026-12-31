@@ -8,7 +8,7 @@ import { dirname, join, resolve } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { Config } from "../src/orchestrator/config.js";
-import { ProcessRunner, commandLineOf } from "../src/orchestrator/runner.js";
+import { ProcessRunner } from "../src/orchestrator/runner.js";
 import { T, body, dirOf, settle, setup, sleep, stateOf, type Setup } from "./helpers.js";
 
 /** 起動するもの。SNPA_CLI に snpa の入口の絶対パスを指定すると、`snpa start` で動かす */
@@ -20,7 +20,6 @@ const until = async (cond: () => boolean, what: string, ms = 30_000) => {
     await sleep(30);
   }
 };
-const alive = (pid: number) => commandLineOf(pid) !== null;
 const lifecycle = (s: Setup, n: number) => {
   const p = join(dirOf(s, n), "out", "lifecycle.log");
   return existsSync(p) ? readFileSync(p, "utf8").trim().split("\n") : [];

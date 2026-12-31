@@ -2,24 +2,22 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { it } from "node:test";
 import { readReplies, writeDraft, writeReceipt, writeReply, writeStop } from "@snpa/common";
-import { TSX } from "./helpers.js";
-
-const SCRIPT = resolve(import.meta.dirname, "../scripts/reply.ts");
+import { SNPA } from "./helpers.js";
 
 /** 画面の消去、色、端末の題名、行頭への復帰、C1 の CSI、双方向制御文字を混ぜた文 */
 const evil = (name: string) => `\x1b[2J\x1b[31m${name}\x1b[0m\r\x1b]0;題名\x07\u009b1m\u061c\u200e\u200f\u202e\u2066\n${name}の次の行`;
 /** タブと改行を除く制御文字と、双方向制御文字 */
 const CONTROL = /[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
 
-it("scripts/reply.ts: 停止を表示し、検証してから回答を書く", () => {
+it("snpa reply: 停止を表示し、検証してから回答を書く", () => {
   const root = mkdtempSync(join(tmpdir(), "reply-"));
   const dir = join(root, "issue-1");
   const createdAt = new Date().toISOString();
   const run = (...a: string[]) => {
-    const r = spawnSync(TSX, [SCRIPT, root, ...a], { encoding: "utf8" });
+    const r = spawnSync(process.execPath, [SNPA, "reply", root, ...a], { encoding: "utf8" });
     return { code: r.status, out: r.stdout + r.stderr };
   };
   const blockers = ["b1", "b2"].map((id) => ({ id, kind: "other" as const, question: `${id} は？` }));
@@ -43,10 +41,10 @@ it("scripts/reply.ts: 停止を表示し、検証してから回答を書く", (
   assert.equal(readReplies(dir).length, 2);
 });
 
-it("scripts/reply.ts: 停止の内容にある制御文字を端末に出さない", () => {
+it("snpa reply: 停止の内容にある制御文字を端末に出さない", () => {
   const root = mkdtempSync(join(tmpdir(), "reply-"));
   const createdAt = new Date().toISOString();
-  const run = (...a: string[]) => spawnSync(TSX, [SCRIPT, root, ...a], { encoding: "utf8" });
+  const run = (...a: string[]) => spawnSync(process.execPath, [SNPA, "reply", root, ...a], { encoding: "utf8" });
 
   const dir = join(root, "issue-1");
   writeStop(dir, {
@@ -80,14 +78,14 @@ it("scripts/reply.ts: 停止の内容にある制御文字を端末に出さな�
   assert.doesNotMatch(unreadable.stderr, CONTROL);
 });
 
-it("scripts/reply.ts: 表示した文と同じ文を保存する", () => {
+it("snpa reply: 表示した文と同じ文を保存する", () => {
   const root = mkdtempSync(join(tmpdir(), "reply-"));
   const createdAt = new Date().toISOString();
   const dir = join(root, "issue-1");
   const blocker = (id: string) => ({ id, kind: "other" as const, question: "?", evidence: "", impact: "", options: [] });
   writeStop(dir, { runId: "issue-1", createdAt, kind: "blocked", message: "m", allowedActions: ["resume", "abort"], blockers: [blocker("b1"), blocker("b2")] });
   writeDraft(dir, { stopId: "001", createdAt, proposals: [{ blockerId: "b1", answer: evil("案"), rationale: "" }] });
-  const resume = (...a: string[]) => spawnSync(TSX, [SCRIPT, root, "issue-1", "resume", "--use-draft", "--by", "kaz29", ...a], { encoding: "utf8" });
+  const resume = (...a: string[]) => spawnSync(process.execPath, [SNPA, "reply", root, "issue-1", "resume", "--use-draft", "--by", "kaz29", ...a], { encoding: "utf8" });
 
   assert.equal(resume("--answer", "b2=\x1b[2J\u202e").status, 1, "見える文字が無ければ、空の回答として断る");
   const r = resume("--answer", `b2=${evil("人の回答")}`, "--instructions", evil("指示"));

@@ -4,6 +4,7 @@
 import { fileURLToPath } from "node:url";
 import { register } from "tsx/esm/api";
 
-register();
+// 既定では起動した場所の tsconfig.json が効くので、読ませない
+register({ tsconfig: false });
 const { main } = await import("../src/main.ts");
 process.exit(await main(process.argv.slice(2), fileURLToPath(import.meta.url)));

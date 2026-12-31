@@ -14,7 +14,8 @@ import { FakeProposer, FakeTracker } from "./fakes.js";
 /* e2e の共通処理（実 git・実プロセス・偽 sandbox） */
 
 const here = dirname(fileURLToPath(import.meta.url));
-export const TSX = resolve(here, "../node_modules/.bin/tsx");
+/** snpa の入口。SNPA_CLI に絶対パスを指定すると、配布物などに替えられる */
+export const SNPA = process.env.SNPA_CLI ?? resolve(here, "../../cli/bin/snpa.mjs");
 /** 偽 sandbox の起動コマンド。tsx コマンドは、混んでいて SIGTERM への応答が遅れた子を SIGKILL するので、本物の CLI と同じく間に挟まない */
 export const FAKE_CLI = [process.execPath, "--import", import.meta.resolve("tsx"), resolve(here, "../scripts/fake-sandbox.ts")];
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

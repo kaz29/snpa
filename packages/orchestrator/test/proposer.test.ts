@@ -2,19 +2,17 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join } from "node:path";
 import { describe, it } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
 import type { Blocker } from "@snpa/common";
 import { CommandProposer } from "../src/adapters/command-proposer.js";
 import type { Issue } from "../src/orchestrator/ports.js";
+import { SNPA } from "./helpers.js";
 
 type CliName = "claude" | "copilot";
 
-const here = dirname(fileURLToPath(import.meta.url));
-const TSX = resolve(here, "../node_modules/.bin/tsx");
-const entry = (name: CliName) => resolve(here, `../src/proposer/${name}.ts`);
+const propose = (name: CliName) => [process.execPath, SNPA, "propose", name];
 
 const blocker = (id: string): Blocker => ({ id, kind: "spec_ambiguity", question: `${id} は？`, evidence: "", impact: "", options: [] });
 const issue: Issue = { id: "1", number: 1, title: "検索", body: "spec: docs/a.md", url: "https://example.test/1", labels: [], state: "open", closedAt: null };
@@ -33,7 +31,7 @@ function fakeCli(name: CliName, script: string, extra: string[] = []) {
   const dir = mkdtempSync(join(tmpdir(), `fake-${name}-`));
   const bin = join(dir, name);
   writeFileSync(bin, `#!${process.execPath}\nconst fs = require("node:fs"); const dir = ${JSON.stringify(dir)};\n${script}\n`, { mode: 0o755 });
-  const command = [TSX, entry(name), `--${name}-bin`, bin, ...extra];
+  const command = [...propose(name), `--${name}-bin`, bin, ...extra];
   const proposer = new CommandProposer({ command, timeoutMs: 30_000 });
   return { dir, command, propose: () => proposer.propose(input) };
 }
@@ -61,7 +59,7 @@ for (const name of ["claude", "copilot"] as const) {
     const args = JSON.parse(readFileSync(join(f.dir, "args.json"), "utf8")) as string[];
     assert.ok(args.includes("--version") && !args.includes("-p"));
 
-    const missing = run([TSX, entry(name), `--${name}-bin`, join(f.dir, "none")]);
+    const missing = run([...propose(name), `--${name}-bin`, join(f.dir, "none")]);
     assert.equal(missing.status, 1);
     assert.match(missing.stderr, /起動できません/);
   });
@@ -218,8 +216,7 @@ describe("proposer/copilot（偽の copilot）", () => {
   it("SIGTERM を受けたら、copilot と子プロセスを止めて終わる", async () => {
     const f = fake(HANGS);
     await withTmp(f, async () => {
-      // tsx のコマンドを挟むとシグナルの届き方が変わるので、node で直接起動する
-      const child = spawn(process.execPath, ["--import", "tsx", ...f.command.slice(1)], { cwd: resolve(here, ".."), stdio: ["pipe", "ignore", "pipe"] });
+      const child = spawn(f.command[0]!, f.command.slice(1), { stdio: ["pipe", "ignore", "pipe"] });
       let err = "";
       child.stderr.on("data", (b) => (err += b));
       const closed = new Promise<number | null>((r) => child.on("close", (code) => r(code)));
@@ -324,7 +321,7 @@ for (const name of ["claude", "copilot"] as const) {
     });
 
     it("CLI を起動できなければ作り直さない", () => {
-      const r = runDirect([TSX, entry(name), `--${name}-bin`, "/nonexistent/cli"]);
+      const r = runDirect([...propose(name), `--${name}-bin`, "/nonexistent/cli"]);
       assert.equal(r.status, 1);
       assert.match(r.stderr, /起動できません/);
       assert.doesNotMatch(r.stderr, RETRY);

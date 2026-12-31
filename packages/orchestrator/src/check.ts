@@ -214,7 +214,7 @@ async function checkSandbox({ sandbox, defaultStack, git }: Config, cwd: string,
     const names = passed.map((e) => `\n${e.target} には ${e.variable} の値を渡しています`).join("");
     return ng(name, `doctor が通りません\n${r.stdout.trim()}${names}`);
   }
-  return ng(name, `doctor を実行できません。clone の中で動かすので、パスは絶対パスで書いてください: ${r.message}`);
+  return ng(name, `doctor を実行できません。起動した場所とは別の場所で動かすので、パスは絶対パスで書いてください: ${r.message}`);
 }
 
 async function checkProposer({ proposer }: Config, env: NodeJS.ProcessEnv): Promise<Check> {

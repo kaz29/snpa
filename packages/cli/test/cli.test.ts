@@ -367,3 +367,33 @@ describe("shim 経由の起動", { concurrency: true }, () => {
     }
   });
 });
+
+describe("起動した場所の設定", () => {
+  it("tsconfig.json があっても、snpa の動きは変わらない", () => {
+    const dir = tmp();
+    const sub = join(dir, "a", "b");
+    mkdirSync(sub, { recursive: true });
+    writeFileSync(join(dir, "other.ts"), "export {};\n");
+    const tsconfig = join(dir, "tsconfig.json");
+    const other = [join(dir, "other.ts")];
+    writeFileSync(tsconfig, JSON.stringify({ compilerOptions: { paths: { "@snpa/*": other, yaml: other, zod: other } } }));
+    const { TSX_TSCONFIG_PATH: _, ...env } = process.env;
+    const cases: [string, string, NodeJS.ProcessEnv][] = [
+      ["同じ場所", dir, env],
+      ["上の場所", sub, env],
+      ["環境変数で指定", tmpdir(), { ...env, TSX_TSCONFIG_PATH: tsconfig }],
+    ];
+    for (const [name, cwd, e] of cases) {
+      const r = spawnSync(process.execPath, [BIN, "stacks", "list"], { cwd, encoding: "utf8", env: e });
+      assert.equal(r.status, 0, `${name}: ${r.stderr}`);
+      assert.match(r.stdout, /^node-pnpm\t/m, name);
+
+      // オーケストレーター側のコマンドも、同じ入口で守られる
+      const claude = fakeClaude('console.log("1.2.3");');
+      const p = spawnSync(process.execPath, [BIN, "propose", "claude", "--check", "--claude-bin", claude], { cwd, encoding: "utf8", env: e, input: "" });
+      assert.deepEqual([p.status, p.stdout], [0, "claude 1.2.3\n"], `${name}: ${p.stderr}`);
+      const reply = spawnSync(process.execPath, [BIN, "reply", tmp()], { cwd, encoding: "utf8", env: e });
+      assert.equal(reply.status, 0, `${name}: ${reply.stderr}`);
+    }
+  });
+});

@@ -1,18 +1,17 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { after, describe, it } from "node:test";
-import { fileURLToPath } from "node:url";
+import { RunRequest } from "@snpa/common";
 import { Config } from "../src/orchestrator/config.js";
 import { ProcessRunner } from "../src/orchestrator/runner.js";
-import { T, body, dirOf, settle, setup, sleep, stateOf, type Setup } from "./helpers.js";
+import { SNPA, T, body, dirOf, settle, setup, sleep, stateOf, type Setup } from "./helpers.js";
 
-/** 起動するもの。SNPA_CLI に snpa の入口の絶対パスを指定すると、`snpa start` で動かす */
-const START = process.env.SNPA_CLI ? [process.env.SNPA_CLI, "start"] : ["--import", "tsx", resolve(dirname(fileURLToPath(import.meta.url)), "../src/main.ts")];
+const START = [SNPA, "start"];
 const until = async (cond: () => boolean, what: string, ms = 30_000) => {
   const deadline = Date.now() + ms;
   while (!cond()) {
@@ -27,7 +26,7 @@ const lifecycle = (s: Setup, n: number) => {
 const children: ChildProcess[] = [];
 after(() => children.forEach((c) => c.kill("SIGKILL")));
 
-/** FakeTracker を GitHub の REST API として見せる（main.ts を別プロセスで動かすため） */
+/** FakeTracker を GitHub の REST API として見せる（snpa start を別プロセスで動かすため） */
 async function serve(s: Setup) {
   const server = createServer(async (req, res) => {
     let text = "";
@@ -103,7 +102,7 @@ describe("オーケストレーターの終了と再起動", { concurrency: true
   });
 
   for (const sig of ["SIGTERM", "SIGKILL"] as const) {
-    it(`main.ts を ${sig} で止めてすぐ再起動しても、sandbox は同時に 2 つ動かない`, T, async () => {
+    it(`snpa start を ${sig} で止めてすぐ再起動しても、sandbox は同時に 2 つ動かない`, T, async () => {
       const s = setup();
       s.tracker.add({ number: 1, title: "[slow_stop]", body, labels: ["ai:ready"] });
       const start = await serve(s);
@@ -122,6 +121,33 @@ describe("オーケストレーターの終了と再起動", { concurrency: true
       assert.equal(await second.exited, 0);
     });
   }
+
+  it("sandbox は、リポジトリの中ではなく、出力先で起動する", T, async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "launch-")));
+    const workdir = join(root, "work");
+    const outputDir = join(root, "out");
+    mkdirSync(workdir);
+    const runner = new ProcessRunner({
+      cli: [process.execPath, "-e", "console.log(process.cwd())", "--"], git: { userName: "o", userEmail: "o@o" }, stallTimeoutMs: 30_000, killGraceMs: 300, monitorIntervalMs: 1000,
+    });
+    const req = RunRequest.parse({
+      schemaVersion: 1, runId: "issue-1", issue: { id: "1", title: "t" }, specPath: "spec.md", stack: "node", maxLoops: 1,
+      outputDir, workdir, git: { branch: "ai/issue-1", baseSha: "0".repeat(40) },
+    });
+    assert.equal((await runner.start(req).done).exitCode, 0);
+    assert.equal(readFileSync(join(outputDir, "cli.log"), "utf8").trim(), outputDir);
+  });
+
+  it("片付けも、出力先で起動する。出力先が消されていても失敗しない", T, async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "launch-clean-")));
+    const seen = join(root, "cwd.txt");
+    const outputDir = join(root, "out");
+    const runner = new ProcessRunner({
+      cli: [process.execPath, "-e", `require("node:fs").writeFileSync(${JSON.stringify(seen)}, process.cwd())`, "--"], git: { userName: "o", userEmail: "o@o" }, stallTimeoutMs: 30_000, killGraceMs: 300, monitorIntervalMs: 1000,
+    });
+    await runner.clean(outputDir);
+    assert.equal(readFileSync(seen, "utf8"), outputDir);
+  });
 
   it("残った sandbox が SIGTERM で止まらなければ SIGKILL し、無関係なプロセスには触れない", T, async () => {
     const out = join(mkdtempSync(join(tmpdir(), "orphan-")), "out");

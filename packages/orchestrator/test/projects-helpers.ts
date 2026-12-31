@@ -4,17 +4,14 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join } from "node:path";
 import { after } from "node:test";
-import { fileURLToPath } from "node:url";
 import { TrackerPermissionError } from "../src/orchestrator/ports.js";
-import { setup, sleep, type Setup } from "./helpers.js";
+import { SNPA, setup, sleep, type Setup } from "./helpers.js";
 
 /* `snpa start --all` のテストの共通処理。GitHub は偽物で、リポジトリごとに FakeTracker を持つ */
 
-const here = dirname(fileURLToPath(import.meta.url));
-/** 起動するもの。SNPA_CLI に snpa の入口の絶対パスを指定すると、`snpa start` で動かす */
-const START = process.env.SNPA_CLI ? [process.env.SNPA_CLI, "start"] : ["--import", import.meta.resolve("tsx"), resolve(here, "../src/main.ts")];
+const START = [SNPA, "start"];
 export const TOKEN = "dummy-token-206";
 
 export async function until(cond: () => boolean, what: () => string, ms = 30_000) {

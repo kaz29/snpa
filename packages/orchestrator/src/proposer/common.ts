@@ -3,6 +3,7 @@ import { text } from "node:stream/consumers";
 import { parseArgs } from "node:util";
 import { z } from "zod";
 import { Blocker, plainText } from "@snpa/common";
+import { COPILOT_TOKEN, GITHUB_TOKENS, withoutCredentials } from "../orchestrator/auth.js";
 import type { BlockerProposal } from "../orchestrator/ports.js";
 
 /** CommandProposer が stdin に渡す JSON のうち、使う項目 */
@@ -55,12 +56,12 @@ export function inputJson({ issue, specText, blockers }: ProposerInput): string 
   return JSON.stringify({ issue, specText, blockers: blockers.map((b, i) => ({ key: keyOf(i), ...b })) }, null, 2);
 }
 
-/** 子プロセスに渡す環境変数。GitHub の認証情報は、信頼できない本文を読ませるプロセスに渡さない。 */
-export function envWithoutGitHubTokens(): NodeJS.ProcessEnv {
-  const env = { ...process.env };
-  for (const k of ["GITHUB_TOKEN", "GH_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GH_ENTERPRISE_TOKEN"]) delete env[k];
-  return env;
-}
+/**
+ * 子プロセスに渡す環境変数。GitHub の認証情報は、同じ値の別の変数も含めて、信頼できない本文を読ませるプロセスに渡さない。
+ * keepCopilot なら、Copilot 専用の認証は残す。
+ */
+export const envWithoutGitHubTokens = ({ keepCopilot = false } = {}): NodeJS.ProcessEnv =>
+  keepCopilot ? withoutCredentials(process.env, GITHUB_TOKENS, [COPILOT_TOKEN]) : withoutCredentials(process.env, [...GITHUB_TOKENS, COPILOT_TOKEN]);
 
 export interface ProposeOptions {
   bin: string;

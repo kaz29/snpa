@@ -197,6 +197,13 @@ describe("doctor: Composer の認証情報", () => {
     }
   });
 
+  it("gh auth token の値（gho_）なら、どの種類でも NG にする", async () => {
+    for (const name of Object.keys(VALUES)) {
+      const checks = await run({ [name]: "gho_0123456789abcdefghij0123456789abcdef" });
+      assert.ok(checks.some((c) => c.level === "ng" && c.detail.includes(name) && c.detail.includes("gh auth token")), `${name}: ${JSON.stringify(checks)}`);
+    }
+  });
+
   it("ユーザー名と password が同じ環境変数でも、短い値なら NG にする", async () => {
     const checks = await run({ [ENV.password]: "app" }, [basic({ usernameEnv: ENV.password })]);
     assert.ok(checks.some((c) => c.level === "ng" && c.detail.includes(ENV.password)), JSON.stringify(checks));

@@ -90,6 +90,18 @@ describe("proposer/claude（偽の claude）", () => {
     assert.deepEqual(seen.stdin.blockers.map((b: Blocker & { key: string }) => [b.key, b.id]), [["q1", "b1"], ["q2", "b2"]]);
   });
 
+  it("GitHub の認証情報は、Copilot 用のものも、同じ値の別の変数も渡さない。短い値の変数は残す", async () => {
+    const f = fake(`fs.writeFileSync(dir + "/env.json", JSON.stringify(process.env)); process.stdout.write(${JSON.stringify(ok([p("b1"), p("b2")]))});`);
+    const vars = {
+      GITHUB_TOKEN: "secret-token-1", MY_NPM_ALIAS: "secret-token-1", MY_GIT_PAT: "secret-token-1\n",
+      COPILOT_GITHUB_TOKEN: "secret-token-2", MY_COPILOT_ALIAS: "secret-token-2", GH_TOKEN: "1", SNPA_TEST_SHORT: "1",
+    };
+    await withEnv(vars, f.propose);
+    const raw = readFileSync(join(f.dir, "env.json"), "utf8");
+    assert.ok(!raw.includes("secret-token"), "どの名前でも渡さない");
+    assert.equal(JSON.parse(raw).SNPA_TEST_SHORT, "1");
+  });
+
   for (const [name, out, expected] of [
     ["JSON でない", "sorry", /JSON ではありません/],
     ["claude のエラー", JSON.stringify({ is_error: true, result: "Not logged in" }), /Not logged in/],
@@ -151,6 +163,13 @@ describe("proposer/copilot（偽の copilot）", () => {
     assert.equal(pids.length, 2);
     await until(() => !pids.some(alive), "copilot と孫プロセスが残らない");
   };
+
+  it("GitHub の認証情報と同じ値の別の変数は渡さない。COPILOT_GITHUB_TOKEN だけは、同じ値でも渡す", async () => {
+    const f = fake(`fs.writeFileSync(dir + "/env.json", JSON.stringify(process.env)); process.stdout.write(${JSON.stringify(answers([p("b1"), p("b2")]))});`);
+    await withEnv({ GITHUB_TOKEN: "secret-token", COPILOT_GITHUB_TOKEN: "secret-token", MY_NPM_ALIAS: "secret-token", MY_GIT_PAT: "secret-token\n" }, f.propose);
+    const env = JSON.parse(readFileSync(join(f.dir, "env.json"), "utf8")) as Record<string, string>;
+    assert.deepEqual(Object.keys(env).filter((k) => env[k]!.includes("secret-token")), ["COPILOT_GITHUB_TOKEN"]);
+  });
 
   it("指示と入力を stdin で渡し、回答案をブロッカーの順に返す（空の回答も可）", async () => {
     const f = fake(

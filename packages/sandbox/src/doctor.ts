@@ -5,7 +5,7 @@ import { selectAuth } from "./auth.js";
 import { docker, isSupportedDocker, MIN_DOCKER } from "./docker.js";
 import { composerEnvNames, composerProblems } from "./composer-auth.js";
 import { tokenProblem } from "./registries.js";
-import { describeStackErrors, listStacks, loadStack, originLabel } from "./stack.js";
+import { describeStackErrors, listStacks, loadStack, originLabel, stackEnvProblems } from "./stack.js";
 import { resolveIdent } from "./work-tree.js";
 
 export interface Check {
@@ -158,7 +158,7 @@ async function checkStacks({ stacksDir, stack }: DoctorOptions, dockerOk: boolea
   );
 }
 
-/** 環境変数の値の形だけを見る。レジストリや GitHub には問い合わせない */
+/** 環境変数とスタックの env の値の形だけを見る。レジストリや GitHub には問い合わせない */
 function checkCredentials({ stacksDir, stack }: DoctorOptions, env: NodeJS.ProcessEnv): Check[] {
   let names: string[];
   try {
@@ -180,6 +180,7 @@ function checkCredentials({ stacksDir, stack }: DoctorOptions, env: NodeJS.Proce
       const problems = composerProblems(env, a);
       return problems.length ? ng(name, problems.join("\n")) : ok(name, `${composerEnvNames(a).join("、")} があります${unverified}`);
     });
-    return [...registries, ...composer];
+    const stackEnv = stackEnvProblems(r.stack, env).map((problem) => ng(`スタック ${n} の env`, problem));
+    return [...registries, ...composer, ...stackEnv];
   });
 }

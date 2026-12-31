@@ -17,11 +17,20 @@ export const HOST_CREDENTIAL_ENV: readonly string[] = [
   ...AUTH_ENV, "ANTHROPIC_AUTH_TOKEN", "GITHUB_TOKEN", "GH_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "COPILOT_GITHUB_TOKEN",
 ];
 
-/** 変数 name の値が、渡さない認証情報と同じなら、その説明を返す。値は含めない。末尾の改行などの違いは無視する */
-export function sameValueProblem(env: NodeJS.ProcessEnv, name: string): string | null {
-  const value = env[name]?.trim();
-  if (!value) return null;
-  const same = HOST_CREDENTIAL_ENV.filter((k) => env[k]?.trim() === value);
-  if (same.length === 0) return null;
-  return `環境変数 ${name} の値が、${same.join("、")} と同じです。作業用コンテナの中の AI が読めるので、読み取りだけができる別の認証情報を設定してください`;
+const READABLE = "作業用コンテナの中の AI が読めるので、";
+
+/**
+ * value が、作業用コンテナに渡さない認証情報なら、その説明を返す。値は含めない。末尾の改行などの違いは無視する。
+ * what は、値のある場所の呼び方
+ */
+export function hostCredentialProblem(env: NodeJS.ProcessEnv, what: string, value: string | undefined): string | null {
+  const trimmed = value?.trim();
+  if (!trimmed) return null;
+  const same = HOST_CREDENTIAL_ENV.filter((k) => env[k]?.trim() === trimmed);
+  if (same.length) return `${what} の値が、${same.join("、")} と同じです。${READABLE}読み取りだけができる別の認証情報を設定してください`;
+  // gh の保存先にだけあるトークンは、環境変数と比べても見つからない
+  if (trimmed.startsWith("gho_")) {
+    return `${what} の値が gho_ で始まります。gh auth token などの OAuth のトークンは、ふつうリポジトリに書き込めます。${READABLE}読み取りだけができる専用のトークン（GitHub Packages なら、read:packages だけを付けた classic PAT）を設定してください`;
+  }
+  return null;
 }

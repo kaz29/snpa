@@ -161,7 +161,7 @@ describe("プロジェクトごとの認証情報: 常駐", { concurrency: 3 }, 
     await p.wait(() => labeled(s, 1, "ai:review"), "review");
     await p.stop();
     checkChildren(rec, ["run", "git"], ["order-api"]);
-    assert.match(p.output(), /MY_NPM_ALIAS/);
+    assert.match(p.output(), /MY_NPM_ALIAS.*credential helper/);
     noSecrets(p.output(), dir);
   });
 
@@ -376,7 +376,7 @@ describe("プロジェクトごとの認証情報: --check", { concurrency: 3 },
     const { run } = await check({ MY_NPM_ALIAS: HOST.GITHUB_TOKEN }, [["order-api"], ["user-api"]]);
     const { code, out } = await run();
     assert.equal(code, 0, out);
-    assert.match(section(out, "order-api"), /^注意 .*MY_NPM_ALIAS/m);
+    assert.match(section(out, "order-api"), /^注意 .*MY_NPM_ALIAS.*credential helper/m);
     assert.doesNotMatch(section(out, "user-api"), /MY_NPM_ALIAS/);
   });
 

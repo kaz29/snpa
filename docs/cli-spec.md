@@ -266,7 +266,7 @@ env:
 - `allowHosts` はホスト名だけ。通せるのは HTTPS の 443 番だけで、省略すると Claude の API 以外には通信できない（[egress.md](egress.md)）。
 - `registries` は `scope`、`host`、`tokenEnv`（すべて必須）。`host` は `allowHosts` に書かなくてよい。詳しくは [registries.md](registries.md)。
 - `composerAuth` は `type`（`github`、`http-basic`、`bearer`）ごとに、`tokenEnv`（`github`）、`host`・`usernameEnv`・`passwordEnv`（`http-basic`）、`host`・`tokenEnv`（`bearer`）が必須。`type: github` は 1 つだけで、同じ `host` は 2 回書けない。`github.com` とそのサブドメインは `host` に書けない。宛先は `allowHosts` に書かなくてよい。詳しくは [D105](decisions/D105-composer-auth.md)。
-- `env` に秘密情報を書かない。`HOME`・`DISABLE_AUTOUPDATER` と、Claude の認証情報（`CLAUDE_CODE_OAUTH_TOKEN`・`ANTHROPIC_API_KEY`・`ANTHROPIC_AUTH_TOKEN`）、プロキシの指定（`HTTPS_PROXY` など）、`COMPOSER_AUTH` は指定できない。
+- `env` に秘密情報を書かない。`HOME`・`DISABLE_AUTOUPDATER` と、Claude の認証情報（`CLAUDE_CODE_OAUTH_TOKEN`・`ANTHROPIC_API_KEY`・`ANTHROPIC_AUTH_TOKEN`）、GitHub の認証情報（`GITHUB_TOKEN`・`GH_TOKEN`・`GH_ENTERPRISE_TOKEN`・`GITHUB_ENTERPRISE_TOKEN`・`COPILOT_GITHUB_TOKEN`）、プロキシの指定（`HTTPS_PROXY` など）、`COMPOSER_AUTH` は指定できない。別の名前でも、値がホストのこれらの認証情報と同じ（8 文字以上）か、`gho_` で始まれば、run の開始時に `STACK_INVALID` で止まり、`doctor` は NG にする。サービスの `env` も同じ。
 - `limits` の `memory` は `8g` や `512m` のように整数と単位（m か g）で、64m 以上。`pids` は 64 以上。詳しくは [container.md](container.md)「コンテナの上限」。
 - `services` はサービス名ごとに、`image`（必須）、`ready`（必須）、`env`、`limits` を書く。`env` で使えない名前は上と同じ。詳しくは [services.md](services.md)「設定」。
   - サービス名はホスト名になる。英小文字で始まり、英小文字、数字、`-` だけで、63 文字まで（末尾の `-` は不可）。`localhost`、`claude-proxy`、`egress-proxy` は使えない。

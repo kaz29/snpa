@@ -20,6 +20,18 @@ describe("plainText", () => {
     const hidden = [..."abc"].map((c) => String.fromCodePoint(0xe0000 + c.charCodeAt(0))).join("");
     assert.equal(plainText(`a${hidden}\u200b\u2060\u2064\u2028\u2029\ufeffb`), "ab");
   });
+  it("表示に影響しない文字を取り除く", () => {
+    assert.equal(plainText("a\u00ad\u034f\u115f\u1160\u17b4\u180b\u180e\u206a\u206f\u2800\u3164\uffa0\ufff9\ufffb\u{1d173}\u{e0fff}b"), "ab");
+  });
+  it("異体字セレクターは、絵文字か漢字の直後の 1 個だけを残す", () => {
+    assert.equal(plainText("葛\u{e0100}\u{e0151}\ufe01❤\ufe0f\ufe0f 1\ufe0f\u20e3 あ\ufe00a\u{e0100}"), "葛\u{e0100}❤\ufe0f 1\ufe0f\u20e3 あa");
+    // 間の見えない文字を除いた後に、並びとして残らない
+    assert.equal(plainText("葛\u{e0100}\u200b\u{e0151}\u200d\u{e0152}"), "葛\u{e0100}");
+  });
+  it("ZWJ と ZWNJ は、文字をつなぐ 1 個だけを残す", () => {
+    assert.equal(plainText("می\u200c\u200d\u200cخ a\u200db あ\u200d"), "میخ ab あ");
+    assert.equal(plainText("❤\ufe0f\u200d🔥"), "❤\ufe0f\u200d🔥");
+  });
   it("ふつうの文は変えない", () => {
     const text = "日本語 [b1] 100% — “引用” 👨‍👩‍👧 עברית 葛\u{e0100} می\u200cخواهم";
     assert.equal(plainText(text), text);

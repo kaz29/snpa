@@ -344,7 +344,7 @@ describe("run --issue", () => {
   };
 
   it("issue の本文を専用の clone にコミットして始める。人の clone は変えず、PR で issue を閉じられるようにする", async () => {
-    const s = prepare("上限は 50\r\n<!-- 記入の説明 -->\r\n");
+    const s = prepare("上限は 50\r\n<!-- 記入の説明 -->\r\n", { title: "ペー\u200bジング\u{e0061}" });
     const before = [git(s.repo, "status", "--porcelain"), git(s.repo, "for-each-ref")];
     const r = await s.start(succeed);
     assert.equal(r.code, 0, r.output);

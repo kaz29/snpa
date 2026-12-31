@@ -1,4 +1,4 @@
-import { issueSpecPath, issueSpecText, parseSpecLine, type RunRequest } from "@snpa/common";
+import { issueSpecPath, issueSpecText, parseSpecLine, plainText, type RunRequest } from "@snpa/common";
 import { RunFailure } from "./flow.js";
 import { callGitHub, type GitHubAccess } from "./pull-request.js";
 
@@ -30,5 +30,5 @@ export async function readIssueSpec(gh: GitHubAccess, number: number, signal: Ab
   if (line) throw bad(`本文で、指示書のファイルが指定されています。代わりに --spec ${line.path} を付けて実行してください`);
   const text = issueSpecText(body);
   if (!text) throw bad("本文が空です（画面に見えない HTML コメントは数えません）");
-  return { issue: { id: String(number), title: issue.title }, path: issueSpecPath(number), text };
+  return { issue: { id: String(number), title: plainText(issue.title) }, path: issueSpecPath(number), text };
 }

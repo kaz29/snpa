@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { RunRequest } from "@snpa/common";
 import type { AuthEnv } from "./auth.js";
+import { COMPOSER_AUTH_DIR, COMPOSER_AUTH_FILE, composerAuthHint, composerCredentials, withComposerAuth } from "./composer-auth.js";
 import { docker, dockerOk, isSupportedDocker, MIN_DOCKER, seconds, type DockerResult } from "./docker.js";
 import { EGRESS_DEFAULTS, egressEnv, startEgress } from "./egress.js";
 import { RunFailure } from "./flow.js";
@@ -125,6 +126,8 @@ export class Sandbox {
 
   private image = "";
   private tokens: RegistryToken[] = [];
+  /** COMPOSER_AUTH の中身。composerAuth が無ければ null */
+  private composerAuth: string | null = null;
   private readonly services: Services;
   /** 専用 volume を重ねたディレクトリ（clone からの相対パス） */
   depDirs: string[] = [];
@@ -140,9 +143,11 @@ export class Sandbox {
     if (!isSupportedDocker(version)) throw new RunFailure("DOCKER_UNSUPPORTED", `Docker ${version} では外への通信を制限できません。${MIN_DOCKER} 以上にしてください`, false);
 
     const tokens = registryTokens(stack);
+    const composerAuth = composerCredentials(stack).json;
     const key = runKey(req.outputDir);
     const sandbox = new Sandbox(opts, key, `snpa-${req.runId.slice(0, 40)}-${key}`, `snpa-net-${key}`);
     sandbox.tokens = tokens;
+    sandbox.composerAuth = composerAuth;
     await sandbox.remove(); // CLI が強制終了されると残る
 
     const image = await (opts.prepareImage ?? prepareClaudeImage)({ base: stack.image, stack: req.stack, uid, gid, signal, onLine: opts.onLine });
@@ -164,8 +169,10 @@ export class Sandbox {
       // 書き込めると、hooks や config に仕込んだコマンドが、ホスト側の git で実行される（D21）
       { type: "bind", source: realpathSync(join(req.workdir, ".git")), target: `${WORK}/.git`, readonly: true },
       ...volumes.map((v) => ({ type: "volume", source: v.name, target: v.target })),
-      // トークンは、コンテナと一緒に消える場所に置く
-      ...(tokens.length ? [{ type: "tmpfs", target: REGISTRY_DIR, "tmpfs-mode": "1777" }] : []),
+      // 認証情報は、コンテナと一緒に消える場所に置く
+      ...[tokens.length ? REGISTRY_DIR : null, composerAuth ? COMPOSER_AUTH_DIR : null]
+        .filter((target) => target !== null)
+        .map((target) => ({ type: "tmpfs", target, "tmpfs-mode": "1777" })),
     ];
     const env: Record<string, string> = { ...EGRESS_DEFAULTS, ...stack.env, ...egressEnv(Object.keys(stack.services)), HOME, DISABLE_AUTOUPDATER: "1" };
     if (tokens.length) env.NODE_OPTIONS = [stack.env.NODE_OPTIONS, `--require=${REGISTRY_PRELOAD}`].filter(Boolean).join(" ");
@@ -192,7 +199,7 @@ export class Sandbox {
       ]);
       signal.throwIfAborted();
       for (const r of started) if (r.status === "rejected") throw r.reason;
-      await sandbox.writeRegistries();
+      await sandbox.writeCredentials();
       // 上限が無いと、止まったままの setup を誰も打ち切らない。heartbeat は進むので、無応答としても検知されない
       const timeoutMs = opts.commandTimeoutMs ?? COMMAND_TIMEOUT_MS;
       const failed = await sandbox.setup({ timeoutMs });
@@ -215,7 +222,7 @@ export class Sandbox {
     this.services.touch();
     this.recentlyDenied.clear();
     const r = await this.runCommand(this.opts.signal, (signal) =>
-      docker(["exec", ...envArgs(env), this.name, SHELL, "-c", command], { signal, onLine: this.opts.onLine, ...limits }));
+      docker(["exec", ...envArgs(env), this.name, ...this.command([SHELL, "-c", command])], { signal, onLine: this.opts.onLine, ...limits }));
     if (r.code === 0 && !r.timedOut) return r;
     await sleep(200); // 断った記録は別のコンテナから届くので、少し待つ
     return this.recentlyDenied.size === 0 ? r : { ...r, tail: `${r.tail}\n${deniedMessage([...this.recentlyDenied])}` };
@@ -233,7 +240,11 @@ export class Sandbox {
   async execFile(argv: string[], opts: ExecFileOptions): Promise<DockerResult> {
     this.services.touch();
     return this.runCommand(opts.signal ?? this.opts.signal, (signal) =>
-      docker(["exec", "-i", ...envArgs(opts.env), this.name, ...argv], { signal, input: opts.input }));
+      docker(["exec", "-i", ...envArgs(opts.env), this.name, ...this.command(argv)], { signal, input: opts.input }));
+  }
+
+  private command(argv: string[]): string[] {
+    return this.composerAuth ? withComposerAuth(SHELL, argv) : argv;
   }
 
   /** 作業用コンテナでコマンドを実行する。中継か出口が落ちていれば、コマンドの結果によらず、その失敗にする。 */
@@ -274,15 +285,15 @@ export class Sandbox {
   /** 作業用コンテナを再起動し、裏に残ったプロセスも含めてすべて止める。volume、作業ファイル、サービスは残る。 */
   async restart(): Promise<void> {
     await dockerOk("コンテナの再起動", ["restart", "-t", "1", this.name], { signal: this.opts.signal });
-    await this.writeRegistries();
+    await this.writeCredentials();
   }
 
-  /** registries の設定を書き込む。名前だけで起動すると、AI が PATH に置いた偽物が動くので、絶対パスを使う */
-  private async writeRegistries(): Promise<void> {
-    if (this.tokens.length === 0) return;
-    await dockerOk("レジストリの認証の設定", ["exec", "-i", this.name, SHELL, "-c", `/bin/cat > ${REGISTRY_PRELOAD}`], {
-      input: preloadScript(this.tokens), signal: this.opts.signal,
-    });
+  /** registries と composerAuth の認証情報を書き込む。名前だけで起動すると、AI が PATH に置いた偽物が動くので、絶対パスを使う */
+  private async writeCredentials(): Promise<void> {
+    const write = (what: string, path: string, input: string) =>
+      dockerOk(what, ["exec", "-i", this.name, SHELL, "-c", `/bin/cat > ${path}`], { input, signal: this.opts.signal });
+    if (this.tokens.length) await write("レジストリの認証の設定", REGISTRY_PRELOAD, preloadScript(this.tokens));
+    if (this.composerAuth) await write("Composer の認証の設定", COMPOSER_AUTH_FILE, this.composerAuth);
   }
 
   /** この run のコンテナとネットワークをすべて消す。中のプロセスも止まる。中断の後始末で使うので、中断されていても実行する。 */
@@ -333,8 +344,8 @@ export class Sandbox {
       log(`setup: ${command}`);
       const r = await this.exec(command, limits);
       if (r.code !== 0 || r.timedOut) {
-        const hint = registryAuthHint(r.tail, stack.registries);
-        return { ...r, tail: hint ? `${r.tail}\n${hint}` : r.tail, command };
+        const hints = [registryAuthHint(r.tail, stack.registries), composerAuthHint(r.tail, stack.composerAuth)].filter((h) => h !== null);
+        return { ...r, tail: [r.tail, ...hints].join("\n"), command };
       }
     }
     writeFileSync(path, hash()); // setup がロックファイルを書き換えることもあるので、終わった後の内容で記録する

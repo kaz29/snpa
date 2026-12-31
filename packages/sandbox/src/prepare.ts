@@ -3,6 +3,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSyn
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { CREDENTIAL_URL, RunId, RunRequest, readStatus, SCHEMA_VERSION, type Status } from "@snpa/common";
 import { AUTH_ENV, selectAuth } from "./auth.js";
+import { composerCredentials } from "./composer-auth.js";
 import { forgetSetup } from "./container.js";
 import { RunFailure } from "./flow.js";
 import { readIssueSpec } from "./issue.js";
@@ -57,7 +58,8 @@ export async function prepareRun(o: SpecRunOptions): Promise<Prepared> {
   const env = o.env ?? process.env;
   const file = "spec" in o.source ? await locateSpec(o.source.spec) : null;
   const repoRoot = file?.repoRoot ?? (await currentRepo());
-  const tokens = registryTokens(loadStackForRun(o.stacksDir, o.stack).stack, env);
+  const { stack } = loadStackForRun(o.stacksDir, o.stack);
+  const tokens = [...registryTokens(stack, env), ...composerCredentials(stack, env).secrets];
   if (!selectAuth(env)) throw fatal("AUTH_MISSING", `Claude の認証情報がありません。${AUTH_ENV.join(" か ")} を設定してください`);
   if (!env.GITHUB_TOKEN) throw fatal("GITHUB_NOT_CONFIGURED", "環境変数 GITHUB_TOKEN がありません。gh を使っているなら、export GITHUB_TOKEN=$(gh auth token) で設定できます");
   const ident = await resolveIdent(repoRoot, env);
@@ -107,7 +109,7 @@ export async function prepareRun(o: SpecRunOptions): Promise<Prepared> {
     if ((await tree.currentBranch()) !== branch) throw fatal("BRANCH_MISMATCH", `専用の clone のブランチが変わっています。${branch} に戻してください: ${workdir}`);
     const leftovers = await tree.stashLeftovers(`snpa: ${runId} の書きかけ`); // 強制終了で残ったもの
     if (leftovers) forgetSetup(outputDir);
-    if (leftovers === "discarded" || leftovers === "not-erased") o.warn?.(`前回の書きかけにレジストリのトークンがあるので、stash に退避せず、コミットされていない変更をすべて捨てました: ${workdir}`);
+    if (leftovers === "discarded" || leftovers === "not-erased") o.warn?.(`前回の書きかけにレジストリのトークンや Composer の認証情報があるので、stash に退避せず、コミットされていない変更をすべて捨てました: ${workdir}`);
     if (leftovers === "not-erased") o.warn?.(`${NOT_ERASED}: ${workdir}`);
     const before = await tree.readFile("HEAD", spec.path);
     await tree.pull(branch, o.signal);

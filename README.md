@@ -31,7 +31,7 @@ flowchart LR
 不明点があれば、勝手に決めずに止まって質問します。人が答えると、続きから動きます。
 
 ## 安全の仕組み
-- Claude やテストが動くコンテナに、Claude と GitHub の本物の認証情報を渡しません。認証が要る npm レジストリを使う場合だけ、その読み取り専用トークンを渡します（[詳しく](docs/registries.md)）
+- Claude やテストが動くコンテナに、Claude と GitHub の本物の認証情報を渡しません。認証が要る npm レジストリ（[詳しく](docs/registries.md)）や Composer の取得元（[詳しく](docs/decisions/D105-composer-auth.md)）を使う場合だけ、その読み取り専用の認証情報を渡します
 - そのコンテナから通信できるのは、Claude の API への中継と、スタック（言語ごとの実行環境の定義）で許可した宛先だけです
 - commit、push、PR の作成は、コンテナの外で行います。マージはしません
 - 対象リポジトリの CI の定義（`.github` の `workflows` と `actions`）を AI が変えても、元に戻します

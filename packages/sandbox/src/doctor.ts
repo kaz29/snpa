@@ -3,6 +3,7 @@ import { realpathSync, statfsSync } from "node:fs";
 import { launchedByShim, shimNote } from "@snpa/common";
 import { selectAuth } from "./auth.js";
 import { docker, isSupportedDocker, MIN_DOCKER } from "./docker.js";
+import { composerEnvNames, composerProblems } from "./composer-auth.js";
 import { tokenProblem } from "./registries.js";
 import { describeStackErrors, listStacks, loadStack, originLabel } from "./stack.js";
 import { resolveIdent } from "./work-tree.js";
@@ -34,7 +35,7 @@ const ng = (name: string, detail: string): Check => ({ level: "ng", name, detail
 export async function diagnose(opts: DoctorOptions): Promise<Check[]> {
   const env = opts.env ?? process.env;
   const [dockerCheck, auth, ident] = await Promise.all([checkDocker(), checkAuth(env, opts.fetch ?? fetch), checkIdent(env)]);
-  return [checkNode(), checkUser(), checkGit(), ident, dockerCheck, auth, checkGitHub(env), checkDisk(), ...(await checkStacks(opts, dockerCheck.level === "ok")), ...checkRegistries(opts, env)];
+  return [checkNode(), checkUser(), checkGit(), ident, dockerCheck, auth, checkGitHub(env), checkDisk(), ...(await checkStacks(opts, dockerCheck.level === "ok")), ...checkCredentials(opts, env)];
 }
 
 function checkNode(): Check {
@@ -157,21 +158,28 @@ async function checkStacks({ stacksDir, stack }: DoctorOptions, dockerOk: boolea
   );
 }
 
-/** 環境変数の有無だけを見る。レジストリには問い合わせない */
-function checkRegistries({ stacksDir, stack }: DoctorOptions, env: NodeJS.ProcessEnv): Check[] {
+/** 環境変数の値の形だけを見る。レジストリや GitHub には問い合わせない */
+function checkCredentials({ stacksDir, stack }: DoctorOptions, env: NodeJS.ProcessEnv): Check[] {
   let names: string[];
   try {
     names = stack === undefined ? listStacks(stacksDir).map((s) => s.name) : [stack];
   } catch {
     return []; // 理由は checkStacks が示す
   }
+  const unverified = "（有効か、権限が足りるかは確かめていません）";
   return names.flatMap((n) => {
     const r = loadStack(stacksDir, n);
     if (!r.ok) return [];
-    return [...new Set(r.stack.registries.map((x) => x.tokenEnv))].map((tokenEnv) => {
+    const registries = [...new Set(r.stack.registries.map((x) => x.tokenEnv))].map((tokenEnv) => {
       const name = `スタック ${n} のレジストリのトークン`;
       const problem = tokenProblem(env, tokenEnv);
-      return problem ? ng(name, problem) : ok(name, `${tokenEnv} があります（有効か、権限が足りるかは確かめていません）`);
+      return problem ? ng(name, problem) : ok(name, `${tokenEnv} があります${unverified}`);
     });
+    const composer = r.stack.composerAuth.map((a) => {
+      const name = `スタック ${n} の Composer の認証情報`;
+      const problems = composerProblems(env, a);
+      return problems.length ? ng(name, problems.join("\n")) : ok(name, `${composerEnvNames(a).join("、")} があります${unverified}`);
+    });
+    return [...registries, ...composer];
   });
 }

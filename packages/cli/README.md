@@ -56,6 +56,19 @@ allowHosts: # 書くと継承元の一覧は置き換わるので、すべて書
 
 トークンは、コンテナの中の AI が読める。読み取りだけの専用のトークンを使う（GitHub Packages なら `read:packages` だけの classic PAT）。対応する範囲と残るリスクは [docs/registries.md](https://github.com/kaz29/snpa/blob/main/docs/registries.md)。
 
+### 認証が要る Composer の取得元
+GitHub の非公開リポジトリや、Private Packagist、Satis などから取得するなら、スタックに `composerAuth` を書き、認証情報をホストの環境変数に入れる。
+
+```yaml
+# ~/.snpa/stacks/my-app/stack.yaml
+extends: php-composer
+composerAuth:
+  - type: github
+    tokenEnv: MY_COMPOSER_GITHUB_TOKEN
+```
+
+認証情報は、コンテナの中の AI が読める。GitHub は、対象のリポジトリを絞り、権限を Contents の Read-only だけにした専用の fine-grained PAT を使う。書き方、対応する範囲と残るリスクは [D105](https://github.com/kaz29/snpa/blob/main/docs/decisions/D105-composer-auth.md)。
+
 ## 指示書を 1 つ実装させる
 対象リポジトリの clone の中で実行する。作業は専用の clone で行うので、手元のファイルは変わらない。
 

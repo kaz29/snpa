@@ -99,10 +99,10 @@ export interface Diff {
 /** 差分の表示に、リポジトリの設定にあるコマンドを使わせない */
 const DIFF_ARGS = ["--no-ext-diff", "--no-textconv", "--no-color", "--no-renames"];
 
-/** コミットする内容に、ホストの秘密情報（registries のトークン）があったときの失敗のコード */
+/** コミットする内容に、ホストの秘密情報（registries と composerAuth の認証情報）があったときの失敗のコード */
 export const TOKEN_IN_COMMIT = "TOKEN_IN_COMMIT";
 
-export const NOT_ERASED = "git の中に残ったトークンを消せませんでした。この clone で git gc --prune=now を実行してください";
+export const NOT_ERASED = "git の中に残った認証情報を消せませんでした。この clone で git gc --prune=now を実行してください";
 
 /** コミットと stash に入れてはいけない値 */
 export interface Secret {
@@ -315,7 +315,7 @@ export class WorkTree {
   async commitSpec(path: string, text: string, message: string): Promise<string | null> {
     this.checkNested();
     const leaks = [...this.textLeaks(path, `${path}\n${text}`), ...this.textLeaks("コミットメッセージ", message)];
-    if (leaks.length > 0) throw this.leakFailure(leaks, "指示書をコミットせずに止めました。トークンを取り除いてください");
+    if (leaks.length > 0) throw this.leakFailure(leaks, "指示書をコミットせずに止めました。認証情報を取り除いてください");
     // ブランチには AI の作ったリンクもありうる。clone の外に書き込まないようにする
     const parts = path.split("/");
     const link = parts.map((_, i) => parts.slice(0, i + 1).join("/")).find((p) => lstatSync(join(this.workdir, p), { throwIfNoEntry: false })?.isSymbolicLink());
@@ -350,7 +350,7 @@ export class WorkTree {
   private blobLeaks(sha: string, path: string): Promise<Leak[]> {
     return new Promise((done, reject) => {
       const child = spawn("git", [...SAFE_ARGS, "cat-file", "blob", sha], { cwd: this.workdir, env: this.env, stdio: ["ignore", "pipe", "pipe"] });
-      const overlap = Math.max(...this.secrets.map((s) => s.token.length)) - 1;
+      const overlap = Math.max(...this.secrets.map((s) => Buffer.byteLength(s.token))) - 1;
       const found = new Set<Secret>();
       let tail = Buffer.alloc(0);
       let stderr = "";
@@ -376,7 +376,7 @@ export class WorkTree {
   private leakFailure(leaks: Leak[], done: string): RunFailure {
     const mask = (s: string) => this.secrets.reduce((t, { token }) => t.replaceAll(token, "***"), s);
     const lines = [...new Set(leaks.map((l) => `- ${mask(l.where)}（${l.tokenEnv}）`))];
-    return new RunFailure(TOKEN_IN_COMMIT, `コミットする内容に、レジストリのトークンがあります。${done}\n${lines.join("\n")}`, false);
+    return new RunFailure(TOKEN_IN_COMMIT, `コミットする内容に、レジストリのトークンや Composer の認証情報があります。${done}\n${lines.join("\n")}`, false);
   }
 
   /**

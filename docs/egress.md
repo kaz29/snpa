@@ -8,7 +8,7 @@
 ## 要点
 1. 作業用コンテナは、**外に出る経路の無いネットワーク**に置く。外、ホスト、LAN のどこにも直接は届かない
 2. 出口は 2 つだけ。Claude の API への**中継**と、許可した宛先に HTTPS でつなぐ**出口コンテナ**
-3. 許可する宛先は `stack.yaml` の `allowHosts` に書く（`registries[].host` は書かなくても許可する。[registries.md](registries.md)）。**書き忘れると失敗するが、断った宛先と直し方がログとエラーに出る**
+3. 許可する宛先は `stack.yaml` の `allowHosts` に書く（`registries[].host` と `composerAuth` の宛先は書かなくても許可する。[registries.md](registries.md)、[D105](decisions/D105-composer-auth.md)）。**書き忘れると失敗するが、断った宛先と直し方がログとエラーに出る**
 
 ## 構成
 
@@ -56,6 +56,7 @@ allowHosts:
 - 書けるのはホスト名だけ。URL、ポート、IP アドレス、`*` は使えない。省略すると、Claude の API 以外には通信できない
 - Claude の API は書かなくてよい
 - `registries[].host` も書かなくてよい。転送先など、ほかの宛先が要るときは書く
+- `composerAuth` の宛先も書かなくてよい。`http-basic` と `bearer` は `host`、`github` は `api.github.com` と `codeload.github.com` の 443 番を許可する。`github.com` は許可しない（push でコードを持ち出す経路が増えるため）
 - 作業用コンテナには `HTTP_PROXY`、`HTTPS_PROXY`、`NO_PROXY`（大文字と小文字）を渡す。スタックの `env` では変えられない。`localhost` と、スタックの `services` に書いたサービスへの通信は、出口を通らない
 - `NODE_USE_ENV_PROXY=1` も渡す。Node.js の `fetch` と corepack は、これが無いと出口を使わない。node を起動するたびに警告が stderr に出るので、`stacks/node-pnpm` では `NODE_OPTIONS` で消している。この変数は `env` で変えられる
 

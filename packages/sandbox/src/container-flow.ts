@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { AUTH_ENV, selectAuth } from "./auth.js";
 import { askClaude } from "./claude.js";
+import { composerCredentials } from "./composer-auth.js";
 import { forgetSetup, Sandbox } from "./container.js";
 import { clearApproval, loadApproval, saveApproval, toReview, type Approval } from "./findings.js";
 import { RunFailure, type Flow, type Outcome } from "./flow.js";
@@ -37,7 +38,7 @@ export function containerFlow(opts: ContainerFlowOptions): Flow {
     const { req, signal } = ctx;
     const { stack, source, files } = loadStackForRun(opts.stacksDir, req.stack);
     // 書きかけを退避する前に読む。トークンが分からないと、書きかけに含まれるかを調べられない
-    const tokens = registryTokens(stack);
+    const tokens = [...registryTokens(stack), ...composerCredentials(stack).secrets];
     const redactLine = createRedactor();
     const onLine = (line: string) => opts.onLine(redactLine(line));
     const stackFile = (key: keyof typeof files) => (files[key] === undefined ? undefined : readFileSync(files[key], "utf8"));
@@ -58,7 +59,7 @@ export function containerFlow(opts: ContainerFlowOptions): Flow {
       forgetSetup(req.outputDir); // setup が作ったファイルも退避したかもしれない
       warn(done === true
         ? "コミットされていない変更を git stash に退避しました"
-        : "コミットされていない変更にレジストリのトークンがあるので、退避せずに、すべて捨てました");
+        : "コミットされていない変更にレジストリのトークンや Composer の認証情報があるので、退避せずに、すべて捨てました");
       if (done === "not-erased") warn(`${NOT_ERASED}: ${req.workdir}`);
     };
     await stash();

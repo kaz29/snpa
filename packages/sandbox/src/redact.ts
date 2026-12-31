@@ -15,7 +15,7 @@ const MASK = "***";
 
 export type Redact = <T>(value: T) => T;
 
-/** 名前からは秘密情報と分からない値（registries のトークン）。作成済みの関数でも伏せる */
+/** 名前からは秘密情報と分からない値（registries と composerAuth の認証情報）。作成済みの関数でも伏せる */
 const registered = new Set<string>();
 export const hideSecrets = (values: string[]) => values.forEach((v) => v.length >= MIN_LENGTH && registered.add(v));
 

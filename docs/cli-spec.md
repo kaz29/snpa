@@ -154,6 +154,10 @@ lockfiles: ["pnpm-lock.yaml"]        # 変わったら setup をやり直す
 allowHosts: ["registry.npmjs.org"]   # コンテナから通信してよい宛先
 registries:                          # 認証が要る npm レジストリ（省略可）
   - { scope: "@my-org", host: npm.pkg.github.com, tokenEnv: MY_NPM_TOKEN }
+composerAuth:                        # Composer の認証（省略可）
+  - { type: github, tokenEnv: MY_COMPOSER_GITHUB_TOKEN }
+  - { type: http-basic, host: repo.example.com, usernameEnv: MY_COMPOSER_USER, passwordEnv: MY_COMPOSER_PASSWORD }
+  - { type: bearer, host: packages.example.com, tokenEnv: MY_COMPOSER_TOKEN }
 env: { npm_config_store_dir: /cache/pnpm }  # コンテナ全体に渡す環境変数
 limits: { memory: 4g, pids: 2048 }   # 作業用コンテナの上限（既定値）
 services:                            # テストに必要な DB など
@@ -228,7 +232,7 @@ flowchart LR
 |---|---|---|
 | `image`、`test` | 置き換える | 外せない |
 | `lint`、`conventions` | 置き換える | `null` |
-| `setup`、`depDirs`、`lockfiles`、`allowHosts`、`registries`、`reviewPoints` | **丸ごと置き換える。継承元とは結合しない** | `[]` |
+| `setup`、`depDirs`、`lockfiles`、`allowHosts`、`registries`、`composerAuth`、`reviewPoints` | **丸ごと置き換える。継承元とは結合しない** | `[]` |
 | `env`、`prompts` | キー単位で上書きする | キーの値を `null` |
 | `limits` | キー単位で上書きする | キーの値を `null`（既定値に戻る） |
 | `services` | サービス名ごとに**丸ごと**置き換える。中の項目は結合しない | サービス名の値を `null` |
@@ -261,7 +265,8 @@ env:
 - `lockfiles` を省略すると、毎回 `setup` を実行する。
 - `allowHosts` はホスト名だけ。通せるのは HTTPS の 443 番だけで、省略すると Claude の API 以外には通信できない（[egress.md](egress.md)）。
 - `registries` は `scope`、`host`、`tokenEnv`（すべて必須）。`host` は `allowHosts` に書かなくてよい。詳しくは [registries.md](registries.md)。
-- `env` に秘密情報を書かない。`HOME`・`DISABLE_AUTOUPDATER` と、Claude の認証情報（`CLAUDE_CODE_OAUTH_TOKEN`・`ANTHROPIC_API_KEY`・`ANTHROPIC_AUTH_TOKEN`）、プロキシの指定（`HTTPS_PROXY` など）は指定できない。
+- `composerAuth` は `type`（`github`、`http-basic`、`bearer`）ごとに、`tokenEnv`（`github`）、`host`・`usernameEnv`・`passwordEnv`（`http-basic`）、`host`・`tokenEnv`（`bearer`）が必須。`type: github` は 1 つだけで、同じ `host` は 2 回書けない。`github.com` とそのサブドメインは `host` に書けない。宛先は `allowHosts` に書かなくてよい。詳しくは [D105](decisions/D105-composer-auth.md)。
+- `env` に秘密情報を書かない。`HOME`・`DISABLE_AUTOUPDATER` と、Claude の認証情報（`CLAUDE_CODE_OAUTH_TOKEN`・`ANTHROPIC_API_KEY`・`ANTHROPIC_AUTH_TOKEN`）、プロキシの指定（`HTTPS_PROXY` など）、`COMPOSER_AUTH` は指定できない。
 - `limits` の `memory` は `8g` や `512m` のように整数と単位（m か g）で、64m 以上。`pids` は 64 以上。詳しくは [container.md](container.md)「コンテナの上限」。
 - `services` はサービス名ごとに、`image`（必須）、`ready`（必須）、`env`、`limits` を書く。`env` で使えない名前は上と同じ。詳しくは [services.md](services.md)「設定」。
   - サービス名はホスト名になる。英小文字で始まり、英小文字、数字、`-` だけで、63 文字まで（末尾の `-` は不可）。`localhost`、`claude-proxy`、`egress-proxy` は使えない。
@@ -278,13 +283,13 @@ env:
 - Claude CLI は派生イメージに入れ、ホストの UID:GID で動かす（D19、D20）。
 - Claude CLI の認証は、サブスクリプションの長期トークンか API キー（D16）。本物は中継用コンテナにだけ標準入力で渡し、作業用コンテナには仮の値を渡す（D25、[impl-loop.md](impl-loop.md)）。選び方と注意は [container.md](container.md)「Claude の認証」。
 - GitHub 認証情報はコンテナに渡さない。push と PR 作成はホスト側の CLI プロセスで行う。
-- `registries` のトークンは、作業用コンテナに渡す（[registries.md](registries.md)）。
+- `registries` のトークン（[registries.md](registries.md)）と `composerAuth` の認証情報（[D105](decisions/D105-composer-auth.md)）は、作業用コンテナに渡す。
 
 ## 契約上の義務
 - 入力は `@snpa/common` の `RunRequest` で検証し、出力は `writeStatusAtomic` / `JsonlEventWriter` で書く。
 - running 中は `heartbeatAt` を約 30 秒ごとに更新する。
 - SIGTERM（と SIGINT）でコンテナを止め、`cancelled` を書いて 130 で終了する。後始末は 8 秒まで待ち、終わらなければ打ち切る（オーケストレーターは既定 10 秒で SIGKILL する）。
-- 秘密情報をログ・イベントに出さない。名前に `TOKEN` / `SECRET` / `PASSWORD` / `API_KEY` などを含む環境変数の値（8 文字以上）と、GitHub・Anthropic・AWS のキーの形をした文字列、URL に埋め込まれた認証情報、`registries` のトークンを `***` に置き換える。それ以外の形の秘密情報は検出できない。
+- 秘密情報をログ・イベントに出さない。名前に `TOKEN` / `SECRET` / `PASSWORD` / `API_KEY` などを含む環境変数の値（8 文字以上）と、GitHub・Anthropic・AWS のキーの形をした文字列、URL に埋め込まれた認証情報、`registries` のトークン、`composerAuth` の `tokenEnv` と `passwordEnv` の値（JSON でエスケープした形を含む）を `***` に置き換える。それ以外の形の秘密情報は検出できない。
 - 引数や request が不正なら、`status.json` を書かずに 30 で終わる（出力先を信用できないため）。理由は stderr に出す。
 - workdir のブランチが `git.branch` と違えば、何もせずに `BRANCH_MISMATCH`（30）で終わる。
 - 原因の分からない例外は `INTERNAL_ERROR`（10、再試行可）にする。

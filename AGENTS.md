@@ -52,9 +52,9 @@ CI で落ちたら、落ちたテストだけを手元で流して原因を調�
 ### 安全
 このツールは、AI の書いたコードを人のマシンで動かす。次の線は、便利さのために緩めない。変えるなら、先に設計を文書にして人の承認を得る。
 
-- 本物の認証情報を、作業用コンテナ、ログ、記録、エラーの文に入れない。Claude の認証は中継用コンテナだけが持ち、GitHub の認証はホストから出さない（D11、D25）。例外は `registries` の npm レジストリの読み取り専用トークンだけで、作業用コンテナに渡す（[docs/registries.md](docs/registries.md)）。ほかの認証情報には広げない
+- 本物の認証情報を、作業用コンテナ、ログ、記録、エラーの文に入れない。Claude の認証は中継用コンテナだけが持ち、GitHub の認証はホストから出さない（D11、D25）。例外は `registries` の npm レジストリの読み取り専用トークン（[docs/registries.md](docs/registries.md)）と、`composerAuth` の認証情報（[D105](docs/decisions/D105-composer-auth.md)）だけで、作業用コンテナに渡す。ほかの認証情報には広げない
 - コンテナには `.git` を読み取り専用で見せ、commit、push、PR の作成はホスト側で行う（D11、D21）
-- 作業用コンテナから外へは、`allowHosts` と `registries[].host` の宛先だけにつなぐ（D32）
+- 作業用コンテナから外へは、`allowHosts`、`registries[].host`、`composerAuth` の宛先だけにつなぐ（D32）
 - 対象リポジトリの CI の定義（`.github` の下の `workflows` と `actions`）を AI が変えたら、コミットの前に元に戻す（D29）
 - AI、issue、リポジトリから来た文は信用しない。sandbox の出力は `packages/sandbox/src/redact.ts` を通す。止まった理由や質問を端末に出すときは、`packages/common/src/terminal.ts` の `plainText` を通す
 

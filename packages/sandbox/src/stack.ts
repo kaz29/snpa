@@ -38,19 +38,23 @@ const Host = Text.toLowerCase().refine(
 );
 
 /** ほかの認証情報は、作業用コンテナに渡さない（D25） */
-const NOT_REGISTRY_TOKEN = [...AUTH_ENV, "ANTHROPIC_AUTH_TOKEN", "GITHUB_TOKEN", "GH_TOKEN"];
+const NOT_PACKAGE_CREDENTIAL = [...AUTH_ENV, "ANTHROPIC_AUTH_TOKEN", "GITHUB_TOKEN", "GH_TOKEN"];
 /** 書き間違えたトークンの値に見える名前。英字と数字の混ざった長い部分は、変数名にはまず無い */
 const looksLikeToken = (name: string) =>
   /^(gh[pousr]_|github_pat_|npm_[A-Za-z0-9]{36}$)/.test(name) || name.split("_").some((part) => part.length >= 16 && /\d/.test(part) && /[A-Za-z]/.test(part));
-/** 認証が要る npm レジストリ（docs/registries.md）。トークンの値は書かせず、エラーの文にも書かれた値を出さない */
+/** 認証情報を入れた環境変数の名前。値は書かせず、エラーの文にも書かれた値を出さない */
+const credentialEnv = (forbidden: string) =>
+  z
+    .string()
+    .regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "認証情報を入れた環境変数の名前だけを書いてください")
+    .refine((k) => !looksLikeToken(k), "認証情報の値ではなく、環境変数の名前を書いてください")
+    .refine((k) => !NOT_PACKAGE_CREDENTIAL.includes(k), forbidden);
+
+/** 認証が要る npm レジストリ（docs/registries.md） */
 const Registry = z.strictObject({
   scope: z.string().regex(/^@[a-z0-9][a-z0-9._~-]*$/i, "`@my-org` のようなスコープを書いてください"),
   host: Host,
-  tokenEnv: z
-    .string()
-    .regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "トークンを入れた環境変数の名前だけを書いてください")
-    .refine((k) => !looksLikeToken(k), "トークンの値ではなく、環境変数の名前を書いてください")
-    .refine((k) => !NOT_REGISTRY_TOKEN.includes(k), "Claude と GitHub の認証情報は、レジストリのトークンにできません"),
+  tokenEnv: credentialEnv("Claude と GitHub の認証情報は、レジストリのトークンにできません"),
 });
 const Registries = z.array(Registry).superRefine((list, ctx) => {
   list.forEach((r, i) => {
@@ -67,6 +71,36 @@ const Registries = z.array(Registry).superRefine((list, ctx) => {
   });
 });
 
+const ComposerEnv = credentialEnv("Claude と GitHub の認証情報は、Composer の認証情報にできません");
+const ComposerHost = Host.refine((h) => h !== "github.com" && !h.endsWith(".github.com"), "github.com とそのサブドメインは書けません。GitHub は `type: github` で指定してください");
+/** 認証が要る GitHub リポジトリと Composer リポジトリ（docs/decisions/D105-composer-auth.md） */
+const ComposerAuthList = z
+  .array(
+    z.discriminatedUnion(
+      "type",
+      [
+        z.strictObject({ type: z.literal("github"), tokenEnv: ComposerEnv }),
+        z.strictObject({ type: z.literal("http-basic"), host: ComposerHost, usernameEnv: ComposerEnv, passwordEnv: ComposerEnv }),
+        z.strictObject({ type: z.literal("bearer"), host: ComposerHost, tokenEnv: ComposerEnv }),
+      ],
+      { error: "type が github、http-basic、bearer のどれかの項目を書いてください" },
+    ),
+  )
+  .superRefine((list, ctx) => {
+    // 項目のエラーがあっても、ここは動く。ホスト名の形でないものは、値かもしれないので文に出さない
+    const hostOf = (a: unknown) => Host.safeParse((a as { host?: unknown } | null)?.host).data;
+    list.forEach((a, i) => {
+      const before = list.slice(0, i);
+      if (a?.type === "github" && before.some((b) => b?.type === "github")) {
+        ctx.addIssue({ code: "custom", path: [i, "type"], message: "type: github は 1 つだけ書けます" });
+      }
+      const host = hostOf(a);
+      if (host !== undefined && before.some((b) => hostOf(b) === host)) {
+        ctx.addIssue({ code: "custom", path: [i, "host"], message: `同じ host が 2 回書かれています: ${host}` });
+      }
+    });
+  });
+
 /** 作業用コンテナからつなぐときのホスト名になる */
 const ServiceName = z
   .string()
@@ -80,6 +114,9 @@ const limitFields = {
 };
 const limitsWith = ({ memory, pids }: Limits) =>
   z.strictObject({ memory: limitFields.memory.default(memory), pids: limitFields.pids.default(pids) }).prefault({});
+
+/** スタックの env のキー。COMPOSER_AUTH は composerAuth から作る */
+const StackEnvName = EnvName.refine((k) => k !== "COMPOSER_AUTH", "COMPOSER_AUTH は書けません。認証情報は composerAuth で指定してください");
 
 /** テストに必要な DB など（docs/services.md）。継承では丸ごと置き換えるので、既定値を付けてよい */
 const Service = z.strictObject({
@@ -107,8 +144,10 @@ const fields = {
   allowHosts: z.array(Host),
   /** 認証が要る npm レジストリ。host は allowHosts に書かなくても通信を許可する */
   registries: Registries,
+  /** 認証が要る場所から Composer で取得するための認証情報。宛先は allowHosts に書かなくても通信を許可する */
+  composerAuth: ComposerAuthList,
   /** コンテナ全体に渡す環境変数。秘密情報は書かない */
-  env: z.record(EnvName, z.string()),
+  env: z.record(StackEnvName, z.string()),
   /** 作業用コンテナが使えるメモリとプロセス数の上限 */
   limits: z.strictObject(limitFields).partial(),
   /** テストに必要な DB など。キーがホスト名になる */
@@ -129,6 +168,7 @@ export const Stack = z.strictObject({
   lockfiles: fields.lockfiles.default([]),
   allowHosts: fields.allowHosts.default([]),
   registries: fields.registries.default([]),
+  composerAuth: fields.composerAuth.default([]),
   env: fields.env.default({}),
   limits: limitsWith(WORK_LIMITS),
   services: fields.services.default({}),
@@ -143,7 +183,7 @@ const DerivedStack = z
   .strictObject({
     ...fields,
     lint: fields.lint.nullable(),
-    env: z.record(EnvName, z.string().nullable()),
+    env: z.record(StackEnvName, z.string().nullable()),
     limits: z.strictObject({ memory: limitFields.memory.nullable(), pids: limitFields.pids.nullable() }).partial(),
     services: z.record(ServiceName, Service.nullable()),
     prompts: z.strictObject({

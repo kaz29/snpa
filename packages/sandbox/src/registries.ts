@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { composerHosts } from "./composer-auth.js";
 import { RunFailure } from "./flow.js";
 import { hideSecrets } from "./redact.js";
 import type { Stack } from "./stack.js";
@@ -17,9 +18,9 @@ const PRELOAD_SOURCE = readFileSync(new URL("./registry-preload.cjs", import.met
 export const preloadScript = (tokens: RegistryToken[]) =>
   `const REGISTRIES = ${JSON.stringify(tokens.map(({ scope, host, token }) => ({ scope, host, token })))};\n${PRELOAD_SOURCE}`;
 
-/** 通信を許可する宛先。registries の host は、allowHosts に書かなくてよい */
-export const allowedHosts = ({ allowHosts, registries }: Pick<Stack, "allowHosts" | "registries">) =>
-  [...new Set([...allowHosts, ...registries.map((r) => r.host)])];
+/** 通信を許可する宛先。registries と composerAuth の宛先は、allowHosts に書かなくてよい */
+export const allowedHosts = ({ allowHosts, registries, composerAuth }: Pick<Stack, "allowHosts" | "registries" | "composerAuth">) =>
+  [...new Set([...allowHosts, ...registries.map((r) => r.host), ...composerHosts(composerAuth)])];
 
 /** これより短い値は、`prod_impl` のような関係のない文字列まで伏せ字や検査の対象にしてしまう。本物のトークンはもっと長い */
 const MIN_TOKEN_LENGTH = 16;

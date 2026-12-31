@@ -294,6 +294,8 @@ $ snpa status ./runs
 
 #104 で、スタックの `registries[].tokenEnv` の環境変数が無いか空なら NG にした（有無だけを見る。[registries.md](registries.md)）。
 
+#105 で、スタックの `composerAuth` の環境変数が使えなければ NG にした（未設定か空、短すぎる値、fine-grained PAT でない GitHub のトークン。[D105](decisions/D105-composer-auth.md)）。
+
 ## 終了コード
 run が始まった後は契約のまま（0 / 10 / 20 / 30 / 40 / 130）。始まる前は `status.json` を書かず、理由を stderr に出す。引数や前提の誤りは 30、clone や fetch の失敗は 10。
 

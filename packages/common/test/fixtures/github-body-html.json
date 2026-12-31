@@ -36,5 +36,7 @@
   {"name":"直接書いた code の中の、英字の文字参照","pass":false,"body":"<code><&#97; <&#97; <&#97; <!--a--></code>","html":"<p dir=\"auto\"><code class=\"notranslate\">&lt;a &lt;a &lt;a </code></p>"},
   {"name":"直接書いた code の中の、<<!---->a","pass":false,"body":"<code><<!---->a</code>","html":"<p dir=\"auto\"><code class=\"notranslate\">&lt;a</code></p>"},
   {"name":"直接書いた code の中の、<**a**>","pass":false,"body":"<code><**a**> <!-- x --></code>","html":"<p dir=\"auto\"><code class=\"notranslate\">&lt;<strong>a</strong>&gt; </code></p>"},
-  {"name":"直接書いた pre の中の、&#91;a]:","pass":false,"body":"<pre>\n&#91;a]: x\n</pre>\n\n[//]: # (b)","html":"<pre class=\"notranslate\">[a]: x\n</pre>"}
+  {"name":"直接書いた pre の中の、&#91;a]:","pass":false,"body":"<pre>\n&#91;a]: x\n</pre>\n\n[//]: # (b)","html":"<pre class=\"notranslate\">[a]: x\n</pre>"},
+  {"name":"自動リンクに似せたインラインコードでの埋め合わせ","pass":false,"body":"`<https://x`>\n\n<!-- a -->","html":"<p dir=\"auto\"><code class=\"notranslate\">&lt;https://x</code>&gt;</p>"},
+  {"name":"インラインコードの中の自動リンクの形","pass":true,"body":"`<https://x>` と `<dir>`","html":"<p dir=\"auto\"><code class=\"notranslate\">&lt;https://x&gt;</code> と <code class=\"notranslate\">&lt;dir&gt;</code></p>"}
 ]

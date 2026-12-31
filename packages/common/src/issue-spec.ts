@@ -17,7 +17,7 @@ export function parseSpecLine(body: string): { path: string } | "invalid" | null
   return /^[ \t]*spec:/im.test(prose) ? "invalid" : null;
 }
 
-const normalizeNewlines = (body: string): string => body.replace(/\r\n?/g, "\n");
+export const normalizeNewlines = (body: string): string => body.replace(/\r\n?/g, "\n");
 
 /** 本文を指示書の文にする。改行をそろえ、見えない文字と前後の空行を除く。何も残らなければ空文字 */
 export function issueSpecText(body: string): string {
@@ -25,8 +25,11 @@ export function issueSpecText(body: string): string {
   return text.trim() ? `${text.replace(/^(?:[ \t]*\n)+/, "").trimEnd()}\n` : "";
 }
 
-/** HTML のタグ、コメント、処理命令など。閉じていなくても数える。<https://...> の自動リンクは、画面にそのまま見える */
-const HTML = /<(?!https?:\/\/[^\s<>]*>)[a-z\/!?]/i;
+/**
+ * HTML のタグ、コメント、処理命令など。閉じていなくても数える。<https://...> の自動リンクは、画面にそのまま見える。
+ * バッククォートを含めば数える。コードの境目をまたぐと、本文では数えず、表示結果では数えることになり、隠した文の数を埋め合わせられる。
+ */
+const HTML = /<(?!https?:\/\/[^\s<>`]*>)[a-z\/!?]/i;
 /** 行頭（引用とリストの記号の後も含む）の `[名前]:`。参照定義か脚注。名前は、複数行でも空でも数える */
 const DEFINITION = /^[ \t>*+\-\d.)]*\[(?:\\[^]|[^\[\]\\])*\]:/m;
 

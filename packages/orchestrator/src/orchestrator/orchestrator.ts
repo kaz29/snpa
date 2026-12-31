@@ -7,6 +7,7 @@ import {
   findUnseen,
   issueSpecPath,
   issueSpecText,
+  normalizeNewlines,
   parseSpecLine,
   unseenReason,
   readReceipts,
@@ -183,6 +184,8 @@ export class Orchestrator {
   private readonly pendingReadies = new Map<string, { issueId: string; prNumber: number }>();
   /** ワークスペースの準備に失敗し、次に試す時刻を待っている issue。ラベルは ready のままなので、再起動で忘れてもよい */
   private readonly prepareRetries = new Map<string, { failures: number; at: number }>();
+  /** 本文の表示結果を続けて取れず、次に読み直す時刻を待っている issue。再起動で忘れてもよい */
+  private readonly htmlRetries = new Map<string, { failures: number; at: number }>();
   /** runId → 反映に失敗した回答、失敗した回数、やり直してよい時刻(epoch ms) */
   private readonly replyRetries = new Map<string, { replyId: string; failures: number; at: number }>();
   /** 仕様に反映済みと確かめた回答（Reply-Key）。人の次の回答を待つ間、tick のたびにリモートを見ないため */
@@ -219,7 +222,7 @@ export class Orchestrator {
     return this.running.size;
   }
   get pendingRetries(): number {
-    return this.retryQueue.size + this.prepareRetries.size;
+    return this.retryQueue.size + this.prepareRetries.size + this.htmlRetries.size;
   }
 
   /**
@@ -474,13 +477,15 @@ export class Orchestrator {
     if (this.stopping || this.noSlot || this.running.size >= this.cfg.concurrency) return;
     const ready = await this.d.tracker.listByLabel(L.ready);
     const readyRuns = new Set(ready.map(runIdFor));
-    for (const runId of this.prepareRetries.keys()) if (!readyRuns.has(runId)) this.prepareRetries.delete(runId); // 人が ready を外した
+    for (const retries of [this.prepareRetries, this.htmlRetries]) {
+      for (const runId of retries.keys()) if (!readyRuns.has(runId)) retries.delete(runId); // 人が ready を外した
+    }
     for (const listed of ready) {
       if (this.denied || this.running.size >= this.cfg.concurrency) break;
       const runId = runIdFor(listed);
       if (this.running.has(runId) || this.retryQueue.has(runId) || this.orphans.has(runId)) continue;
       if (this.pendingLabels.has(runId)) continue; // 残っていた ready で再開しないよう、ラベルの反映を先に済ませる
-      if ((this.prepareRetries.get(runId)?.at ?? 0) > this.now().getTime()) continue;
+      if (Math.max(this.prepareRetries.get(runId)?.at ?? 0, this.htmlRetries.get(runId)?.at ?? 0) > this.now().getTime()) continue;
 
       // GitHub の一覧は数秒遅れることがある。外したはずの ready で二重に着手しないよう、最新の状態で確かめる
       let issue: Issue;
@@ -498,8 +503,15 @@ export class Orchestrator {
       // 隠した `spec:` や `blocked by` を読まないよう、本文のほかの点検より先に見る
       const unseen = findUnseen(issue.body, issue.bodyHtml);
       if (unseen?.why === "no-html") {
-        this.log("error", "failed to get rendered issue body; will try again", { issue: issue.number });
-        continue;
+        const failures = (this.htmlRetries.get(runId)?.failures ?? 0) + 1;
+        if (failures <= this.cfg.maxRetries) {
+          const wait = this.cfg.retryBackoffMs * 2 ** (failures - 1);
+          this.htmlRetries.set(runId, { failures, at: this.now().getTime() + wait });
+          this.log("error", "failed to get rendered issue body; will try again", { issue: issue.number, failures, wait });
+          continue;
+        }
+      } else {
+        this.htmlRetries.delete(runId);
       }
       if (unseen) {
         await cannotStart(`着手できません。${unseenReason(unseen)}それでも使えなければ、本文を確かめて消すか、指示書をファイルにして \`spec: <指示書のパス>\` で指定し（本文からは消してください）、\`${L.ready}\` を付け直してください。`);
@@ -609,7 +621,11 @@ export class Orchestrator {
   private async checkBody(issue: Issue): Promise<"ok" | "edited" | "retry"> {
     try {
       const { body, editedAt, labeledAt } = await this.d.tracker.readBody(issue.id, this.cfg.labels.ready);
-      if (body !== issue.body) return "retry"; // 点検した後に変わった
+      // 点検した後に変わった。改行は、API によって違っても、指示書にするときにそろえるので同じとみなす
+      if (normalizeNewlines(body) !== normalizeNewlines(issue.body)) {
+        this.log("info", "issue body differs from the checked one; will try again", { issue: issue.number });
+        return "retry";
+      }
       if (editedAt === null) return "ok";
       // 時刻は秒単位なので、同じならどちらが先か分からない
       return labeledAt !== null && Date.parse(editedAt) < Date.parse(labeledAt) ? "ok" : "edited";
@@ -984,6 +1000,7 @@ export class Orchestrator {
     this.unreadableRuns.delete(runId);
     this.replyRetries.delete(runId);
     this.prepareRetries.delete(runId);
+    this.htmlRetries.delete(runId);
     this.pendingReadies.delete(runId);
 
     let stop: Stop | null = null;

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { Orchestrator } from "../src/orchestrator/orchestrator.js";
 import { saveState } from "../src/orchestrator/state.js";
 import { T, attemptsOf, clock, closings, dirOf, lastStop, reply, settle, setup, sh, sleep, stateOf, switchScenario, type Setup } from "./helpers.js";
 
@@ -156,8 +157,54 @@ describe("issue の本文を指示書にする: GitHub の表示結果で確か�
     assert.equal(t.tracker.lastComment("1"), undefined);
     noBranch(t);
     t.tracker.issues.get("1")!.bodyHtml = html;
+    t.later();
     await settle(t.orch);
     assert.deepEqual(t.tracker.labelsOf("1"), ["ai:review"]);
+  });
+
+  it("表示結果が無いままなら、間隔をあけて読み直し、上限で理由を書いて止める。後ろの issue は進める", T, async () => {
+    const { body } = fixture("インラインコードの引数");
+    const t = start(body, { maxRetries: 2, retryBackoffMs: 1_000 });
+    t.tracker.add({ number: 2, title: "[ok]", body: "spec: docs/spec/x.md", labels: READY });
+    let reads = 0;
+    const { getIssue } = t.tracker;
+    t.tracker.getIssue = (id) => {
+      if (id === "1") reads++;
+      return getIssue.call(t.tracker, id);
+    };
+    await t.orch.tick();
+    assert.deepEqual(t.tracker.labelsOf("2"), ["ai:running"]);
+    await t.orch.tick();
+    assert.equal(reads, 1, "時刻が来るまで読み直さない");
+    t.later(1_000);
+    await t.orch.tick();
+    t.later(1_000);
+    await t.orch.tick();
+    assert.equal(reads, 2, "間隔は倍にする");
+    assert.deepEqual(t.tracker.labelsOf("1"), READY);
+    t.later(1_000);
+    await settle(t.orch);
+    assert.deepEqual(t.tracker.labelsOf("1"), ["ai:needs-human"]);
+    assert.match(lastStop(t.s, 1).message, /表示結果を取得できない/);
+    noBranch(t);
+  });
+
+  it("表示結果が一度取れるか、ai:ready を外せば、取れなかった回数を数え直す", T, async () => {
+    const { body, html } = fixture("インラインコードの引数");
+    for (const reset of ["html", "label"] as const) {
+      const t = start(`blocked by #3\n${body}`); // 上限は 1 回
+      t.tracker.add({ number: 3 });
+      await t.orch.tick();
+      t.later();
+      const issue = t.tracker.issues.get("1")!;
+      if (reset === "html") issue.bodyHtml = html;
+      else t.tracker.humanUnlabels("1", "ai:ready");
+      await t.orch.tick();
+      issue.bodyHtml = undefined;
+      if (reset === "label") t.tracker.humanLabels("1", "ai:ready");
+      await t.orch.tick();
+      assert.deepEqual(t.tracker.labelsOf("1"), READY, reset);
+    }
   });
 
   it("表示結果が空文字なら、取れた結果として扱い、待たずに止める", T, async () => {
@@ -181,6 +228,7 @@ describe("issue の本文を指示書にする: GitHub の表示結果で確か�
     for (const { body, html } of [
       "コードの中の < の文字参照と、隠したコメント",
       "インラインコードの [x]: での埋め合わせ",
+      "自動リンクに似せたインラインコードでの埋め合わせ",
       "直接書いた code の中の、英字の文字参照",
       "直接書いた pre の中の、&#91;a]:",
     ].map(fixture)) {
@@ -212,6 +260,31 @@ describe("issue の本文を指示書にする: GitHub の表示結果で確か�
     await settle(t.orch);
     assert.deepEqual(t.tracker.labelsOf("1"), ["ai:review"]);
     assert.equal(stateOf(t.s, 1).specPath, "docs/spec/x.md");
+  });
+
+  it("2 つの API の本文が、改行の書き方だけ違うなら、着手する", T, async () => {
+    const t = start("一\r\n二");
+    const { readBody } = t.tracker;
+    t.tracker.readBody = async (id, label) => ({ ...(await readBody.call(t.tracker, id, label)), body: "一\n二" });
+    await t.orch.tick();
+    assert.deepEqual(t.tracker.labelsOf("1"), ["ai:running"]);
+    await settle(t.orch);
+    assert.equal(t.spec(), "一\n二\n");
+  });
+
+  it("本文が一致しなければ、着手せずにログに残す。本文の文は載せない", T, async () => {
+    const t = start("秘密A");
+    const logs: string[] = [];
+    const orch = new Orchestrator({ config: t.config, tracker: t.tracker, proposer: t.proposer, git: t.git, runner: t.runner, now: t.c.now, log: (_, message, meta) => logs.push(`${message} ${JSON.stringify(meta)}`) });
+    const { readBody } = t.tracker;
+    t.tracker.readBody = async (id, label) => ({ ...(await readBody.call(t.tracker, id, label)), body: "秘密B" });
+    await orch.tick();
+    assert.deepEqual(t.tracker.labelsOf("1"), READY);
+    noBranch(t);
+    const log = logs.filter((l) => l.includes('"issue":1'));
+    assert.equal(log.length, 1, logs.join("\n"));
+    assert.match(log[0]!, /body/);
+    assert.doesNotMatch(log[0]!, /秘密/);
   });
 
   it("点検の後に本文が少しでも変わったら、その回は着手しない", T, async () => {

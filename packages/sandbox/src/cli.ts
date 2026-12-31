@@ -159,7 +159,7 @@ async function runSpec(o: SpecRunOptions, opts: RunOverrides, print: (m: string)
   let prepared: Prepared;
   try {
     print("前提を確かめ、専用の clone を用意しています");
-    prepared = await prepareRun(o);
+    prepared = await prepareRun({ ...o, warn: print });
   } catch (e) {
     if (o.signal.aborted) {
       fail("中断しました");

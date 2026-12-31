@@ -39,6 +39,23 @@ eval "$(snpa completion bash)"   # ~/.bashrc に書く
 
 候補は Tab のたびに `snpa` に尋ねるので、`snpa` を更新しても設定し直さなくてよい。
 
+### 認証が要る npm レジストリ
+GitHub Packages などから取得するなら、スタックに `registries` を書き、トークンをホストの環境変数に入れる。
+
+```yaml
+# ~/.snpa/stacks/my-app/stack.yaml
+extends: node-pnpm
+registries:
+  - scope: "@my-org"
+    host: "npm.pkg.github.com"
+    tokenEnv: "MY_NPM_TOKEN"
+allowHosts: # 書くと継承元の一覧は置き換わるので、すべて書く
+  - registry.npmjs.org
+  - pkg-npm.githubusercontent.com # GitHub Packages が tarball を配る宛先
+```
+
+トークンは、コンテナの中の AI が読める。読み取りだけの専用のトークンを使う（GitHub Packages なら `read:packages` だけの classic PAT）。対応する範囲と残るリスクは [docs/registries.md](https://github.com/kaz29/snpa/blob/main/docs/registries.md)。
+
 ## 指示書を 1 つ実装させる
 対象リポジトリの clone の中で実行する。作業は専用の clone で行うので、手元のファイルは変わらない。
 

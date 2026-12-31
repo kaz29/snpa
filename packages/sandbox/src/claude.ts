@@ -3,6 +3,7 @@ import type { AuthEnv } from "./auth.js";
 import { SHELL, type Sandbox } from "./container.js";
 import { RunFailure } from "./flow.js";
 import { claudeEnv } from "./proxy.js";
+import { createRedactor } from "./redact.js";
 
 /** 実体の絶対パス。PATH で探すと、setup が HOME に置いた偽物が動きうる */
 const CLAUDE_BIN = "/usr/local/bin/claude";
@@ -114,7 +115,8 @@ function parseResult(stdout: string): ClaudeResult | null {
 
 /** Claude が報告した失敗を、時間をおけば直るものと、人の対応が要るものに分ける。 */
 function claudeFailure(res: ClaudeResult, code: number): RunFailure {
-  const detail = (res.result || res.subtype || `終了コード ${code}`).slice(0, 1_000);
+  // 切った後だと、切れ目にかかった秘密情報の断片を伏せられない
+  const detail = createRedactor()(res.result || res.subtype || `終了コード ${code}`).slice(0, 1_000);
   const status = res.api_error_status ?? 0;
   if (res.api_error === "usage_limit_reached") {
     return new RunFailure("CLAUDE_USAGE_LIMIT", `Claude の利用枠を使い切りました。回復してから再開してください: ${detail}`, false);

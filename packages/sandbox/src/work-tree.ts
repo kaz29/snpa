@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { lstatSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { RunRequest } from "@snpa/common";
@@ -99,6 +99,17 @@ export interface Diff {
 /** 差分の表示に、リポジトリの設定にあるコマンドを使わせない */
 const DIFF_ARGS = ["--no-ext-diff", "--no-textconv", "--no-color", "--no-renames"];
 
+/** コミットする内容に、ホストの秘密情報（registries のトークン）があったときの失敗のコード */
+export const TOKEN_IN_COMMIT = "TOKEN_IN_COMMIT";
+
+export const NOT_ERASED = "git の中に残ったトークンを消せませんでした。この clone で git gc --prune=now を実行してください";
+
+/** コミットと stash に入れてはいけない値 */
+export interface Secret {
+  tokenEnv: string;
+  token: string;
+}
+
 /** 作業ツリーへの git の操作。どの操作も、先に別の `.git` が無いことを確かめる。 */
 export class WorkTree {
   private readonly env: NodeJS.ProcessEnv;
@@ -106,6 +117,7 @@ export class WorkTree {
   private constructor(
     private readonly workdir: string,
     ident: Ident,
+    private readonly secrets: Secret[] = [],
   ) {
     // GIT_DIR などが残っていると、別のリポジトリを操作してしまう
     const inherited = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_")));
@@ -115,18 +127,22 @@ export class WorkTree {
     };
   }
 
-  static async open(workdir: string, ident: Ident): Promise<WorkTree> {
-    const tree = new WorkTree(workdir, ident);
+  static async open(workdir: string, ident: Ident, secrets: Secret[] = []): Promise<WorkTree> {
+    const tree = new WorkTree(workdir, ident, secrets);
     await tree.checkSupported();
     return tree;
   }
 
-  /** コミットされていない変更を stash に退避する。退避したら true。 */
-  async stashLeftovers(message: string): Promise<boolean> {
+  /** コミットされていない変更を stash に退避する。退避したら true。秘密情報があれば、退避せずにすべて捨てる。git の中から消せなければ not-erased */
+  async stashLeftovers(message: string): Promise<boolean | "discarded" | "not-erased"> {
     this.checkNested();
     if (!(await this.git(["status", "--porcelain", "--untracked-files=normal"]))) return false;
     // --include-untracked は、空のディレクトリも消そうとする。コンテナを消した直後のマウント先は消せないことがあり、退避が途中で止まる
     await this.git(["add", "--all"]);
+    const leaks = await this.stagedLeaks();
+    if (leaks.length > 0) {
+      return (await this.discardAll(leaks)) ? "discarded" : "not-erased";
+    }
     await this.git(["stash", "push", "--quiet", "-m", message]);
     return true;
   }
@@ -193,7 +209,13 @@ export class WorkTree {
   async commitStaged(info: CommitInfo): Promise<string | null> {
     this.checkNested();
     if (!(await this.git(["diff", "--cached", "--name-only", "HEAD"]))) return null;
-    await this.git(["commit", "--quiet", "--no-verify", "--cleanup=whitespace", "-F", "-"], commitMessage(info));
+    const message = commitMessage(info);
+    const leaks = [...(await this.stagedLeaks()), ...this.textLeaks("コミットメッセージ", `${info.issue.title}\n${info.summary}\n${message}`)];
+    if (leaks.length > 0) {
+      const erased = await this.discardAll(leaks);
+      throw this.leakFailure(leaks, `コミットも push もせずに、変更をすべて捨てました${erased ? "" : `。ただし、${NOT_ERASED}: ${this.workdir}`}`);
+    }
+    await this.git(["commit", "--quiet", "--no-verify", "--cleanup=whitespace", "-F", "-"], message);
     return this.head();
   }
 
@@ -292,6 +314,8 @@ export class WorkTree {
   /** 人の指示書を書き込んでコミットし、SHA を返す。git から見て変更が無ければ null */
   async commitSpec(path: string, text: string, message: string): Promise<string | null> {
     this.checkNested();
+    const leaks = [...this.textLeaks(path, `${path}\n${text}`), ...this.textLeaks("コミットメッセージ", message)];
+    if (leaks.length > 0) throw this.leakFailure(leaks, "指示書をコミットせずに止めました。トークンを取り除いてください");
     // ブランチには AI の作ったリンクもありうる。clone の外に書き込まないようにする
     const parts = path.split("/");
     const link = parts.map((_, i) => parts.slice(0, i + 1).join("/")).find((p) => lstatSync(join(this.workdir, p), { throwIfNoEntry: false })?.isSymbolicLink());
@@ -302,6 +326,74 @@ export class WorkTree {
     if (!(await this.git(["diff", "--cached", "--name-only", "HEAD", "--", path]))) return null;
     await this.git(["commit", "--quiet", "--no-verify", "--cleanup=whitespace", "-F", "-", "--", path], `${message}\n`);
     return this.head();
+  }
+
+  /**
+   * コミットの対象にした内容のうち、秘密情報を含むもの。値がそのまま含まれる場合だけを見つける。
+   * 作業ツリーのファイルではなく blob を読む。.gitattributes で文字コードが変わると、両者は違う
+   */
+  private async stagedLeaks(): Promise<Leak[]> {
+    if (this.secrets.length === 0) return [];
+    const parts = (await this.git(["diff", "--cached", "--raw", "-z", "--no-renames", "--no-abbrev", "HEAD"])).split("\0");
+    const leaks: Leak[] = [];
+    for (let i = 0; i + 1 < parts.length; i += 2) {
+      const [, mode, , sha, status] = parts[i]!.split(" ");
+      const path = parts[i + 1]!;
+      if (status === "D") continue;
+      leaks.push(...this.textLeaks(path, path));
+      if (mode !== "160000") leaks.push(...(await this.blobLeaks(sha!, path)));
+    }
+    return leaks;
+  }
+
+  /** コアダンプのような大きなファイルもありうるので、少しずつ読む。切れ目にかかる値は、前の末尾をつないで見つける */
+  private blobLeaks(sha: string, path: string): Promise<Leak[]> {
+    return new Promise((done, reject) => {
+      const child = spawn("git", [...SAFE_ARGS, "cat-file", "blob", sha], { cwd: this.workdir, env: this.env, stdio: ["ignore", "pipe", "pipe"] });
+      const overlap = Math.max(...this.secrets.map((s) => s.token.length)) - 1;
+      const found = new Set<Secret>();
+      let tail = Buffer.alloc(0);
+      let stderr = "";
+      child.stdout.on("data", (chunk: Buffer) => {
+        const data = Buffer.concat([tail, chunk]);
+        for (const s of this.secrets) if (data.includes(s.token)) found.add(s);
+        tail = data.subarray(Math.max(0, data.length - overlap));
+      });
+      child.stderr.on("data", (chunk: Buffer) => void (stderr += chunk));
+      child.on("error", reject);
+      child.on("close", (code) => {
+        if (code === 0) done([...found].map(({ tokenEnv }) => ({ where: path, tokenEnv, blob: sha })));
+        else reject(new GitError(`git cat-file に失敗しました: ${stderr.trim()}`, ""));
+      });
+    });
+  }
+
+  private textLeaks(where: string, text: string): Leak[] {
+    return this.secrets.filter((s) => text.includes(s.token)).map(({ tokenEnv }) => ({ where, tokenEnv }));
+  }
+
+  /** 該当する行の内容は出さず、場所の名前に含まれる値は伏せる */
+  private leakFailure(leaks: Leak[], done: string): RunFailure {
+    const mask = (s: string) => this.secrets.reduce((t, { token }) => t.replaceAll(token, "***"), s);
+    const lines = [...new Set(leaks.map((l) => `- ${mask(l.where)}（${l.tokenEnv}）`))];
+    return new RunFailure(TOKEN_IN_COMMIT, `コミットする内容に、レジストリのトークンがあります。${done}\n${lines.join("\n")}`, false);
+  }
+
+  /**
+   * 秘密情報を含む、コミットされていない変更をすべて消す。無視されるファイルは残る。
+   * 検査のために git に入れた中身も消す。消せなければ false を返し、捨てる処理は失敗させない
+   */
+  private async discardAll(leaks: Leak[]): Promise<boolean> {
+    // .gitignore への変更を戻すと、無視されていたファイルが現れることがあるので、2 回まで行う
+    for (let i = 0; i < 2; i++) {
+      await this.git(["add", "--all"]);
+      await this.git(["reset", "--quiet", "--hard", "HEAD"]);
+      if (!(await this.git(["status", "--porcelain", "--untracked-files=normal"]))) break;
+    }
+    await this.git(["prune", "--expire=now"]).catch(() => {});
+    // prune は、消せないファイルがあっても成功で終わることがある
+    for (const { blob } of leaks) if (blob && (await this.git(["cat-file", "-e", blob]).then(() => true, () => false))) return false;
+    return true;
   }
 
   private async nameStatus([command, ...args]: string[]): Promise<PhaseCommit["files"]> {
@@ -340,6 +432,14 @@ export class WorkTree {
       if (filter) throw bad(`Git LFS などの filter を使っています: ${path}: ${filter.trim()}`);
     }
   }
+}
+
+interface Leak {
+  /** ファイル名か「コミットメッセージ」 */
+  where: string;
+  tokenEnv: string;
+  /** 中身に含まれるときの、git に入れた中身の SHA */
+  blob?: string;
 }
 
 const ATTRIBUTES = /(^|\/)\.gitattributes$/;

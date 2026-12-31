@@ -37,6 +37,36 @@ const Host = Text.toLowerCase().refine(
   "`registry.npmjs.org` のようなホスト名だけを書いてください（URL、ポート、IP アドレス、`*` は不可）",
 );
 
+/** ほかの認証情報は、作業用コンテナに渡さない（D25） */
+const NOT_REGISTRY_TOKEN = [...AUTH_ENV, "ANTHROPIC_AUTH_TOKEN", "GITHUB_TOKEN", "GH_TOKEN"];
+/** 書き間違えたトークンの値に見える名前。英字と数字の混ざった長い部分は、変数名にはまず無い */
+const looksLikeToken = (name: string) =>
+  /^(gh[pousr]_|github_pat_|npm_[A-Za-z0-9]{36}$)/.test(name) || name.split("_").some((part) => part.length >= 16 && /\d/.test(part) && /[A-Za-z]/.test(part));
+/** 認証が要る npm レジストリ（docs/registries.md）。トークンの値は書かせず、エラーの文にも書かれた値を出さない */
+const Registry = z.strictObject({
+  scope: z.string().regex(/^@[a-z0-9][a-z0-9._~-]*$/i, "`@my-org` のようなスコープを書いてください"),
+  host: Host,
+  tokenEnv: z
+    .string()
+    .regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "トークンを入れた環境変数の名前だけを書いてください")
+    .refine((k) => !looksLikeToken(k), "トークンの値ではなく、環境変数の名前を書いてください")
+    .refine((k) => !NOT_REGISTRY_TOKEN.includes(k), "Claude と GitHub の認証情報は、レジストリのトークンにできません"),
+});
+const Registries = z.array(Registry).superRefine((list, ctx) => {
+  list.forEach((r, i) => {
+    const before = list.slice(0, i);
+    if (before.some((b) => b.scope.toLowerCase() === r.scope.toLowerCase())) {
+      ctx.addIssue({ code: "custom", path: [i, "scope"], message: `同じ scope が 2 回書かれています: ${r.scope}` });
+    }
+    const other = before.find((b) => b.host === r.host && b.tokenEnv !== r.tokenEnv);
+    // 項目のエラーがあっても、ここは動く。値かもしれないものは文に出さない
+    if (other && ![other.tokenEnv, r.tokenEnv].some(looksLikeToken)) {
+      const message = `同じ host（${r.host}）には、同じ tokenEnv を書いてください: ${other.scope} は ${other.tokenEnv}、${r.scope} は ${r.tokenEnv}`;
+      ctx.addIssue({ code: "custom", path: [i, "tokenEnv"], message });
+    }
+  });
+});
+
 /** 作業用コンテナからつなぐときのホスト名になる */
 const ServiceName = z
   .string()
@@ -75,6 +105,8 @@ const fields = {
   lockfiles: z.array(InnerPath),
   /** コンテナから通信してよい宛先（HTTPS のみ）。Claude の API は書かなくてよい */
   allowHosts: z.array(Host),
+  /** 認証が要る npm レジストリ。host は allowHosts に書かなくても通信を許可する */
+  registries: Registries,
   /** コンテナ全体に渡す環境変数。秘密情報は書かない */
   env: z.record(EnvName, z.string()),
   /** 作業用コンテナが使えるメモリとプロセス数の上限 */
@@ -96,6 +128,7 @@ export const Stack = z.strictObject({
   depDirs: fields.depDirs.default([]),
   lockfiles: fields.lockfiles.default([]),
   allowHosts: fields.allowHosts.default([]),
+  registries: fields.registries.default([]),
   env: fields.env.default({}),
   limits: limitsWith(WORK_LIMITS),
   services: fields.services.default({}),

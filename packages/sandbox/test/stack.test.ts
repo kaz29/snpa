@@ -50,7 +50,7 @@ describe("loadStack", () => {
     assert.deepEqual(loadStack(dir, "a"), {
       ok: true,
       source: { name: "a", dir: join(dir, "a"), origin: "user", overrides: false },
-      stack: { image: "node:22", test: "pnpm test", setup: [], depDirs: [], lockfiles: [], allowHosts: [], env: {}, limits: { memory: "4g", pids: 2048 }, services: {}, prompts: {}, reviewPoints: [] },
+      stack: { image: "node:22", test: "pnpm test", setup: [], depDirs: [], lockfiles: [], allowHosts: [], env: {}, limits: { memory: "4g", pids: 2048 }, services: {}, prompts: {}, reviewPoints: [], registries: [] },
       files: {},
       origins: { image: "own", test: "own" },
     });

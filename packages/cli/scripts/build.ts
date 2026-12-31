@@ -35,7 +35,7 @@ if (bundled.length || undeclared.length) {
 }
 
 // 実行時に読むファイル。どれも snpa.mjs の隣から探す
-for (const name of ["proxy-server.mjs", "egress-server.mjs"]) copyFileSync(join(sandbox, name), join(dist, name));
+for (const name of ["proxy-server.mjs", "egress-server.mjs", "registry-preload.cjs"]) copyFileSync(join(sandbox, name), join(dist, name));
 cpSync(resolve(cli, "../../stacks"), join(dist, "stacks"), { recursive: true });
 
 // snpa skill install が書き出すスキル。原本はリポジトリの中で snpa を入れずに使う形なので、入れた snpa を呼ぶ形に直す

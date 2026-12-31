@@ -959,6 +959,13 @@ export class Orchestrator {
     let issue: Issue;
     try {
       issue = await this.d.tracker.getIssue(state.issueId);
+    } catch (e) {
+      // GitHub につながらない間に retries を使い切らないよう、数えずに待つ
+      this.retryQueue.set(runId, this.now().getTime() + this.cfg.retryBackoffMs);
+      this.log("error", "failed to get issue; will try again", { runId, error: (e as Error).message });
+      return;
+    }
+    try {
       // pendingLabel が残っていれば、ラベルは再開した後の更新漏れなので、人の操作とはみなさない
       const signal = this.stopSignal(issue);
       if (signal && (signal === "closed" || !state.pendingLabel)) {

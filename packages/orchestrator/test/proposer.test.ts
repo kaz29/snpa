@@ -139,7 +139,8 @@ describe("proposer/claude（偽の claude）", () => {
     const f = fake(`fs.writeFileSync(dir + "/pid", String(process.pid)); setInterval(() => {}, 1000);`, ["--timeout-ms", "1500"]);
     await assert.rejects(f.propose(), /claude timeout \(1500ms\)/);
     const pid = Number(readFileSync(join(f.dir, "pid"), "utf8"));
-    assert.throws(() => process.kill(pid, 0), "claude のプロセスが残らない");
+    // 強制終了の直後は、OS が片付けるまで PID が見えることがある
+    await until(() => !alive(pid), "claude のプロセスが残らない");
   });
 });
 

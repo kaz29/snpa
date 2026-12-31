@@ -390,7 +390,9 @@ flowchart LR
 - PR の番号を取得できていない run、完了以外で止まった run、人が手で `ai:review` を付けた issue、`snpa run` で作った PR は、対象外
 
 ### 再試行の起動に失敗したとき（startDueRetries）
-issue の取得、`syncBranch`、起動（`launch`）のどれかに失敗したら、これも 1 回の再試行として `retries` に数え、同じバックオフで `retry_wait` に戻す。`retries` が `maxRetries` に達していれば `needs_human` の停止にする。`recover()` で拾った run と、着手時・回答の適用後の起動も同じ。1 件の失敗で他の run の処理は止めない。
+issue の取得（`getIssue`）に失敗したら、何も決めずに `retryBackoffMs` 後にやり直す。`retries` に数えず（間隔も伸びない）、`state.json` も変えないので、GitHub につながらない間が長くても停止にはならない。
+
+`syncBranch`、起動（`launch`）のどちらかに失敗したら、これも 1 回の再試行として `retries` に数え、同じバックオフで `retry_wait` に戻す。`retries` が `maxRetries` に達していれば `needs_human` の停止にする。`recover()` で拾った run と、着手時・回答の適用後の起動も同じ。1 件の失敗で他の run の処理は止めない。
 
 着手時のワークスペースの準備（clone、fetch、作業ブランチの push など）に失敗したら、`ai:ready` のまま、同じ回数と間隔（`maxRetries`、`retryBackoffMs`）でやり直す。使い切ったら `needs_human` の停止にする。回数はメモリにだけ持ち、再起動するか `ai:ready` を外すと 0 に戻る。
 

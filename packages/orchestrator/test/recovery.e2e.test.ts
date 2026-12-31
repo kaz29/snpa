@@ -3,11 +3,15 @@ import { mkdirSync, readFileSync, rmSync, rmdirSync, writeFileSync } from "node:
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { readStatus, writeClosed } from "@snpa/common";
+import { createLogView } from "../src/log-view.js";
 import { GitTimeoutError } from "../src/orchestrator/git.js";
+import { Orchestrator } from "../src/orchestrator/orchestrator.js";
 import { saveState } from "../src/orchestrator/state.js";
 import { T, attemptsOf, body, clock, closings, dirOf, lastStop, reply, requestOf, settle, setup, sleep, stateOf, switchScenario, type Setup } from "./helpers.js";
 
 /** 実行中に落ちた想定にする。直前の停止は、仕切り直しで解決済みにする */
+type LogEntry = Parameters<ReturnType<typeof createLogView>>[0];
+
 function crashedWhileRunning(s: Setup, n: number) {
   const { stopId } = lastStop(s, n);
   writeClosed(dirOf(s, n), { stopId, closedAt: new Date().toISOString(), reason: "restarted" });
@@ -279,6 +283,14 @@ describe("e2e: 失敗と再起動からの復旧", () => {
     assert.deepEqual(s.tracker.labelsOf("61"), ["ai:review"]);
   });
 
+  /** getIssue を呼んだ回数を数える（失敗も含む） */
+  function countGetIssue(s: Setup) {
+    const original = s.tracker.getIssue.bind(s.tracker);
+    const calls = { n: 0 };
+    s.tracker.getIssue = (id) => (calls.n++, original(id));
+    return calls;
+  }
+
   /** flaky な issue を 1 回失敗させ、再試行待ちにする */
   async function untilRetryWait(s: Setup, n: number) {
     await s.orch.tick();
@@ -288,8 +300,8 @@ describe("e2e: 失敗と再起動からの復旧", () => {
     }
   }
   for (const [name, fail] of [
-    ["getIssue", (s) => s.tracker.failNext("getIssue", 1)],
     ["syncBranch", (s) => s.git.failSync(1)],
+    ["sandbox の起動", (s) => failLaunch(s, 1)],
   ] as [string, (s: Setup) => void][]) {
     it(`再試行の起動が一時的に失敗（${name}）したら、バックオフして再試行する（#9）`, T, async () => {
       const c = clock();
@@ -315,6 +327,109 @@ describe("e2e: 失敗と再起動からの復旧", () => {
       assert.equal(attemptsOf(s, 40), 2, "二重に起動しない");
     });
   }
+
+  /** sandbox の起動を、次の count 回だけ失敗させる */
+  function failLaunch(s: Setup, count: number) {
+    const original = s.runner.start.bind(s.runner);
+    let left = count;
+    s.runner.start = (request) => {
+      if (left-- > 0) throw new Error("spawn failed");
+      return original(request);
+    };
+  }
+
+  const stateText = (s: Setup, n: number) => readFileSync(join(dirOf(s, n), "state.json"), "utf8");
+
+  it("再試行の前に issue を取得できなければ、retries に数えず、retryBackoffMs 後にやり直す。state.json は変えない（#238）", T, async () => {
+    const c = clock();
+    const s = setup({ maxRetries: 2, retryBackoffMs: 1_000 }, { now: c.now });
+    s.tracker.add({ number: 40, title: "[flaky]", body, labels: ["ai:ready"] });
+    await untilRetryWait(s, 40);
+    const before = stateText(s, 40);
+    const gets = countGetIssue(s);
+
+    s.tracker.failNext("getIssue", 5); // maxRetries より多い
+    c.ms += 1_000;
+    for (let i = 1; i <= 5; i++) {
+      await s.orch.tick();
+      assert.equal(gets.n, i, "時刻が来たら取得を試す");
+      assert.equal(stateText(s, 40), before, "state.json は変えない");
+      assert.deepEqual([s.orch.pendingRetries, s.orch.runningCount], [1, 0]);
+      c.ms += 999;
+      await s.orch.tick();
+      assert.equal(gets.n, i, "retryBackoffMs が経つまで試さない");
+      c.ms += 1; // 間隔は伸びない
+    }
+    assert.deepEqual(closings(s, 40), [], "停止にしない");
+    assert.deepEqual(s.tracker.labelsOf("40"), ["ai:running"]);
+
+    await settle(s.orch); // つながった
+    assert.deepEqual(s.tracker.labelsOf("40"), ["ai:review"]);
+    assert.equal(attemptsOf(s, 40), 2, "二重に起動しない");
+    assert.equal(stateOf(s, 40).retries, 1, "取得の失敗は数えない");
+  });
+
+  it("retries が上限に達した後に issue を取得できなくても、停止にしない（#238）", T, async () => {
+    const c = clock();
+    const s = setup({ maxRetries: 0, retryBackoffMs: 1_000 }, { now: c.now });
+    s.tracker.add({ number: 41, title: "[cancelled]", body, labels: ["ai:ready"] });
+    await settle(s.orch);
+    crashedWhileRunning(s, 41); // 再起動で拾う run は、retries の上限に関係なく起動する
+    s.tracker.failNext("getIssue", 3);
+    const orch = s.make();
+    orch.recover();
+    const before = stateText(s, 41);
+    for (let i = 0; i < 3; i++, c.ms += 1_000) await orch.tick();
+    assert.equal(stateText(s, 41), before);
+    assert.equal(orch.pendingRetries, 1);
+    assert.deepEqual(closings(s, 41), ["restarted"], "新しい停止を作らない");
+
+    await settle(orch);
+    assert.deepEqual(s.tracker.labelsOf("41"), ["ai:review"]);
+    assert.equal(stateOf(s, 41).retries, 0);
+  });
+
+  it("issue を取得できない間があっても、その後の git の失敗が続けば停止にする（#238）", T, async () => {
+    const c = clock();
+    const s = setup({ maxRetries: 2, retryBackoffMs: 1_000 }, { now: c.now });
+    s.tracker.add({ number: 42, title: "[flaky]", body, labels: ["ai:ready"] });
+    await untilRetryWait(s, 42); // retries = 1
+    s.tracker.failNext("getIssue", 3);
+    c.ms += 1_000;
+    for (let i = 0; i < 3; i++, c.ms += 1_000) await s.orch.tick();
+
+    s.git.failSync(2);
+    await s.orch.tick();
+    assert.deepEqual([stateOf(s, 42).status, stateOf(s, 42).retries], ["retry_wait", 2]);
+    c.ms += 2_000;
+    await s.orch.tick();
+    assert.equal(stateOf(s, 42).status, "waiting_human");
+    assert.match(lastStop(s, 42).message, /sandbox を起動できませんでした（再試行 2回後）: syncBranch failed/);
+    assert.deepEqual(s.tracker.labelsOf("42"), ["ai:needs-human"]);
+  });
+
+  it("issue を取得できないのでやり直すことを、ログに出す（#238）", T, async () => {
+    const c = clock();
+    const s = setup({ maxRetries: 2, retryBackoffMs: 1_000 }, { now: c.now });
+    s.tracker.add({ number: 43, title: "[flaky]", body, labels: ["ai:ready"] });
+    await untilRetryWait(s, 43);
+    const logs: LogEntry[] = [];
+    const orch = new Orchestrator({
+      config: s.config, tracker: s.tracker, proposer: s.proposer, git: s.git, runner: s.runner, now: c.now,
+      log: (level, message, meta) => logs.push({ level, message, meta }),
+    });
+    orch.recover();
+    s.tracker.failNext("getIssue", 1);
+    c.ms += 1_000;
+    await orch.tick();
+
+    const failed = logs.filter((l) => String(l.meta?.error).includes("getIssue failed"));
+    assert.deepEqual(failed.map((l) => l.meta?.runId), ["issue-43"]);
+    assert.match(createLogView({ color: false })(failed[0]!, c.now())!, /issue-43 .*issue を取得できません.*(やり直|再試行)/);
+    assert.ok(!logs.some((l) => l.message.startsWith("run failed to start")), "起動の失敗とは出さない");
+    c.ms += 1_000;
+    await settle(orch);
+  });
 
   it("再試行の起動失敗が上限に達したら needs-human に回す（#9）", T, async () => {
     const c = clock();

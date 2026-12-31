@@ -7,6 +7,7 @@ import {
   findUnseen,
   issueSpecPath,
   issueSpecText,
+  normalizeNewlines,
   parseSpecLine,
   unseenReason,
   readReceipts,
@@ -183,6 +184,8 @@ export class Orchestrator {
   private readonly pendingReadies = new Map<string, { issueId: string; prNumber: number }>();
   /** ワークスペースの準備に失敗し、次に試す時刻を待っている issue。ラベルは ready のままなので、再起動で忘れてもよい */
   private readonly prepareRetries = new Map<string, { failures: number; at: number }>();
+  /** 本文の表示結果を続けて取れず、次に読み直す時刻を待っている issue。再起動で忘れてもよい */
+  private readonly htmlRetries = new Map<string, { failures: number; at: number }>();
   /** runId → 反映に失敗した回答、失敗した回数、やり直してよい時刻(epoch ms) */
   private readonly replyRetries = new Map<string, { replyId: string; failures: number; at: number }>();
   /** 仕様に反映済みと確かめた回答（Reply-Key）。人の次の回答を待つ間、tick のたびにリモートを見ないため */
@@ -219,7 +222,7 @@ export class Orchestrator {
     return this.running.size;
   }
   get pendingRetries(): number {
-    return this.retryQueue.size + this.prepareRetries.size;
+    return this.retryQueue.size + this.prepareRetries.size + this.htmlRetries.size;
   }
 
   /**
@@ -474,13 +477,15 @@ export class Orchestrator {
     if (this.stopping || this.noSlot || this.running.size >= this.cfg.concurrency) return;
     const ready = await this.d.tracker.listByLabel(L.ready);
     const readyRuns = new Set(ready.map(runIdFor));
-    for (const runId of this.prepareRetries.keys()) if (!readyRuns.has(runId)) this.prepareRetries.delete(runId); // 人が ready を外した
+    for (const retries of [this.prepareRetries, this.htmlRetries]) {
+      for (const runId of retries.keys()) if (!readyRuns.has(runId)) retries.delete(runId); // 人が ready を外した
+    }
     for (const listed of ready) {
       if (this.denied || this.running.size >= this.cfg.concurrency) break;
       const runId = runIdFor(listed);
       if (this.running.has(runId) || this.retryQueue.has(runId) || this.orphans.has(runId)) continue;
       if (this.pendingLabels.has(runId)) continue; // 残っていた ready で再開しないよう、ラベルの反映を先に済ませる
-      if ((this.prepareRetries.get(runId)?.at ?? 0) > this.now().getTime()) continue;
+      if (Math.max(this.prepareRetries.get(runId)?.at ?? 0, this.htmlRetries.get(runId)?.at ?? 0) > this.now().getTime()) continue;
 
       // GitHub の一覧は数秒遅れることがある。外したはずの ready で二重に着手しないよう、最新の状態で確かめる
       let issue: Issue;
@@ -496,9 +501,20 @@ export class Orchestrator {
       // 事前点検は規則だけで行う。指示書の内容は sandbox の spec_analysis が点検する（D35）
       const cannotStart = (message: string) => this.recordStop(issue, runId, { kind: "needs_human", message, resumable: false });
       // 隠した `spec:` や `blocked by` を読まないよう、本文のほかの点検より先に見る
-      const unseen = findUnseen(issue.body);
+      const unseen = findUnseen(issue.body, issue.bodyHtml);
+      if (unseen?.why === "no-html") {
+        const failures = (this.htmlRetries.get(runId)?.failures ?? 0) + 1;
+        if (failures <= this.cfg.maxRetries) {
+          const wait = this.cfg.retryBackoffMs * 2 ** (failures - 1);
+          this.htmlRetries.set(runId, { failures, at: this.now().getTime() + wait });
+          this.log("error", "failed to get rendered issue body; will try again", { issue: issue.number, failures, wait });
+          continue;
+        }
+      } else {
+        this.htmlRetries.delete(runId);
+      }
       if (unseen) {
-        await cannotStart(`着手できません。${unseenReason(unseen)}本文を確かめて消すか、指示書をファイルにして \`spec: <指示書のパス>\` で指定し（本文からは消してください）、\`${L.ready}\` を付け直してください。`);
+        await cannotStart(`着手できません。${unseenReason(unseen)}それでも使えなければ、本文を確かめて消すか、指示書をファイルにして \`spec: <指示書のパス>\` で指定し（本文からは消してください）、\`${L.ready}\` を付け直してください。`);
         continue;
       }
       const specLine = parseSpecLine(issue.body);
@@ -536,7 +552,7 @@ export class Orchestrator {
       }
       if (waitingFor !== undefined) continue;
       if (issueSpec !== undefined) {
-        const checked = await this.checkBody(issue, issueSpec);
+        const checked = await this.checkBody(issue);
         if (checked === "retry") continue;
         if (checked === "edited") {
           await cannotStart(`着手できません。\`${L.ready}\` を付けた後に本文が編集されたか、付けた時刻を確かめられません。本文を確かめてから、\`${L.ready}\` を付け直してください。`);
@@ -602,10 +618,14 @@ export class Orchestrator {
    * 指示書にする本文を、`ai:ready` を付けた人が見たものとみなせるか。
    * issue の作者は、権限が無くても本文を編集できる。確かめられなければ決めつけず、次の tick でやり直す。
    */
-  private async checkBody(issue: Issue, text: string): Promise<"ok" | "edited" | "retry"> {
+  private async checkBody(issue: Issue): Promise<"ok" | "edited" | "retry"> {
     try {
       const { body, editedAt, labeledAt } = await this.d.tracker.readBody(issue.id, this.cfg.labels.ready);
-      if (findUnseen(body) || parseSpecLine(body) !== null || issueSpecText(body) !== text) return "retry"; // 読んだ後に変わった
+      // 点検した後に変わった。改行は、API によって違っても、指示書にするときにそろえるので同じとみなす
+      if (normalizeNewlines(body) !== normalizeNewlines(issue.body)) {
+        this.log("info", "issue body differs from the checked one; will try again", { issue: issue.number });
+        return "retry";
+      }
       if (editedAt === null) return "ok";
       // 時刻は秒単位なので、同じならどちらが先か分からない
       return labeledAt !== null && Date.parse(editedAt) < Date.parse(labeledAt) ? "ok" : "edited";
@@ -980,6 +1000,7 @@ export class Orchestrator {
     this.unreadableRuns.delete(runId);
     this.replyRetries.delete(runId);
     this.prepareRetries.delete(runId);
+    this.htmlRetries.delete(runId);
     this.pendingReadies.delete(runId);
 
     let stop: Stop | null = null;
@@ -1099,9 +1120,9 @@ export class Orchestrator {
       const specFile = resolveSpecFile(workDir(this.cfg.runsRoot, runId), state.specPath);
       if (!specFile) throw new Error(SPEC_OUTSIDE);
       const specText = existsSync(specFile) ? readFileSync(specFile, "utf8") : null;
-      // 再試行や再起動の後は、着手した後に編集された本文が届く。仕様は specText で渡るので、見えない文がありうる本文は渡さない
-      const body = findUnseen(issue.body) ? "" : issueSpecText(issue.body);
-      const proposals = await this.d.proposer.propose({ issue: { ...issue, body }, blockers: stop.blockers, specText });
+      // 再試行や再起動の後は、着手した後に編集された本文が届く。仕様は specText で渡るので、見えない文がありうる本文は渡さない。表示結果は、点検の有無によらず渡さない
+      const body = findUnseen(issue.body, issue.bodyHtml) ? "" : issueSpecText(issue.body);
+      const proposals = await this.d.proposer.propose({ issue: { ...issue, body, bodyHtml: undefined }, blockers: stop.blockers, specText });
       writeDraft(this.dir(runId), { stopId: stop.stopId, createdAt: this.now().toISOString(), proposals });
       this.emit(runId, { type: "draft_written", stopId: stop.stopId, round });
       this.log("info", "drafted answers", { runId, stopId: stop.stopId });

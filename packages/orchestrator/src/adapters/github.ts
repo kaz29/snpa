@@ -5,6 +5,7 @@ interface GhIssue {
   number: number;
   title: string;
   body: string | null;
+  body_html?: string | null;
   html_url: string;
   state: "open" | "closed";
   closed_at?: string | null;
@@ -64,7 +65,7 @@ export class GitHubTracker implements Tracker {
     this.limit = o.rateLimit ?? { limitedUntil: 0 };
   }
 
-  private async send(method: string, url: string, body?: unknown): Promise<Response> {
+  private async send(method: string, url: string, body?: unknown, accept = "application/vnd.github+json"): Promise<Response> {
     if (this.now() < this.limit.limitedUntil) {
       throw new Error(`GitHub の rate limit に達したため、${new Date(this.limit.limitedUntil).toISOString()} まで要求を送りません（${method} ${url}）`);
     }
@@ -72,7 +73,7 @@ export class GitHubTracker implements Tracker {
       method,
       headers: {
         Authorization: `Bearer ${this.o.token}`,
-        Accept: "application/vnd.github+json",
+        Accept: accept,
         "X-GitHub-Api-Version": "2022-11-28",
         ...(body ? { "Content-Type": "application/json" } : {}),
       },
@@ -92,8 +93,8 @@ export class GitHubTracker implements Tracker {
     return new (denied ? TrackerPermissionError : Error)(`GitHub ${what} -> ${res.status} ${text}`);
   }
 
-  private async req<T>(method: string, path: string, body?: unknown, okStatuses: number[] = []): Promise<T | null> {
-    const res = await this.send(method, `${this.base}${path}`, body);
+  private async req<T>(method: string, path: string, body?: unknown, okStatuses: number[] = [], accept?: string): Promise<T | null> {
+    const res = await this.send(method, `${this.base}${path}`, body, accept);
     if (okStatuses.includes(res.status)) return null;
     if (!res.ok) throw await this.failure(res, `${method} ${path}`);
     return res.status === 204 ? null : ((await res.json()) as T);
@@ -165,6 +166,7 @@ export class GitHubTracker implements Tracker {
       number: i.number,
       title: plainText(i.title), // AI に渡る。画面に見えない指示を混ぜさせない
       body: i.body ?? "",
+      bodyHtml: i.body_html ?? undefined,
       url: i.html_url,
       state: i.state,
       closedAt: i.closed_at ?? null,
@@ -195,7 +197,8 @@ export class GitHubTracker implements Tracker {
   }
 
   async getIssue(id: string): Promise<Issue> {
-    return this.toIssue((await this.req<GhIssue>("GET", `/issues/${id}`))!);
+    // full を指定すると、本文（body）と表示結果（body_html）が 1 回で読める
+    return this.toIssue((await this.req<GhIssue>("GET", `/issues/${id}`, undefined, [], "application/vnd.github.full+json"))!);
   }
 
   async addComment(id: string, body: string): Promise<Comment> {

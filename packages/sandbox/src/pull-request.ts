@@ -95,14 +95,14 @@ interface Reply {
 }
 
 /** つながらないときは、errorCode の失敗にする。応答があれば、状態によらず返す */
-export async function callGitHub(gh: GitHubAccess, method: string, path: string, body: unknown, signal: AbortSignal, errorCode = "PR_FAILED"): Promise<Reply> {
+export async function callGitHub(gh: GitHubAccess, method: string, path: string, body: unknown, signal: AbortSignal, errorCode = "PR_FAILED", accept = "application/vnd.github+json"): Promise<Reply> {
   const what = `GitHub ${method} ${path.split("?")[0]}`;
   try {
     const res = await fetch(`${gh.apiBase.replace(/\/$/, "")}${path}`, {
       method,
       headers: {
         Authorization: `Bearer ${gh.token}`,
-        Accept: "application/vnd.github+json",
+        Accept: accept,
         "X-GitHub-Api-Version": "2022-11-28",
         ...(body ? { "Content-Type": "application/json" } : {}),
       },

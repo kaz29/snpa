@@ -328,6 +328,10 @@ describe("run --spec", () => {
   });
 });
 
+/** GitHub の Markdown の変換 API で作った、本物の表示結果（packages/common/test/fixtures/README.md） */
+const fixtures = JSON.parse(readFileSync(new URL("../../common/test/fixtures/github-body-html.json", import.meta.url), "utf8")) as { name: string; body: string; html: string }[];
+const fixture = (name: string) => fixtures.find((f) => f.name === name) ?? assert.fail(`データが無い: ${name}`);
+
 describe("run --issue", () => {
   const ISSUE_ID = "run-issue-12";
   const ISSUE_SPEC = "docs/specs/issue-12.md";
@@ -355,6 +359,23 @@ describe("run --issue", () => {
     assert.deepEqual(s.run.log(), ["docs(spec): ページング (#12)"]);
     assert.deepEqual([git(s.repo, "status", "--porcelain"), git(s.repo, "for-each-ref")], before);
     assert.match(r.output, /issue #12 の本文を直して/);
+  });
+
+  it("山括弧の表記がすべてコードとして表示されていれば、本文のまま始める", async () => {
+    for (const name of ["インラインコードの引数", "コードブロックの中", "mermaid の改行タグ", "コードブロックの中の参照定義"]) {
+      const { body, html } = fixture(name);
+      const s = prepare(body, { body_html: html });
+      const r = await s.start(succeed);
+      assert.equal(r.code, 0, r.output);
+      assert.equal(s.spec(), body);
+    }
+  });
+
+  it("表示結果が無ければ、何も作らずに取得の失敗にする", async () => {
+    const s = prepare(fixture("インラインコードの引数").body);
+    const r = await s.start(never);
+    assert.deepEqual([r.code, /ISSUE_FETCH_FAILED/.test(r.output)], [10, true], r.output);
+    assert.equal(existsSync(s.runsRoot), false);
   });
 
   it("質問で止まったら、本文を直して打ち直すと続きから動く。--name で別の run にできる", async () => {
@@ -391,9 +412,11 @@ describe("run --issue", () => {
     const cases: [body: string | null, over: object, message: RegExp][] = [
       [null, {}, /ISSUE_INVALID.*本文が空/],
       [" \n", {}, /ISSUE_INVALID.*本文が空/],
-      ["a\n<!-- 説明 -->", {}, /ISSUE_INVALID.*2 行目.*HTML.*--spec/s],
-      ["a\n\n[//]: # (b)", {}, /ISSUE_INVALID.*3 行目.*参照定義/],
-      ["a\n<!--\nspec: docs/a.md\n-->", {}, /ISSUE_INVALID.*2 行目.*HTML/],
+      ["a\n<!-- 説明 -->", { body_html: '<p dir="auto">a</p>' }, /ISSUE_INVALID.*2 行目.*HTML.*--spec/s],
+      ["a\n\n[//]: # (b)", { body_html: '<p dir="auto">a</p>' }, /ISSUE_INVALID(?=.*参照定義)(?=.*3 行目)/s],
+      ["a\n<!--\nspec: docs/a.md\n-->", { body_html: '<p dir="auto">a</p>' }, /ISSUE_INVALID.*2 行目.*HTML/s],
+      ["`<code>`", {}, /ISSUE_INVALID.*Markdown/s], // 表示結果を見なくても止めると決まる
+      ["`<a>` &lt;", {}, /ISSUE_INVALID/],
       ["spec: docs/a.md", {}, /ISSUE_INVALID.*--spec docs\/a\.md/],
       ["spec: a b", {}, /ISSUE_INVALID.*spec:/],
       ["x", { pull_request: {} }, /ISSUE_INVALID.*PR/],

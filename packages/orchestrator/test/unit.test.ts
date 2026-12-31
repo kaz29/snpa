@@ -189,6 +189,30 @@ describe("GitHubTracker（fetchをモック）", () => {
     assert.match(calls.at(-1)!.url, /labels=ai%3Aready/);
   });
 
+  it("getIssue は本文と表示結果を 1 回の要求で読み、一覧では表示結果を読まない", async () => {
+    const gh = { number: 1, title: "a", body: "`<a>`", html_url: "u1", state: "open", labels: [] };
+    const sent: { path: string; accept: string | null }[] = [];
+    const f = (async (url: string, init: RequestInit) => {
+      const path = new URL(url).pathname;
+      const accept = new Headers(init.headers).get("accept");
+      sent.push({ path, accept });
+      // GitHub は、full の指定があるときだけ body_html を返す
+      const html: Record<string, object> = { "1": { body_html: "<p><code>&lt;a&gt;</code></p>" }, "2": { body_html: "" }, "3": {} };
+      const one = (n: string) => ({ ...gh, number: Number(n), ...(accept === "application/vnd.github.full+json" ? html[n] : {}) });
+      const n = /\/issues\/(\d+)$/.exec(path)?.[1];
+      return Response.json(n ? one(n) : [one("1")]);
+    }) as typeof fetch;
+    const t = new GitHubTracker({ owner: "o", repo: "r", token: "t", fetch: f });
+    const issue = await t.getIssue("1");
+    assert.deepEqual([issue.body, issue.bodyHtml], ["`<a>`", "<p><code>&lt;a&gt;</code></p>"]);
+    assert.deepEqual(sent, [{ path: "/repos/o/r/issues/1", accept: "application/vnd.github.full+json" }]);
+    assert.equal((await t.getIssue("2")).bodyHtml, "", "空の表示結果は、取れた結果");
+    assert.equal((await t.getIssue("3")).bodyHtml, undefined);
+    sent.length = 0;
+    assert.equal((await t.listByLabel("ai:ready"))[0]!.bodyHtml, undefined);
+    assert.deepEqual(sent.map((s) => s.accept), ["application/vnd.github+json"]);
+  });
+
   it("getIssue は閉じた時刻を返す。開いていれば null", async () => {
     const gh = { number: 1, title: "a", body: "", html_url: "u1", labels: [] };
     const t = mk({

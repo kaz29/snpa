@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { Orchestrator } from "../src/orchestrator/orchestrator.js";
 import { saveState } from "../src/orchestrator/state.js";
 import { T, attemptsOf, clock, closings, dirOf, lastStop, reply, settle, setup, sh, sleep, stateOf, switchScenario, type Setup } from "./helpers.js";
 
@@ -10,10 +11,14 @@ import { T, attemptsOf, clock, closings, dirOf, lastStop, reply, settle, setup, 
 const PATH = "docs/specs/issue-1.md";
 const READY = ["ai:ready"];
 
-function start(body: string, { title = "[ok]", ...config }: Record<string, unknown> & { title?: string } = {}) {
+/** GitHub の Markdown の変換 API で作った、本物の表示結果（packages/common/test/fixtures/README.md） */
+const fixtures = JSON.parse(readFileSync(new URL("../../common/test/fixtures/github-body-html.json", import.meta.url), "utf8")) as { name: string; body: string; html: string }[];
+const fixture = (name: string) => fixtures.find((f) => f.name === name) ?? assert.fail(`データが無い: ${name}`);
+
+function start(body: string, { title = "[ok]", bodyHtml, ...config }: Record<string, unknown> & { title?: string; bodyHtml?: string } = {}) {
   const c = clock();
   const s = setup(config, { now: c.now });
-  s.tracker.add({ number: 1, title, body, labels: READY });
+  s.tracker.add({ number: 1, title, body, bodyHtml, labels: READY });
   const later = (ms = 1_000) => void (c.ms += ms);
   return {
     ...s, s, c, later,
@@ -55,12 +60,13 @@ describe("issue の本文を指示書にする: 着手の前の確認", { concur
   });
 
   it("画面に見えない書き方があれば着手せず、消して付け直すと着手する", T, async () => {
+    const html = fixture("コメント").html; // コードの無い表示結果
     for (const [body, reason] of [
-      ["上限は 50\n<!-- 秘密の指示 -->", /2 行目.*HTML/],
-      ["上限は 50\n\n[//]: # (秘密の指示)", /3 行目.*参照定義/],
-      ["上限は 50\n<!--\nspec: docs/spec/x.md\n-->", /2 行目.*HTML/], // 隠した spec: で、指示書を差し替えさせない
+      ["上限は 50\n<!-- 秘密の指示 -->", /2 行目.*HTML/s],
+      ["上限は 50\n\n[//]: # (秘密の指示)", /3 行目.*参照定義|参照定義.*3 行目/s],
+      ["上限は 50\n<!--\nspec: docs/spec/x.md\n-->", /2 行目.*HTML/s], // 隠した spec: で、指示書を差し替えさせない
     ] as const) {
-      const t = start(body);
+      const t = start(body, { bodyHtml: html });
       await settle(t.orch);
       assert.deepEqual(t.tracker.labelsOf("1"), ["ai:needs-human"]);
       assert.match(lastStop(t.s, 1).message, reason);
@@ -128,13 +134,200 @@ describe("issue の本文を指示書にする: 着手の前の確認", { concur
   });
 });
 
+describe("issue の本文を指示書にする: GitHub の表示結果で確かめる", { concurrency: 4 }, () => {
+  const noBranch = (t: ReturnType<typeof start>) =>
+    assert.throws(() => sh(t.root, "--git-dir", t.config.repo.cloneUrl, "rev-parse", "--verify", "-q", "ai/issue-1"), "ブランチも作らない");
+
+  for (const name of ["コードブロックの中", "インラインコードの引数", "mermaid の改行タグ", "コードブロックの中の参照定義"]) {
+    it(`すべてコードとして表示されていれば、本文のまま着手する: ${name}`, T, async () => {
+      const { body, html } = fixture(name);
+      const t = start(body, { bodyHtml: html });
+      await settle(t.orch);
+      assert.deepEqual(t.tracker.labelsOf("1"), ["ai:review"]);
+      assert.equal(t.spec(), `${body}\n`);
+    });
+  }
+
+  it("表示結果が無ければ着手せず、ai:ready のまま、次の tick で読み直す", T, async () => {
+    const { body, html } = fixture("インラインコードの引数");
+    const t = start(body);
+    await t.orch.tick();
+    await t.orch.tick();
+    assert.deepEqual(t.tracker.labelsOf("1"), READY);
+    assert.equal(t.tracker.lastComment("1"), undefined);
+    noBranch(t);
+    t.tracker.issues.get("1")!.bodyHtml = html;
+    t.later();
+    await settle(t.orch);
+    assert.deepEqual(t.tracker.labelsOf("1"), ["ai:review"]);
+  });
+
+  it("表示結果が無いままなら、間隔をあけて読み直し、上限で理由を書いて止める。後ろの issue は進める", T, async () => {
+    const { body } = fixture("インラインコードの引数");
+    const t = start(body, { maxRetries: 2, retryBackoffMs: 1_000 });
+    t.tracker.add({ number: 2, title: "[ok]", body: "spec: docs/spec/x.md", labels: READY });
+    let reads = 0;
+    const { getIssue } = t.tracker;
+    t.tracker.getIssue = (id) => {
+      if (id === "1") reads++;
+      return getIssue.call(t.tracker, id);
+    };
+    await t.orch.tick();
+    assert.deepEqual(t.tracker.labelsOf("2"), ["ai:running"]);
+    await t.orch.tick();
+    assert.equal(reads, 1, "時刻が来るまで読み直さない");
+    t.later(1_000);
+    await t.orch.tick();
+    t.later(1_000);
+    await t.orch.tick();
+    assert.equal(reads, 2, "間隔は倍にする");
+    assert.deepEqual(t.tracker.labelsOf("1"), READY);
+    t.later(1_000);
+    await settle(t.orch);
+    assert.deepEqual(t.tracker.labelsOf("1"), ["ai:needs-human"]);
+    assert.match(lastStop(t.s, 1).message, /表示結果を取得できない/);
+    noBranch(t);
+  });
+
+  it("表示結果が一度取れるか、ai:ready を外せば、取れなかった回数を数え直す", T, async () => {
+    const { body, html } = fixture("インラインコードの引数");
+    for (const reset of ["html", "label"] as const) {
+      const t = start(`blocked by #3\n${body}`); // 上限は 1 回
+      t.tracker.add({ number: 3 });
+      await t.orch.tick();
+      t.later();
+      const issue = t.tracker.issues.get("1")!;
+      if (reset === "html") issue.bodyHtml = html;
+      else t.tracker.humanUnlabels("1", "ai:ready");
+      await t.orch.tick();
+      issue.bodyHtml = undefined;
+      if (reset === "label") t.tracker.humanLabels("1", "ai:ready");
+      await t.orch.tick();
+      assert.deepEqual(t.tracker.labelsOf("1"), READY, reset);
+    }
+  });
+
+  it("表示結果が空文字なら、取れた結果として扱い、待たずに止める", T, async () => {
+    const { body, html } = fixture("宣言と CDATA");
+    assert.equal(html, "");
+    const t = start(body, { bodyHtml: html });
+    await settle(t.orch);
+    assert.deepEqual(t.tracker.labelsOf("1"), ["ai:needs-human"]);
+  });
+
+  it("表示結果を見なくても止めると決まる本文は、読み直しを待たずに止める", T, async () => {
+    for (const body of ["`List<String>` と &lt;", "`<code>`", "<PRE>x</PRE>"]) {
+      const t = start(body);
+      await settle(t.orch);
+      assert.deepEqual(t.tracker.labelsOf("1"), ["ai:needs-human"], body);
+      noBranch(t);
+    }
+  });
+
+  it("隠した文の数を埋め合わせる書き方は、着手しない", T, async () => {
+    for (const { body, html } of [
+      "コードの中の < の文字参照と、隠したコメント",
+      "インラインコードの [x]: での埋め合わせ",
+      "自動リンクに似せたインラインコードでの埋め合わせ",
+      "直接書いた code の中の、英字の文字参照",
+      "直接書いた pre の中の、&#91;a]:",
+    ].map(fixture)) {
+      const t = start(body, { bodyHtml: html });
+      await settle(t.orch);
+      assert.deepEqual(t.tracker.labelsOf("1"), ["ai:needs-human"], body);
+      noBranch(t);
+    }
+  });
+
+  it("案内に当たった行をすべて示し、コードに入れる直し方を先に書く。本文の文は載せない", T, async () => {
+    const lines = Array.from({ length: 40 }, () => "あ");
+    lines[11] = "秘密A <dir>";
+    lines[33] = "`<x秘密B>`";
+    const t = start(lines.join("\n"), { bodyHtml: '<p dir="auto">あ</p>' });
+    await settle(t.orch);
+    const { message } = lastStop(t.s, 1);
+    assert.match(message, /(?<!\d)12(?!\d)/);
+    assert.match(message, /(?<!\d)34(?!\d)/);
+    assert.doesNotMatch(message, /秘密/);
+    const fix = message.search(/コード[^。\n]*入れ/);
+    assert.ok(fix >= 0 && fix < message.indexOf("spec:"), message);
+    assert.match(message, /コード[^。\n]*行も/);
+  });
+
+  it("spec: の行がある本文も、コードの中の表記なら通り、そのファイルで着手する", T, async () => {
+    const { body, html } = fixture("インラインコードの引数");
+    const t = start(`${body}\n\nspec: docs/spec/x.md`, { bodyHtml: `${html}\n<p dir="auto">spec: docs/spec/x.md</p>` });
+    await settle(t.orch);
+    assert.deepEqual(t.tracker.labelsOf("1"), ["ai:review"]);
+    assert.equal(stateOf(t.s, 1).specPath, "docs/spec/x.md");
+  });
+
+  it("2 つの API の本文が、改行の書き方だけ違うなら、着手する", T, async () => {
+    const t = start("一\r\n二");
+    const { readBody } = t.tracker;
+    t.tracker.readBody = async (id, label) => ({ ...(await readBody.call(t.tracker, id, label)), body: "一\n二" });
+    await t.orch.tick();
+    assert.deepEqual(t.tracker.labelsOf("1"), ["ai:running"]);
+    await settle(t.orch);
+    assert.equal(t.spec(), "一\n二\n");
+  });
+
+  it("本文が一致しなければ、着手せずにログに残す。本文の文は載せない", T, async () => {
+    const t = start("秘密A");
+    const logs: string[] = [];
+    const orch = new Orchestrator({ config: t.config, tracker: t.tracker, proposer: t.proposer, git: t.git, runner: t.runner, now: t.c.now, log: (_, message, meta) => logs.push(`${message} ${JSON.stringify(meta)}`) });
+    const { readBody } = t.tracker;
+    t.tracker.readBody = async (id, label) => ({ ...(await readBody.call(t.tracker, id, label)), body: "秘密B" });
+    await orch.tick();
+    assert.deepEqual(t.tracker.labelsOf("1"), READY);
+    noBranch(t);
+    const log = logs.filter((l) => l.includes('"issue":1'));
+    assert.equal(log.length, 1, logs.join("\n"));
+    assert.match(log[0]!, /body/);
+    assert.doesNotMatch(log[0]!, /秘密/);
+  });
+
+  it("点検の後に本文が少しでも変わったら、その回は着手しない", T, async () => {
+    const { body, html } = fixture("インラインコードの引数");
+    for (const [first, bodyHtml, changed] of [
+      ["最初", undefined, "最初\n"],
+      ["最初", undefined, "最\u200b初"],
+      [body, html, `${body}\r\n`],
+    ] as const) {
+      const t = start(first, { bodyHtml });
+      const { readBody } = t.tracker;
+      t.tracker.readBody = async (id, label) => {
+        t.tracker.readBody = readBody;
+        return { ...(await readBody.call(t.tracker, id, label)), body: changed };
+      };
+      await t.orch.tick();
+      assert.deepEqual(t.tracker.labelsOf("1"), READY, JSON.stringify(changed));
+      noBranch(t);
+      await settle(t.orch);
+      assert.deepEqual(t.tracker.labelsOf("1"), ["ai:review"]);
+    }
+  });
+});
+
 describe("issue の本文を指示書にする: 着手の後", { concurrency: 4 }, () => {
   it("回答案を作る AI に、着手した後の編集で隠した文を渡さない", T, async () => {
-    for (const [edited, passed] of [["最初 <!-- 秘密の指示 -->", ""], ["直\u200bした", "直した\n"]] as const) {
+    const code = fixture("インラインコードの引数");
+    const comment = fixture("コメント");
+    const folded = fixture("折りたたみ");
+    for (const [edited, html, passed] of [
+      ["最初 <!-- 秘密の指示 -->", undefined, ""],
+      [comment.body, comment.html, ""],
+      [folded.body, folded.html, ""],
+      ["直\u200bした", undefined, "直した\n"],
+      [code.body, code.html, `${code.body}\n`],
+      [code.body, undefined, ""], // 表示結果が無ければ、確かめられないので渡さない
+    ] as const) {
       const t = start("最初", { title: "[blocked]" });
       const { propose } = t.proposer;
       const seen: string[] = [];
+      const inputs: Parameters<typeof propose>[0][] = [];
       t.proposer.propose = (input) => {
+        inputs.push(input);
         seen.push(input.issue.body);
         if (seen.length === 1) throw new Error("回答案を作れない");
         return propose.call(t.proposer, input);
@@ -142,12 +335,16 @@ describe("issue の本文を指示書にする: 着手の後", { concurrency: 4 
       await settle(t.orch);
       assert.deepEqual(t.tracker.labelsOf("1"), ["ai:blocked"]);
       t.later();
-      t.tracker.humanEdits("1", edited);
+      t.tracker.humanEdits("1", edited, html);
       // 起動し直すと、issue を読み直して回答案を作る
       const next = t.make();
       await next.recover();
       await settle(next);
       assert.deepEqual(seen, ["最初\n", passed]);
+      // proposer.command には入力の全体が JSON で届くので、表示結果も渡さない（点検を通る場合も、見えない文字を除いていない）
+      const last = inputs.at(-1)!;
+      assert.equal(last.issue.bodyHtml, undefined, JSON.stringify(edited));
+      if (html) assert.ok(!JSON.stringify(last).includes(JSON.stringify(html).slice(1, -1)), `表示結果が届いている: ${JSON.stringify(edited)}`);
     }
   });
 

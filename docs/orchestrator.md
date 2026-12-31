@@ -514,6 +514,8 @@ flowchart TD
 ## 設定（`Config`）
 `request.json` にそのまま渡す項目（`repo.owner` / `repo.name` / `repo.apiBase` / `defaultStack` / `maxLoops`）は、契約（`RunRequest`）の定義で検証する。合わなければ、起動時も `--check` でも 2 で終わる。
 
+直下と、`repo`、`sandbox`、`proposer`、`labels`、`git` の知らない項目はエラーにする（書き間違いを黙って捨てて、既定値で動かさないため）。起動時も `--check` でも、項目の場所（例: `repo.baseBrnach`）と、そこに書ける項目の一覧を示して 2 で終わる。書かれた値は出さない。`auth` の知らない項目もエラーだが、項目名も出さない（値をキーに書いた場合に備える）。
+
 | キー | 既定 | 説明 |
 |---|---|---|
 | `repo.owner` / `repo.name` | 必須 | 空文字は不可 |

@@ -28,6 +28,9 @@ describe("plainText", () => {
     // 間の見えない文字を除いた後に、並びとして残らない
     assert.equal(plainText("葛\u{e0100}\u200b\u{e0151}\u200d\u{e0152}"), "葛\u{e0100}");
   });
+  it("数字と記号の後の異体字セレクターは、囲み文字になるものだけを残す", () => {
+    assert.equal(plainText("1\u{e0151}2\u{e0152}3\ufe0f4\ufe01#\ufe0f\u20e3*\ufe0f\u20e3 ❤\u{e0100}"), "1234#\ufe0f\u20e3*\ufe0f\u20e3 ❤");
+  });
   it("ZWJ と ZWNJ は、文字をつなぐ 1 個だけを残す", () => {
     assert.equal(plainText("می\u200c\u200d\u200cخ a\u200db あ\u200d"), "میخ ab あ");
     assert.equal(plainText("❤\ufe0f\u200d🔥"), "❤\ufe0f\u200d🔥");

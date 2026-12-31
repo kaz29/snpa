@@ -4,9 +4,11 @@ import {
   RunRequest,
   SCHEMA_VERSION,
   isRetryable,
+  findUnseen,
   issueSpecPath,
   issueSpecText,
   parseSpecLine,
+  unseenReason,
   readReceipts,
   readReplies,
   readStatus,
@@ -493,6 +495,12 @@ export class Orchestrator {
 
       // 事前点検は規則だけで行う。指示書の内容は sandbox の spec_analysis が点検する（D35）
       const cannotStart = (message: string) => this.recordStop(issue, runId, { kind: "needs_human", message, resumable: false });
+      // 隠した `spec:` や `blocked by` を読まないよう、本文のほかの点検より先に見る
+      const unseen = findUnseen(issue.body);
+      if (unseen) {
+        await cannotStart(`着手できません。${unseenReason(unseen)}本文を確かめて消すか、指示書をファイルにして \`spec: <指示書のパス>\` で指定し（本文からは消してください）、\`${L.ready}\` を付け直してください。`);
+        continue;
+      }
       const specLine = parseSpecLine(issue.body);
       const stack = issue.labels.find((l) => l.startsWith("stack:"))?.slice(6) ?? this.cfg.defaultStack;
       if (!stack) {
@@ -506,7 +514,7 @@ export class Orchestrator {
       // spec: の行が無ければ、本文を指示書にする（docs/issue-spec.md）
       const issueSpec = specLine ? undefined : issueSpecText(issue.body);
       if (issueSpec === "") {
-        await cannotStart("着手できません。本文が空です（画面に見えない HTML コメントは数えません）。本文に指示を書くか、`spec: <指示書のパス>` の行を書いてください。");
+        await cannotStart("着手できません。本文が空です。本文に指示を書くか、`spec: <指示書のパス>` の行を書いてください。");
         continue;
       }
       const specPath = specLine ? specLine.path : issueSpecPath(issue.number);
@@ -597,7 +605,7 @@ export class Orchestrator {
   private async checkBody(issue: Issue, text: string): Promise<"ok" | "edited" | "retry"> {
     try {
       const { body, editedAt, labeledAt } = await this.d.tracker.readBody(issue.id, this.cfg.labels.ready);
-      if (parseSpecLine(body) !== null || issueSpecText(body) !== text) return "retry"; // 読んだ後に変わった
+      if (findUnseen(body) || parseSpecLine(body) !== null || issueSpecText(body) !== text) return "retry"; // 読んだ後に変わった
       if (editedAt === null) return "ok";
       // 時刻は秒単位なので、同じならどちらが先か分からない
       return labeledAt !== null && Date.parse(editedAt) < Date.parse(labeledAt) ? "ok" : "edited";
@@ -1091,7 +1099,9 @@ export class Orchestrator {
       const specFile = resolveSpecFile(workDir(this.cfg.runsRoot, runId), state.specPath);
       if (!specFile) throw new Error(SPEC_OUTSIDE);
       const specText = existsSync(specFile) ? readFileSync(specFile, "utf8") : null;
-      const proposals = await this.d.proposer.propose({ issue, blockers: stop.blockers, specText });
+      // 再試行や再起動の後は、着手した後に編集された本文が届く。仕様は specText で渡るので、見えない文がありうる本文は渡さない
+      const body = findUnseen(issue.body) ? "" : issueSpecText(issue.body);
+      const proposals = await this.d.proposer.propose({ issue: { ...issue, body }, blockers: stop.blockers, specText });
       writeDraft(this.dir(runId), { stopId: stop.stopId, createdAt: this.now().toISOString(), proposals });
       this.emit(runId, { type: "draft_written", stopId: stop.stopId, round });
       this.log("info", "drafted answers", { runId, stopId: stop.stopId });

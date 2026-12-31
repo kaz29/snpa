@@ -1,4 +1,4 @@
-import { issueSpecPath, issueSpecText, parseSpecLine, plainText, type RunRequest } from "@snpa/common";
+import { findUnseen, issueSpecPath, issueSpecText, parseSpecLine, plainText, unseenReason, type RunRequest } from "@snpa/common";
 import { RunFailure } from "./flow.js";
 import { callGitHub, type GitHubAccess } from "./pull-request.js";
 
@@ -25,10 +25,12 @@ export async function readIssueSpec(gh: GitHubAccess, number: number, signal: Ab
   if (issue.pull_request) throw bad("PR の番号です");
   if (issue.state !== "open") throw bad("閉じています。続けるなら、開き直してください");
   const body = issue.body ?? "";
+  const unseen = findUnseen(body);
+  if (unseen) throw bad(`${unseenReason(unseen)}\n本文から消すか、指示書をファイルにして --spec <パス> を付けて実行してください`);
   const line = parseSpecLine(body);
   if (line === "invalid") throw bad("本文の `spec:` の行からパスを読めません。本文を指示書にするなら、行を消してください（yaml などの例は、コードブロックに入れてください）");
   if (line) throw bad(`本文で、指示書のファイルが指定されています。代わりに --spec ${line.path} を付けて実行してください`);
   const text = issueSpecText(body);
-  if (!text) throw bad("本文が空です（画面に見えない HTML コメントは数えません）");
+  if (!text) throw bad("本文が空です");
   return { issue: { id: String(number), title: plainText(issue.title) }, path: issueSpecPath(number), text };
 }

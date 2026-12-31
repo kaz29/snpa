@@ -4,8 +4,11 @@
  * 絵文字や一部の言語の表示に要る ZWJ・ZWNJ・異体字セレクターは、下の 2 つで別に見る。
  */
 const HIDDEN = /(?![\u200c\u200d\ufe00-\ufe0f\u{e0100}-\u{e01ef}])[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028-\u202e\u2800\ufff9-\ufffb\p{Default_Ignorable_Code_Point}]/gu;
-/** 異体字セレクターは 256 種あり、並べると任意の文を隠して運べる。絵文字か漢字の直後の 1 個だけを残す */
-const STRAY_SELECTOR = /(?<![\p{Emoji}\p{Ideographic}])[\ufe00-\ufe0f\u{e0100}-\u{e01ef}]/gu;
+/**
+ * 異体字セレクターは 256 種あり、並べると任意の文を隠して運べる。絵文字か漢字の直後の 1 個だけを残す。
+ * U+E0100 からの 240 種は漢字だけに使う。数字と # と * は、囲み文字（1️⃣ など）になるときだけ残す。
+ */
+const STRAY_SELECTOR = /(?<!\p{Ideographic})[\u{e0100}-\u{e01ef}]|(?<![\p{Emoji}\p{Ideographic}])[\ufe00-\ufe0f]|(?<=[0-9#*])(?!\ufe0f\u20e3)[\ufe00-\ufe0f]/gu;
 /** ZWJ と ZWNJ は、ASCII 以外の文字をつなぐ 1 個だけを残す。並べると、2 進数で文を運べる */
 const STRAY_JOINER = /(?<![^\x00-\x7f\u200c\u200d])[\u200c\u200d]|[\u200c\u200d](?![^\x00-\x7f\u200c\u200d])/gu;
 

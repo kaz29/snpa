@@ -344,7 +344,7 @@ describe("run --issue", () => {
   };
 
   it("issue の本文を専用の clone にコミットして始める。人の clone は変えず、PR で issue を閉じられるようにする", async () => {
-    const s = prepare("上限は 50\r\n<!-- 記入の説明 -->\r\n");
+    const s = prepare("\r\n上限は 50\r\n", { title: "ペー\u200bジング\u{e0061}" });
     const before = [git(s.repo, "status", "--porcelain"), git(s.repo, "for-each-ref")];
     const r = await s.start(succeed);
     assert.equal(r.code, 0, r.output);
@@ -390,7 +390,10 @@ describe("run --issue", () => {
     const s = prepare("");
     const cases: [body: string | null, over: object, message: RegExp][] = [
       [null, {}, /ISSUE_INVALID.*本文が空/],
-      ["<!-- 説明 -->", {}, /ISSUE_INVALID.*本文が空/],
+      [" \n", {}, /ISSUE_INVALID.*本文が空/],
+      ["a\n<!-- 説明 -->", {}, /ISSUE_INVALID.*2 行目.*HTML.*--spec/s],
+      ["a\n\n[//]: # (b)", {}, /ISSUE_INVALID.*3 行目.*参照定義/],
+      ["a\n<!--\nspec: docs/a.md\n-->", {}, /ISSUE_INVALID.*2 行目.*HTML/],
       ["spec: docs/a.md", {}, /ISSUE_INVALID.*--spec docs\/a\.md/],
       ["spec: a b", {}, /ISSUE_INVALID.*spec:/],
       ["x", { pull_request: {} }, /ISSUE_INVALID.*PR/],

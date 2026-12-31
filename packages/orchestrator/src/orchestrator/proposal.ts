@@ -1,4 +1,4 @@
-import type { Blocker } from "@snpa/common";
+import { plainText, type Blocker } from "@snpa/common";
 
 const addendumHead = (issueNumber: number) => `\n\n## 確定事項（Issue #${issueNumber} / 承認: `;
 
@@ -10,7 +10,7 @@ export function renderSpecAddendum(input: {
 }): string {
   const head = `${addendumHead(input.issueNumber)}${input.approvedBy}）\n`;
   const body = input.items
-    .map(({ blocker, answer }) => `\n### ${blocker.id}: ${blocker.question.split("\n")[0]}\n\n${answer}\n`)
+    .map(({ blocker, answer }) => `\n### ${blocker.id}: ${plainText(blocker.question).split("\n")[0]}\n\n${answer}\n`)
     .join("");
   return head + body;
 }

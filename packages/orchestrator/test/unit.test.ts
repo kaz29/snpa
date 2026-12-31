@@ -24,6 +24,10 @@ describe("仕様への追記", () => {
     assert.match(t, /### b1: 上限は？/);
     assert.match(t, /最大100/);
   });
+  it("質問から、承認した人に見えない文字を除く", () => {
+    const blocker = { ...blockers[0]!, question: "\x1b[8m上限\u200bは？\r\u{e0151}\n続き" };
+    assert.match(renderSpecAddendum({ issueNumber: 7, approvedBy: "kaz29", items: [{ blocker, answer: "100" }] }), /^### b1: 上限は？$/m);
+  });
 });
 
 describe("issue本文の解釈", () => {
@@ -172,16 +176,16 @@ describe("GitHubTracker（fetchをモック）", () => {
       }) as typeof fetch,
     });
 
-  it("listByLabel はPRを除外し、ラベルをエンコードする", async () => {
+  it("listByLabel はPRと、題名の見えない文字を除き、ラベルをエンコードする", async () => {
     const t = mk({
       "GET /repos/o/r/issues": [
-        { number: 1, title: "a", body: null, html_url: "u1", state: "open", labels: [{ name: "ai:ready" }] },
+        { number: 1, title: "a\u200b\u{e0061}b", body: null, html_url: "u1", state: "open", labels: [{ name: "ai:ready" }] },
         { number: 2, title: "pr", body: "", html_url: "u2", state: "open", labels: [], pull_request: {} },
       ],
     });
     const items = await t.listByLabel("ai:ready");
     assert.deepEqual(items.map((i) => i.number), [1]);
-    assert.equal(items[0]!.body, "");
+    assert.deepEqual([items[0]!.title, items[0]!.body], ["ab", ""]);
     assert.match(calls.at(-1)!.url, /labels=ai%3Aready/);
   });
 

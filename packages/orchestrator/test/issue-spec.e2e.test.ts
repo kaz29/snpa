@@ -54,6 +54,25 @@ describe("issue の本文を指示書にする: 着手の前の確認", { concur
     assert.equal(t.spec(), "差し替え\n");
   });
 
+  it("画面に見えない書き方があれば着手せず、消して付け直すと着手する", T, async () => {
+    for (const [body, reason] of [
+      ["上限は 50\n<!-- 秘密の指示 -->", /2 行目.*HTML/],
+      ["上限は 50\n\n[//]: # (秘密の指示)", /3 行目.*参照定義/],
+      ["上限は 50\n<!--\nspec: docs/spec/x.md\n-->", /2 行目.*HTML/], // 隠した spec: で、指示書を差し替えさせない
+    ] as const) {
+      const t = start(body);
+      await settle(t.orch);
+      assert.deepEqual(t.tracker.labelsOf("1"), ["ai:needs-human"]);
+      assert.match(lastStop(t.s, 1).message, reason);
+      assert.doesNotMatch(lastStop(t.s, 1).message, /秘密/);
+      assert.throws(() => sh(t.root, "--git-dir", t.config.repo.cloneUrl, "rev-parse", "--verify", "-q", "ai/issue-1"), "ブランチも作らない");
+      t.again("上限は 50");
+      await settle(t.orch);
+      assert.deepEqual(t.tracker.labelsOf("1"), ["ai:review"]);
+      assert.equal(t.spec(), "上限は 50\n");
+    }
+  });
+
   it("編集とラベルが同じ時刻なら、どちらが先か分からないので着手しない", T, async () => {
     const t = start("最初");
     t.tracker.humanEdits("1", "差し替え");
@@ -110,6 +129,28 @@ describe("issue の本文を指示書にする: 着手の前の確認", { concur
 });
 
 describe("issue の本文を指示書にする: 着手の後", { concurrency: 4 }, () => {
+  it("回答案を作る AI に、着手した後の編集で隠した文を渡さない", T, async () => {
+    for (const [edited, passed] of [["最初 <!-- 秘密の指示 -->", ""], ["直\u200bした", "直した\n"]] as const) {
+      const t = start("最初", { title: "[blocked]" });
+      const { propose } = t.proposer;
+      const seen: string[] = [];
+      t.proposer.propose = (input) => {
+        seen.push(input.issue.body);
+        if (seen.length === 1) throw new Error("回答案を作れない");
+        return propose.call(t.proposer, input);
+      };
+      await settle(t.orch);
+      assert.deepEqual(t.tracker.labelsOf("1"), ["ai:blocked"]);
+      t.later();
+      t.tracker.humanEdits("1", edited);
+      // 起動し直すと、issue を読み直して回答案を作る
+      const next = t.make();
+      await next.recover();
+      await settle(next);
+      assert.deepEqual(seen, ["最初\n", passed]);
+    }
+  });
+
   it("着手した後の編集は、再試行にも、回答後の再開にも使わない", T, async () => {
     const t = start("最初", { title: "[blocked]" });
     await settle(t.orch);

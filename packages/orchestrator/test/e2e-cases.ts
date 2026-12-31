@@ -196,7 +196,7 @@ export const defineE2e = (target: E2eTarget) => describe(`orchestrator e2e（実
 
   test("spec: の行が無い issue は、本文を指示書としてコミットして実装する（#154）", async (setup) => {
     const s = setup();
-    s.tracker.add({ number: 9, title: "[ok]", body: "上限は 50 件。\r\n<!-- 記入の説明 -->\r\n", labels: ["ai:ready"] });
+    s.tracker.add({ number: 9, title: "[ok]", body: "\r\n上限は 50 件。\r\n", labels: ["ai:ready"] });
     await settle(s.orch);
     assert.deepEqual(s.tracker.labelsOf("9"), ["ai:review"]);
     assert.equal(requestOf(s, 9).specPath, "docs/specs/issue-9.md");
@@ -218,7 +218,7 @@ export const defineE2e = (target: E2eTarget) => describe(`orchestrator e2e（実
 
   test("本文が空か、spec: の行を読めない issue は needs-human に回す", async (setup) => {
     const s = setup();
-    s.tracker.add({ number: 5, title: "[ok]", body: "<!-- 記入の説明 -->\n", labels: ["ai:ready"] });
+    s.tracker.add({ number: 5, title: "[ok]", body: " \n", labels: ["ai:ready"] });
     s.tracker.add({ number: 6, title: "[ok]", body: "説明\nspec: docs/spec/x y.md\n", labels: ["ai:ready"] });
     await settle(s.orch);
     for (const n of [5, 6]) assert.deepEqual(s.tracker.labelsOf(String(n)), ["ai:needs-human"]);

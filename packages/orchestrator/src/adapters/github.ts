@@ -1,3 +1,4 @@
+import { plainText } from "@snpa/common";
 import { TrackerPermissionError, type Comment, type Issue, type IssueBody, type Tracker } from "../orchestrator/ports.js";
 
 interface GhIssue {
@@ -162,7 +163,7 @@ export class GitHubTracker implements Tracker {
     return {
       id: String(i.number),
       number: i.number,
-      title: i.title,
+      title: plainText(i.title), // AI に渡る。画面に見えない指示を混ぜさせない
       body: i.body ?? "",
       url: i.html_url,
       state: i.state,

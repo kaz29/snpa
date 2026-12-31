@@ -311,17 +311,22 @@ describe("出しているログの message に、対応する文がある", () =
   );
   const reasons = [...all.matchAll(/scheduleRetry\(\w+, "([^"]+)"\)/g)].map((m) => m[1]!);
   const japanese = /[ぁ-んァ-ヶ一-龠]/;
+  /** 読み取れなかった式。describe の中で失敗させても、中のテストが動かないだけで全体は成功になるので、it で調べる */
+  const unreadable: string[] = [];
   const messages = calls.flatMap(({ level, expression }): { level: Level; message: string }[] => {
     if (japanese.test(expression)) return []; // もともと日本語のログ
     if (expression === "note") return []; // shim の注意（日本語）
+    if (expression === "droppedAliasMessage") return []; // 認証情報の注意（日本語）
     const text = expression.slice(1, -1);
     if (expression.startsWith('"')) return [{ level, message: text }];
     if (text === "${reason}; retry scheduled") return reasons.map((r) => ({ level, message: `${r}; retry scheduled` }));
     if (text === "received ${sig}; stopping children") return ["SIGINT", "SIGTERM"].map((s) => ({ level, message: `received ${s}; stopping children` }));
-    assert.fail(`message を読み取れないログがあります。このテストを合わせて直してください: ${expression}`);
+    unreadable.push(expression);
+    return [];
   });
 
   it("ソースから message を読み取れている", () => {
+    assert.deepEqual(unreadable, [], "message を読み取れないログがあります。このテストを合わせて直してください");
     assert.ok(messages.length >= 40, `${messages.length} 件`);
     assert.ok(reasons.length >= 2, reasons.join());
     for (const m of ["tick failed", "run started", "run succeeded", "stopped; waiting for human", "run failed; retry scheduled", "failed to report state to herdr"]) {

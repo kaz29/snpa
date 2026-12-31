@@ -36,6 +36,21 @@ function fakeCli(name: CliName, script: string, extra: string[] = []) {
   return { dir, command, propose: () => proposer.propose(input) };
 }
 
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+const until = async (cond: () => boolean, message: string) => {
+  for (let i = 0; !cond(); i++) {
+    assert.ok(i < 200, message);
+    await sleep(50);
+  }
+};
+
 /** 環境変数を一時的に変えて fn を実行する */
 async function withEnv<T>(vars: Record<string, string>, fn: () => Promise<T>): Promise<T> {
   const before = { ...process.env };
@@ -144,20 +159,6 @@ describe("proposer/copilot（偽の copilot）", () => {
     fs.writeFileSync(process.env.COPILOT_HOME + "/log", "x");
     fs.writeFileSync(dir + "/pids.tmp", JSON.stringify([process.pid, c.pid])); fs.renameSync(dir + "/pids.tmp", dir + "/pids");
     setInterval(() => {}, 1000);`;
-  const alive = (pid: number) => {
-    try {
-      process.kill(pid, 0);
-      return true;
-    } catch {
-      return false;
-    }
-  };
-  const until = async (cond: () => boolean, message: string) => {
-    for (let i = 0; !cond(); i++) {
-      assert.ok(i < 200, message);
-      await sleep(50);
-    }
-  };
   const assertStopped = async (dir: string) => {
     const pids = JSON.parse(readFileSync(join(dir, "pids"), "utf8")) as number[];
     assert.equal(pids.length, 2);
@@ -361,7 +362,7 @@ for (const name of ["claude", "copilot"] as const) {
       assert.equal(f.calls().length, 2);
     });
 
-    it("2 回を合わせて --timeout-ms に収め、2 回目の CLI も残さない", () => {
+    it("2 回を合わせて --timeout-ms に収め、2 回目の CLI も残さない", async () => {
       const f = sequenceCli(name, [{ out: "sorry", sleepMs: 3000 }, { hang: true }], ["--timeout-ms", "5000"]);
       const r = runDirect(f.command);
       const end = Date.now();
@@ -371,7 +372,8 @@ for (const name of ["claude", "copilot"] as const) {
       assert.equal(calls.length, 2);
       // 2 回目にも 5000ms を与えると、1 回目の開始から 8000ms 以上かかる
       assert.ok(end - calls[0]!.at < 7000, `${end - calls[0]!.at}ms かかった`);
-      assert.throws(() => process.kill(calls[1]!.pid, 0), "2 回目の CLI が残らない");
+      // 強制終了の直後は、OS が片付けるまで PID が見えることがある
+      await until(() => !alive(calls[1]!.pid), "2 回目の CLI が残らない");
     });
 
     it("ID が長くても、Object の持つ名前や別の質問のキーと同じでも、回答案ができ、不足は失敗にする", () => {

@@ -131,6 +131,8 @@ const RULES = new Map<string, Rule>([
   ["failed to get dependency; will try again", retried((m) => `依存の #${str(m.dependency)} を取得できません`)],
   ["failed to prepare workspace; will try again", retried("ワークスペースを準備できません")],
   ["failed to check issue body; will try again", retried("issue の本文を確認できません")],
+  ["failed to get rendered issue body; will try again", retried("issue の本文の表示結果を取得できません")],
+  ["issue body differs from the checked one; will try again", retried("issue の本文が、点検した後に変わっています")],
   ["failed to handle exit; will try again", retried("終了した run の処理に失敗しました")],
   ["failed to list running issues; will try again", retried("実行中の issue の一覧を取得できません")],
   ["failed to get running issue; will try again", retried("実行中の issue を取得できません")],

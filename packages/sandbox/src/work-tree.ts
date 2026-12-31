@@ -350,7 +350,7 @@ export class WorkTree {
   private blobLeaks(sha: string, path: string): Promise<Leak[]> {
     return new Promise((done, reject) => {
       const child = spawn("git", [...SAFE_ARGS, "cat-file", "blob", sha], { cwd: this.workdir, env: this.env, stdio: ["ignore", "pipe", "pipe"] });
-      const overlap = Math.max(...this.secrets.map((s) => s.token.length)) - 1;
+      const overlap = Math.max(...this.secrets.map((s) => Buffer.byteLength(s.token))) - 1;
       const found = new Set<Secret>();
       let tail = Buffer.alloc(0);
       let stderr = "";

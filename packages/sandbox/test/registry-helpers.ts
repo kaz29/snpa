@@ -18,6 +18,12 @@ export function assertNoTokenCommit(dir: string, token = TOKEN) {
   for (const sha of objects.filter((o) => o.startsWith("commit ")).map((o) => o.slice(7))) {
     assert.ok(!sh("git", ["cat-file", "commit", sha], dir).includes(token), `コミットメッセージにトークンがあります: ${sha}`);
     assert.ok(!sh("git", ["ls-tree", "-r", "-t", "--name-only", sha], dir).includes(token), `ファイル名にトークンがあります: ${sha}`);
-    assert.equal(spawnSync("git", ["grep", "-q", "-a", "-F", token, sha], { cwd: dir }).status, 1, `ファイルの中身にトークンがあります: ${sha}`);
+    // git grep は、長い値を渡すと失敗する
+    const blobs = sh("git", ["ls-tree", "-r", "--format=%(objecttype) %(objectname)", sha], dir).split("\n").filter((o) => o.startsWith("blob "));
+    for (const blob of blobs) {
+      const content = spawnSync("git", ["cat-file", "blob", blob.slice(5)], { cwd: dir, maxBuffer: 1024 * 1024 * 1024 });
+      assert.equal(content.status, 0, String(content.stderr));
+      assert.ok(!content.stdout.includes(token), `ファイルの中身にトークンがあります: ${sha}`);
+    }
   }
 }

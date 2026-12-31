@@ -63,7 +63,10 @@ export function composerCredentials({ composerAuth }: Pick<Stack, "composerAuth"
   for (const a of composerAuth) {
     const tokenEnv = a.type === "http-basic" ? a.passwordEnv : a.tokenEnv;
     const token = env[tokenEnv]!;
-    secrets.push(...forms(token).map((form) => ({ tokenEnv, token: form })));
+    // CRLF の .env などで末尾に改行が混ざると、除いた値がファイルや出力に現れうる
+    const trimmed = token.trimEnd();
+    const values = trimmed.length >= MIN_SECRET_LENGTH ? [token, trimmed] : [token];
+    secrets.push(...[...new Set(values.flatMap(forms))].map((form) => ({ tokenEnv, token: form })));
     if (a.type === "github") (auth["github-oauth"] ??= {})["github.com"] = token;
     else if (a.type === "bearer") (auth.bearer ??= {})[a.host] = token;
     else (auth["http-basic"] ??= {})[a.host] = { username: env[a.usernameEnv]!, password: token };

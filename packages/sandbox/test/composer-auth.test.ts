@@ -289,6 +289,75 @@ describe("Composer の認証情報を含む書きかけ（run の始め）", () 
   });
 });
 
+describe("非 ASCII の文字を含む値（大きなファイルを分けて読む切れ目）", () => {
+  before(setValues);
+  after(unsetValues);
+
+  async function assertDiscarded(password: string, offset: number, before: number) {
+    process.env[ENV.password] = password;
+    const s = flowRun();
+    const value = Buffer.from(password);
+    const content = Buffer.alloc(offset + value.length + 1024, "x");
+    value.copy(content, offset - before);
+    writeFileSync(join(s.workdir, "big.bin"), content);
+    await s.run();
+    assert.match(s.status().error!.code, /^(STOP|DOCKER_UNAVAILABLE)$/, JSON.stringify(s.status().error).slice(0, 1000));
+    assert.equal(s.stashes(), "");
+    assert.equal(s.changes(), "");
+    assertNoTokenCommit(s.workdir, password);
+  }
+
+  // 12 万バイト。1 度に読む量（64 KiB まで）より大きいので、切れ目の位置に関係なく、前の末尾が足りないと見つからない
+  it("何度かに分けて読まれる長い password も見つける", () => assertDiscarded("あ".repeat(40_000), 64 * 1024, 10));
+});
+
+describe("末尾に空白や改行が混ざった値（CRLF の .env を読み込んだ場合など）", () => {
+  after(unsetValues);
+
+  // 伏せる値はプロセスの中に残るので、ほかのテストと違う値を使う
+  const cases: [string, string, string, string][] = [
+    ["github の token の末尾の LF", ENV.github, "github_pat_trimTest0123456789abcdef", "\n"],
+    ["password の末尾の CRLF", ENV.password, 'tr1mPass"w\\d/Zz', "\r\n"],
+    ["bearer の token の末尾の CR", ENV.bearer, "trimBearer0123456789", "\r"],
+    ["bearer の token の末尾の空白とタブ", ENV.bearer, "trimSpaced0123456789", " \t "],
+    ["ちょうど 8 文字の password の末尾の改行", ENV.password, "Tr8mEdge", "\n"],
+  ];
+  for (const [what, name, core, tail] of cases) {
+    it(`${what}を除いた値も、伏せる`, async () => {
+      setValues();
+      process.env[name] = core + tail;
+      await flowRun().run();
+      const redact = createRedactor({});
+      for (const value of [core, escaped(core), core + tail, escaped(core + tail)]) assert.ok(!redact(`[${value}]`).includes(value), JSON.stringify(value));
+    });
+
+    it(`${what}を除いた値を含む書きかけは、stash に退避せず、捨てる`, async () => {
+      setValues();
+      process.env[name] = core + tail;
+      // そのままの形と、JSON でエスケープした形
+      for (const written of [core, escaped(core)]) {
+        const s = flowRun();
+        writeFileSync(join(s.workdir, "other.txt"), `[${written}]`);
+        await s.run();
+        assert.equal(s.stashes(), "", written);
+        assert.equal(s.changes(), "", written);
+        assertNoTokenCommit(s.workdir, written);
+        assert.ok(!(JSON.stringify(s.status()) + s.events()).includes(written));
+      }
+    });
+  }
+
+  it("除くと 8 文字より短くなる値は、除いた形を対象にしない", async () => {
+    setValues();
+    process.env[ENV.bearer] = "Sh0rtie\r\n";
+    const s = flowRun();
+    writeFileSync(join(s.workdir, "other.txt"), "[Sh0rtie]");
+    await s.run();
+    assert.match(s.stashes(), /書きかけ/);
+    assert.equal(createRedactor({})("[Sh0rtie]"), "[Sh0rtie]");
+  });
+});
+
 describe("run --spec の Composer の認証情報", () => {
   before(setValues);
   after(unsetValues);

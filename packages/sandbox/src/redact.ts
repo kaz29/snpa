@@ -17,7 +17,10 @@ export type Redact = <T>(value: T) => T;
 
 /** 名前からは秘密情報と分からない値（registries のトークン）。作成済みの関数でも伏せる */
 const registered = new Set<string>();
-export const hideSecrets = (values: string[]) => values.forEach((v) => v && registered.add(v));
+export const hideSecrets = (values: string[]) => values.forEach((v) => v.length >= MIN_LENGTH && registered.add(v));
+
+/** 途中で切った文字列の末尾で、秘密情報の断片が残りうる長さ。形で見分けるもの（SECRET_SHAPES）もあるので、余裕を持たせる */
+export const fragmentLength = () => Math.max(1_024, ...[...registered].map((v) => v.length));
 
 /** 秘密情報を伏せる関数を作る。オブジェクトや配列は中の文字列をすべて処理する。 */
 export function createRedactor(env: NodeJS.ProcessEnv = process.env): Redact {

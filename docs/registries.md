@@ -26,12 +26,12 @@ snpa doctor --stack my-app
 |---|---|
 | `scope` | このレジストリから取得するスコープ。2 回は書けない |
 | `host` | レジストリのホスト名。`allowHosts` に書かなくても 443 番への通信を許可する。`allowHosts` と同じ制限がある |
-| `tokenEnv` | トークンを入れたホストの環境変数の**名前**。値は書かない。Claude と GitHub の認証の変数（`GITHUB_TOKEN` など）は指定できない。GitHub と npm のトークンの値の形（`ghp_…`、`npm_…` など）は断る |
+| `tokenEnv` | トークンを入れたホストの環境変数の**名前**。値は書かない。Claude と GitHub の認証の変数（`GITHUB_TOKEN` など）は指定できない。GitHub と npm のトークンの値の形（`ghp_…`、`npm_…` など）と、英字と数字の混ざった 16 文字以上の部分（`_` 区切り）を含むものは、値の書き間違いと見なして断る。英字だけの値は見分けられず、エラーの文に出る |
 
 - 3 つとも必須。同じ `host` に複数のスコープを書くなら、`tokenEnv` は同じにする
 - `extends` のあるスタックで `registries` を書くと、継承元の `registries` は丸ごと置き換わる
-- 環境変数が未設定か空なら、コンテナを用意する前に `REGISTRY_TOKEN_MISSING` で止まる
-- `snpa doctor` は有無だけを確かめ、レジストリには問い合わせない
+- 環境変数が未設定か空、または 16 文字未満なら、コンテナを用意する前に `REGISTRY_TOKEN_MISSING` で止まる。短い値は、関係のない文字列まで伏せ字や検査の対象にするため
+- `snpa doctor` も同じことを確かめる。値が有効かは、レジストリに問い合わせないので分からない
 - `setup` が 401 か 403 で失敗したら、`host` と `tokenEnv` の名前をエラーに添える。実装中の依存の追加で失敗した場合は、AI が npm や pnpm のエラーを読む
 - 同じスタックを使うプロジェクトは、同じトークンを使う。分けるなら、別の `tokenEnv` を書いたスタックを作る
 
@@ -45,7 +45,7 @@ GitHub Packages で、`npm.pkg.github.com` のほかに `allowHosts` への追�
 flowchart LR
   H["ホストの CLI<br/>環境変数のトークン"] -- "docker exec の標準入力" --> F["tmpfs の preload.cjs"]
   subgraph W["作業用コンテナ"]
-    F -- "NODE_OPTIONS=--require" --> N["npm / pnpm<br/>npm_config_… を足す"]
+    F -- "NODE_OPTIONS=--require" --> N["npm / pnpm / corepack<br/>npm_config_… と<br/>pnpm_config__auth を足す"]
   end
   N -- "HTTPS（Bearer）" --> E["出口コンテナ"] --> R["レジストリ"]
   H -- "コミットと stash の前に<br/>値が無いか調べる" --> G["ホストの git"]
@@ -53,13 +53,15 @@ flowchart LR
 
 - トークンは、コンテナの tmpfs（`/run/snpa-registry/`）に標準入力で書く。引数、コンテナの環境変数、ラベルには出ないので、`docker inspect` で見えない。コンテナを再起動するたびに書き直す
 - node の起動時に、`npm_config_@my-org:registry` と `npm_config_//<host>/:_authToken` を足す。環境変数は、リポジトリの `.npmrc` より優先される。`.npmrc` は書き換えないので、ロックファイルにはレジストリの URL だけが入る
-- `.npmrc` に `//<host>/<パス>/:_authToken` のようなパス付きの行があると、npm はそちらを優先する。今の場所と上の階層の `.npmrc` を読み、同じキーも上書きする
+- pnpm 11 からは、スコープの対応を `npm_config_…` から読まない。`pnpm_config__auth`（スコープの対応とトークンの JSON）も足す。pnpm 12 は node で動かないが、node で動く corepack から起動すれば、環境変数が引き継がれる
+- `.npmrc` に `//<host>/<パス>/:_authToken` のようなパス付きの行があると、npm はそちらを優先する。今の場所と、`--prefix`、`-C`、`--dir` で指定した場所と、それぞれの上の階層の `.npmrc` を読み、同じキーも上書きする
 - 重なる行が `${NODE_AUTH_TOKEN}` などを参照していて、その変数が無ければ、仮の値 `snpa-overridden` を入れる
 - npm は環境変数の名前の `_` を `-` に変えるので、`_` を含むスコープは、npm のプロセスの引数にも足す（トークンは含まない）
 
 ### 制限
 - `NODE_OPTIONS` を上書きして npm や pnpm を動かすと、設定が効かない。`stack.yaml` の `env` の `NODE_OPTIONS` には、後ろに足すので残る
-- node で動かない道具（Bun、単体の実行ファイル版の pnpm）と、Yarn Berry には効かない
+- node を通さずに起動する道具と、Yarn Berry には効かない。Bun、単体の実行ファイル版の pnpm、`npm install -g` などで入れて直接起動する pnpm 12 が当たる。pnpm 12 は corepack で動かす（同梱の `node-pnpm` は corepack を使う）
+- npm と、corepack で動かす pnpm 10.28.0、11.29.1、12.31.0 で、取得と 401・403 の説明を自動テストで確かめている。Node.js は 10 以上で読み込める
 - pnpm 10.28.0 は、`.npmrc` に未定義の環境変数があると、そのファイル全体を読まない。`registries` と重なる行（同じスコープの対応、同じ `host` の認証）が参照する変数には仮の値を入れて避ける。重ならない行が未定義の変数を参照していれば、`registries` の取得はできるが、そのファイルのほかの設定は効かない
 
 ## トークンを外に出さない
@@ -67,8 +69,10 @@ flowchart LR
 | 場所 | 扱い |
 |---|---|
 | ログ、記録、エラーの文、PR | 値を `***` に置き換える。pnpm が出す先頭 4 文字も伏せる |
-| コミット（中身、ファイル名、メッセージ）、指示書のコミット | 値があれば、コミットも push もせず、`TOKEN_IN_COMMIT`（再試行しない）。変更はすべて捨てる |
+| コミット（中身、ファイル名、メッセージ）、指示書のコミット | 値があれば、コミットも push もせず、`TOKEN_IN_COMMIT`（再試行しない）。変更はすべて捨て、検査のために git に入れた中身も消す |
 | 書きかけの stash | 値があれば、退避せずに、変更をすべて捨てる（中断や失敗の後も同じ） |
+
+git の中身は `git prune` で消す。消えなければ、clone の場所と消し方（`git gc --prune=now`）を知らせる。検査より前の段階で git に入り、AI が自分で取り除いた値は、検査で見つからないので、git が掃除するまでホストの clone に残りうる。push はされない。
 
 捨てるのはコミットされていない変更で、`.gitignore` などで無視されるファイルは残る。コンテナの中で作られたコミットを取り込む経路は無い（`.git` は読み取り専用）。
 

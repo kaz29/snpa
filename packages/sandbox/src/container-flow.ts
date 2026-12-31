@@ -13,7 +13,7 @@ import { createRedactor } from "./redact.js";
 import { registryTokens } from "./registries.js";
 import { checkResolutions, phaseInput, readSpec, renameAnswered, SpecAnalysis, specAnalysisPrompt } from "./spec-analysis.js";
 import { loadStackForRun, originLabel } from "./stack.js";
-import { resolveIdent, TOKEN_IN_COMMIT, WorkTree, type Ident } from "./work-tree.js";
+import { NOT_ERASED, resolveIdent, TOKEN_IN_COMMIT, WorkTree, type Ident } from "./work-tree.js";
 
 export interface ContainerFlowOptions {
   /** 利用者のスタックの置き場。省略時は ~/.snpa/stacks */
@@ -59,6 +59,7 @@ export function containerFlow(opts: ContainerFlowOptions): Flow {
       warn(done === true
         ? "コミットされていない変更を git stash に退避しました"
         : "コミットされていない変更にレジストリのトークンがあるので、退避せずに、すべて捨てました");
+      if (done === "not-erased") warn(`${NOT_ERASED}: ${req.workdir}`);
     };
     await stash();
     const specText = readSpec(req);

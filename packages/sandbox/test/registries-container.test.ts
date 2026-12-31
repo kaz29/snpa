@@ -1,19 +1,22 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { parseEventsJsonl } from "@snpa/common";
 import { cacheVolume } from "../src/container.js";
 import { containerFlow } from "../src/container-flow.js";
 import { HELPER_IMAGE } from "../src/helper-container.js";
+import { preloadScript } from "../src/registries.js";
 import { executeRun } from "../src/run.js";
 import { inspectClone } from "../src/workspace.js";
 import { startFakeGitHub, type FakeGitHub } from "./fake-github.js";
 import { caches, cleanUp, failsWith, ids, IMAGE, noDocker, ok, prepare, prepareAnalysis, sh, tmp } from "./container-helpers.js";
 import { assertNoTokenCommit, HOST, registry, TOKEN, TOKEN_ENV } from "./registry-helpers.js";
 
+/** corepack で動かす pnpm。12 は node を使わない実行ファイルで、11 からは npm_config_… を読まない */
+const PNPM = ["10.28.0", "11.29.1", "12.31.0"];
 /** Node.js、npm、pnpm と、偽のレジストリ（証明書は作るときに生成する） */
 const PM_IMAGE = `snpa-test-registry:${process.pid}`;
 function buildImage() {
@@ -21,7 +24,11 @@ function buildImage() {
   copyFileSync(join(import.meta.dirname, "fake-registry.mjs"), join(dir, "fake-registry.mjs"));
   writeFileSync(join(dir, "Dockerfile"), [
     `FROM ${HELPER_IMAGE}`,
-    "RUN npm install -g --force pnpm@10.28.0 && apk add --no-cache openssl && mkdir -p /opt/fake && cd /opt/fake && openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=fake -keyout key.pem -out cert.pem && chmod 644 key.pem cert.pem",
+    "ENV COREPACK_HOME=/opt/corepack COREPACK_ENABLE_DOWNLOAD_PROMPT=0 COREPACK_ENABLE_AUTO_PIN=0",
+    "RUN npm install -g --force corepack@0.37.0 && apk add --no-cache openssl && mkdir -p /opt/fake && cd /opt/fake && openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=fake -keyout key.pem -out cert.pem && chmod 644 key.pem cert.pem",
+    // pnpm 12 の本体は、最初に動かしたときに取得される
+    ...PNPM.map((v) => `RUN cd /tmp && test "$(corepack pnpm@${v} --version | tail -n 1)" = ${v}`),
+    "RUN chmod -R a+rwX /opt/corepack",
     "COPY fake-registry.mjs /opt/fake/",
   ].join("\n"));
   execFileSync("docker", ["build", "-q", "-t", PM_IMAGE, dir], { stdio: "pipe" });
@@ -31,9 +38,12 @@ const PM_ENV = { CI: "true", npm_config_cache: "/cache/npm", npm_config_store_di
 /** 偽のレジストリを出口にして、コマンドを実行する */
 const viaFake = (command: string, { accepts = TOKEN, status = 401 } = {}) =>
   `node /opt/fake/fake-registry.mjs /opt/fake ${createHash("sha256").update(accepts).digest("hex")} /work/got-registry.log --status ${status} -- ${command}`;
-const ADD = { npm: "npm install", pnpm: "pnpm add" } as const;
 const LOCK = { npm: "package-lock.json", pnpm: "pnpm-lock.yaml" } as const;
 const PACKAGE_JSON = '{"name":"x","version":"1.0.0"}';
+const TOOLS: { tool: string; pm: keyof typeof LOCK; add: string }[] = [
+  { tool: "npm", pm: "npm", add: "npm install" },
+  ...PNPM.map((v) => ({ tool: `pnpm ${v}`, pm: "pnpm" as const, add: `corepack pnpm@${v} add` })),
+];
 
 describe("レジストリの認証（実際の Docker）", { skip: noDocker }, () => {
   before(() => {
@@ -63,7 +73,7 @@ describe("レジストリの認証（実際の Docker）", { skip: noDocker }, (
     "",
   ].join("\n");
 
-  function assertInstalled(p: ReturnType<typeof sandbox>, pm: keyof typeof ADD) {
+  function assertInstalled(p: ReturnType<typeof sandbox>, pm: keyof typeof LOCK) {
     assert.equal(JSON.parse(p.read("node_modules/@my-org/hello/package.json")).version, "1.0.0");
     const lock = p.read(LOCK[pm]);
     assert.ok(lock.includes(HOST), lock);
@@ -71,10 +81,10 @@ describe("レジストリの認証（実際の Docker）", { skip: noDocker }, (
     assert.doesNotMatch(p.read("got-registry.log"), /wrong\.example\.com/);
   }
 
-  for (const pm of ["npm", "pnpm"] as const) {
-    const add = viaFake(`${ADD[pm]} @my-org/hello@1.0.0`);
+  for (const { tool, pm, add: command } of TOOLS) {
+    const add = viaFake(`${command} @my-org/hello@1.0.0`);
 
-    it(`${pm}: setup で取得できる。.npmrc が無くてもよい`, async () => {
+    it(`${tool}: setup で取得できる。.npmrc が無くてもよい`, async () => {
       const p = sandbox({ over: { setup: [add] } });
       const s = await p.start();
       try {
@@ -85,7 +95,7 @@ describe("レジストリの認証（実際の Docker）", { skip: noDocker }, (
       }
     });
 
-    it(`${pm}: .npmrc の同じ scope と host の行より registries を優先する。環境変数が無くても取得でき、.npmrc は書き換えない`, async () => {
+    it(`${tool}: .npmrc の同じ scope と host の行より registries を優先する。環境変数が無くても取得でき、.npmrc は書き換えない`, async () => {
       const p = sandbox({ npmrc: CONFLICT, over: { setup: [add] } });
       const s = await p.start();
       try {
@@ -96,7 +106,7 @@ describe("レジストリの認証（実際の Docker）", { skip: noDocker }, (
       }
     });
 
-    it(`${pm}: 実装中の依存の追加（Claude と同じ起動の仕方）でも取得できる`, async () => {
+    it(`${tool}: 実装中の依存の追加（Claude と同じ起動の仕方）でも取得できる`, async () => {
       const p = sandbox({ npmrc: CONFLICT });
       const s = await p.start();
       try {
@@ -109,15 +119,17 @@ describe("レジストリの認証（実際の Docker）", { skip: noDocker }, (
       }
     });
 
-    it(`${pm}: registries と重ならない .npmrc の設定は、そのまま効く`, async () => {
+    it(`${tool}: registries と重ならない .npmrc の設定は、そのまま効く`, async () => {
       const npmrc = `@my-org:registry=https://wrong.example.com/\n//${HOST}/:_authToken=wrong\n@other:registry=https://open.example.com/\nsave-exact=true\n`;
       const p = sandbox({ npmrc });
       const s = await p.start();
       try {
-        const r = await s.exec(viaFake(`${ADD[pm]} @my-org/hello @other/open`));
+        const r = await s.exec(viaFake(`${command} @my-org/hello @other/open`));
         assert.equal(r.code, 0, r.tail);
         assertInstalled(p, pm);
-        assert.deepEqual(JSON.parse(p.read("package.json")).dependencies, { "@my-org/hello": "1.0.0", "@other/open": "1.0.0" });
+        // pnpm 11 からは、.npmrc の save-exact を読まない
+        const saved = pm === "pnpm" && tool !== `pnpm ${PNPM[0]}` ? "^1.0.0" : "1.0.0";
+        assert.deepEqual(JSON.parse(p.read("package.json")).dependencies, { "@my-org/hello": saved, "@other/open": saved });
         assert.equal(p.read(".npmrc"), npmrc);
       } finally {
         await s.remove();
@@ -125,9 +137,9 @@ describe("レジストリの認証（実際の Docker）", { skip: noDocker }, (
     });
   }
 
-  for (const status of [401, 403]) {
-    it(`setup がレジストリの ${status} で失敗したら、認証の失敗の可能性と、host、tokenEnv の名前を示す`, async () => {
-      const p = sandbox({ over: { setup: [viaFake("npm install @my-org/hello@1.0.0", { accepts: "another", status })] } });
+  for (const { tool, add } of TOOLS) for (const status of [401, 403]) {
+    it(`${tool}: setup がレジストリの ${status} で失敗したら、認証の失敗の可能性と、host、tokenEnv の名前を示す`, async () => {
+      const p = sandbox({ over: { setup: [viaFake(`${add} @my-org/hello@1.0.0`, { accepts: "another", status })] } });
       await assert.rejects(p.start(), (e: Error) => {
         assert.ok(failsWith("SETUP_FAILED")(e), e.message);
         for (const expected of [/認証/, new RegExp(HOST), new RegExp(TOKEN_ENV), new RegExp(`E${status}|${status}`)]) assert.match(e.message, expected);
@@ -136,6 +148,16 @@ describe("レジストリの認証（実際の Docker）", { skip: noDocker }, (
       });
     });
   }
+
+  it("古い Node.js のイメージでも、設定を読み込んだ node と npm が動く", () => {
+    const dir = tmp();
+    chmodSync(dir, 0o755);
+    writeFileSync(join(dir, "preload.cjs"), preloadScript([{ ...registry(), token: TOKEN }]));
+    writeFileSync(join(dir, ".npmrc"), CONFLICT);
+    const run = (...command: string[]) => execFileSync("docker", ["run", "--rm", "-v", `${dir}:/work:ro`, "-w", "/work", "-e", "NODE_OPTIONS=--require=/work/preload.cjs", "node:10-alpine", ...command], { encoding: "utf8", stdio: "pipe" });
+    assert.equal(run("node", "-p", "process.env['npm_config_@my-org:registry']").trim(), `https://${HOST}/`);
+    assert.equal(run("npm", "config", "get", "@my-org:registry").trim(), `https://${HOST}/`);
+  });
 
   it("レジストリと関係のない setup の失敗には、認証の説明を付けない", async () => {
     const p = sandbox({ over: { setup: ["exit 1"] } });

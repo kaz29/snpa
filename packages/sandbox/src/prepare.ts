@@ -9,7 +9,7 @@ import { readIssueSpec } from "./issue.js";
 import { registryTokens } from "./registries.js";
 import { loadStackForRun } from "./stack.js";
 import { isAlive } from "./status.js";
-import { hostGit, issueTitle, resolveIdent, WorkTree, type Ident } from "./work-tree.js";
+import { hostGit, issueTitle, NOT_ERASED, resolveIdent, WorkTree, type Ident } from "./work-tree.js";
 
 /* run --spec と run --issue の準備（docs/human-cli.md）。人の作業ディレクトリは読むだけで、変更しない。 */
 
@@ -107,7 +107,8 @@ export async function prepareRun(o: SpecRunOptions): Promise<Prepared> {
     if ((await tree.currentBranch()) !== branch) throw fatal("BRANCH_MISMATCH", `専用の clone のブランチが変わっています。${branch} に戻してください: ${workdir}`);
     const leftovers = await tree.stashLeftovers(`snpa: ${runId} の書きかけ`); // 強制終了で残ったもの
     if (leftovers) forgetSetup(outputDir);
-    if (leftovers === "discarded") o.warn?.(`前回の書きかけにレジストリのトークンがあるので、stash に退避せず、コミットされていない変更をすべて捨てました: ${workdir}`);
+    if (leftovers === "discarded" || leftovers === "not-erased") o.warn?.(`前回の書きかけにレジストリのトークンがあるので、stash に退避せず、コミットされていない変更をすべて捨てました: ${workdir}`);
+    if (leftovers === "not-erased") o.warn?.(`${NOT_ERASED}: ${workdir}`);
     const before = await tree.readFile("HEAD", spec.path);
     await tree.pull(branch, o.signal);
     const after = await tree.readFile("HEAD", spec.path);

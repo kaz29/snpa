@@ -21,11 +21,16 @@ export const preloadScript = (tokens: RegistryToken[]) =>
 export const allowedHosts = ({ allowHosts, registries }: Pick<Stack, "allowHosts" | "registries">) =>
   [...new Set([...allowHosts, ...registries.map((r) => r.host)])];
 
+/** これより短い値は、`prod_impl` のような関係のない文字列まで伏せ字や検査の対象にしてしまう。本物のトークンはもっと長い */
+const MIN_TOKEN_LENGTH = 16;
+
 /** 使えない理由。使えれば null。値は含めない */
 export function tokenProblem(env: NodeJS.ProcessEnv, name: string): string | null {
   const value = env[name];
   if (!value) return `環境変数 ${name} がありません（未設定か空）。レジストリのトークンを設定してください`;
-  return /^[\x21-\x7e]+$/.test(value) ? null : `環境変数 ${name} に空白・改行・全角文字が混ざっています`;
+  if (!/^[\x21-\x7e]+$/.test(value)) return `環境変数 ${name} に空白・改行・全角文字が混ざっています`;
+  if (value.length < MIN_TOKEN_LENGTH) return `環境変数 ${name} の値が短すぎます（${MIN_TOKEN_LENGTH} 文字以上が必要）。仮の値ではなく、レジストリのトークンを設定してください`;
+  return null;
 }
 
 /** registries のトークンを読む。以後の出力では伏せる。1 つでも使えなければ、再試行しない失敗にする */

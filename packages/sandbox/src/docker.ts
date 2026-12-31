@@ -1,12 +1,13 @@
 import { spawn } from "node:child_process";
 import { RunFailure } from "./flow.js";
+import { createRedactor, fragmentLength } from "./redact.js";
 
 export interface DockerOptions {
   /** 中断されたら docker コマンドを止める。コンテナの中のプロセスは止まらないので、別にコンテナを消すこと */
   signal?: AbortSignal;
   /** 標準入力に渡す内容 */
   input?: string;
-  /** 出力を 1 行ずつ受け取る */
+  /** 出力を 1 行ずつ受け取る。秘密情報は伏せてある */
   onLine?: (line: string) => void;
   /** これを過ぎたら docker コマンドを止め、timedOut で返す。中のプロセスは止まらない */
   timeoutMs?: number;
@@ -18,7 +19,7 @@ export interface DockerResult {
   code: number;
   timedOut: boolean;
   stdout: string;
-  /** stdout と stderr の末尾。失敗の説明に使う */
+  /** stdout と stderr の末尾。失敗の説明に使う。stdout と違い、秘密情報は伏せてある */
   tail: string;
 }
 
@@ -28,7 +29,7 @@ export const isSupportedDocker = (serverVersion: string) => Number.parseInt(serv
 
 const DEFAULT_TAIL_LINES = 20;
 /** これより長い行は途中で切る。改行の無い大量の出力でメモリを使い切らないため */
-const MAX_LINE = 8_192;
+export const MAX_LINE = 8_192;
 
 /** docker を実行する。0 以外で終わっても例外にしない。 */
 export function docker(args: string[], opts: DockerOptions = {}): Promise<DockerResult> {
@@ -83,16 +84,28 @@ export async function dockerOk(what: string, args: string[], opts: DockerOptions
   return r.stdout;
 }
 
-class LineSplitter {
+/** 出力を行に分け、秘密情報を伏せてから、長い行を切る。先に切ると、切れ目にかかった秘密情報の断片を伏せられない */
+export class LineSplitter {
   private rest = "";
+  private readonly redact = createRedactor();
   constructor(private readonly onLine: (line: string) => void) {}
   push(chunk: string): void {
     const lines = (this.rest + chunk).split("\n");
-    this.rest = lines.pop()!.slice(0, MAX_LINE);
-    for (const l of lines) this.onLine(l.slice(0, MAX_LINE).replace(/\r$/, ""));
+    // 溜めすぎたことが emit で分かるよう、上限より 1 文字多く残す
+    this.rest = lines.pop()!.slice(0, this.limit() + 1);
+    for (const l of lines) this.emit(l.replace(/\r$/, ""));
   }
   end(): void {
-    if (this.rest) this.onLine(this.rest);
+    if (this.rest) this.emit(this.rest);
     this.rest = "";
+  }
+  private limit(): number {
+    return MAX_LINE + fragmentLength();
+  }
+  private emit(line: string): void {
+    const limit = this.limit();
+    // 途中で切ったときだけ、断片が残りうる末尾を捨てる
+    const text = line.length > limit ? this.redact(line.slice(0, limit)).slice(0, -fragmentLength()) : this.redact(line);
+    this.onLine(text.slice(0, MAX_LINE));
   }
 }

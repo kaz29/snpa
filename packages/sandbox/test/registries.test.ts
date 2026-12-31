@@ -4,14 +4,17 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSyn
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, before, describe, it } from "node:test";
+import { z } from "zod";
 import { readStatus } from "@snpa/common";
 import { main } from "../src/cli.js";
+import { askClaude } from "../src/claude.js";
 import { containerFlow } from "../src/container-flow.js";
+import { LineSplitter, MAX_LINE } from "../src/docker.js";
 import { diagnose } from "../src/doctor.js";
 import { RunFailure, type FlowContext } from "../src/flow.js";
 import { ImplLoop, type ImplLoopOptions } from "../src/impl-loop.js";
 import { prepareRun } from "../src/prepare.js";
-import { hideSecrets } from "../src/redact.js";
+import { createRedactor, hideSecrets } from "../src/redact.js";
 import { preloadScript, registryAuthHint } from "../src/registries.js";
 import { executeRun } from "../src/run.js";
 import { loadStack, resolveStack } from "../src/stack.js";
@@ -71,6 +74,20 @@ describe("stack.yaml の registries", () => {
     assert.match(errors, /^registries\.0\.tokenEnv: /m);
     assert.ok(!errors.includes(value));
     for (const tokenEnv of ["npm_config_token", "npm_config_registry_auth_token_for_private"]) {
+      assert.equal(load([registry({ tokenEnv })]).ok, true, tokenEnv);
+    }
+  });
+
+  it("英数字だけのトークンの値を tokenEnv に書くと断り、値を出さない。同じ host で tokenEnv が違うときも同じ", () => {
+    const values = [TOKEN, "0123456789abcdef0123456789abcdef01234567", `my_${TOKEN}`];
+    for (const value of values) {
+      for (const list of [[registry({ tokenEnv: value })], [registry(), registry({ scope: "@other-org", tokenEnv: value })], [registry({ tokenEnv: value }), registry({ scope: "@other-org" })]]) {
+        const errors = errorsOf(list);
+        assert.match(errors, /^registries\.\d\.tokenEnv: /m);
+        assert.ok(!errors.includes(value), errors);
+      }
+    }
+    for (const tokenEnv of ["MY_NPM_TOKEN", "NPM_TOKEN_2", "COMPANY_REGISTRY_READ_ONLY_TOKEN_2027", "myCompanyRegistryToken"]) {
       assert.equal(load([registry({ tokenEnv })]).ok, true, tokenEnv);
     }
   });
@@ -142,6 +159,11 @@ describe("doctor: レジストリのトークン", () => {
     for (const value of [undefined, ""]) assert.ok((await run(value)).some((c) => c.level === "ng"), JSON.stringify(value));
   });
 
+  it("短すぎる値は、変数名を示して NG にする", async () => {
+    assert.ok((await run("x".repeat(15))).some((c) => c.level === "ng" && /短/.test(c.detail)));
+    assert.ok((await run("x".repeat(16))).every((c) => c.level !== "ng"));
+  });
+
   it("設定されていれば OK にし、有効かは確かめていないことを示す", async () => {
     const checks = await run(TOKEN);
     assert.ok(checks.every((c) => c.level !== "ng"), JSON.stringify(checks));
@@ -187,6 +209,17 @@ describe("run の前のトークンの確認", () => {
       assert.equal(s.status().error!.retryable, false);
       assert.equal(s.containers(), 0);
     }
+  });
+
+  it("短すぎる値なら、変数名を示して止める。その値で、記録を伏せ字にしない", async () => {
+    process.env[TOKEN_ENV] = "prod_impl";
+    const s = flowRun();
+    assert.equal(await s.run(), 30);
+    assert.match(s.status().error!.message, new RegExp(`${TOKEN_ENV}.*短`));
+    assert.equal(s.status().error!.retryable, false);
+    assert.equal(s.containers(), 0);
+    hideSecrets(["test"]);
+    assert.equal(createRedactor({})("test_impl"), "test_impl");
   });
 
   it("2 つ目の registries の変数が無くても、その名前を示して止める", async () => {
@@ -238,6 +271,21 @@ describe("トークンを含む書きかけ（run の始め）", () => {
       assertNoTokenCommit(s.workdir);
     });
   }
+
+  it("git に入れた中身を消せなければ、変更は捨てて、残っていることを知らせる", async () => {
+    const s = flowRun();
+    const leak = join(s.workdir, "leak.txt");
+    writeFileSync(leak, TOKEN);
+    // pack に入った中身は、prune では消えない
+    const blob = sh("git", ["hash-object", "-w", leak], s.workdir);
+    spawnSync("git", ["pack-objects", "-q", join(s.workdir, ".git/objects/pack/pack")], { cwd: s.workdir, input: `${blob}\n` });
+    await s.run();
+    assert.equal(s.changes(), "");
+    assert.equal(s.stashes(), "");
+    assert.match(s.events(), /消せませんでした/);
+    sh("git", ["gc", "-q", "--prune=now"], s.workdir);
+    assertNoTokenCommit(s.workdir); // 案内した方法で消える
+  });
 
   /** 書きかけの扱いを終えて、コンテナの用意まで進んだ。Docker が無い場所では、prepareImage の前の docker の呼び出しで止まる */
   const assertReachedContainer = (error: { code: string } | null | undefined) =>
@@ -378,25 +426,78 @@ describe("コマンドの出力を切り詰めるときの伏せ字", () => {
   });
 });
 
+describe("長い出力を切るときの伏せ字", () => {
+  before(() => hideSecrets([TOKEN]));
+  /** chunks を順に渡し、出てきた行を返す */
+  function linesOf(chunks: string[]) {
+    const lines: string[] = [];
+    const splitter = new LineSplitter((l) => lines.push(l));
+    chunks.forEach((c) => splitter.push(c));
+    splitter.end();
+    return lines;
+  }
+  /** どの長さの断片も残っていない */
+  const assertHidden = (text: string) => {
+    for (const part of [TOKEN.slice(0, 5), TOKEN.slice(-5)]) assert.ok(!text.includes(part), `断片が残っています: ${text.slice(-60)}`);
+  };
+
+  it("改行の無い長い行の切れ目にかかったトークンの断片が残らない。行は上限を超えない", () => {
+    for (const margin of [0, 1_000, 1_024, 2_000]) {
+      for (let kept = 1; kept < TOKEN.length; kept += 5) {
+        const long = `${"x".repeat(MAX_LINE + margin - kept)}${TOKEN}${"y".repeat(20_000)}`;
+        for (const chunks of [[long], [`${long}\n`], [long.slice(0, MAX_LINE), long.slice(MAX_LINE)], long.match(/.{1,4096}/g)!]) {
+          const lines = linesOf(chunks);
+          assert.equal(lines.length, 1);
+          assert.ok(lines[0]!.length <= MAX_LINE);
+          assertHidden(lines[0]!);
+        }
+      }
+    }
+  });
+
+  it("伏せて短くなった行でも、溜める上限で切れたトークンの断片が前に出てこない", () => {
+    const [line] = linesOf([TOKEN.repeat(2_000)]);
+    assertHidden(line!);
+  });
+
+  it("チャンクの途中で分かれたトークンも伏せ、ほかの行はそのまま渡す", () => {
+    assert.deepEqual(linesOf(["a\r\nvalue=", TOKEN.slice(0, 9), `${TOKEN.slice(9)}\n\nb`]), ["a", "value=***", "", "b"]);
+    assert.deepEqual(linesOf([`${"z".repeat(MAX_LINE)}\n`]), ["z".repeat(MAX_LINE)]);
+  });
+
+  it("Claude の失敗の文を切るときも、トークンの断片が残らない", async () => {
+    const stdout = JSON.stringify({ is_error: true, result: `${"x".repeat(990)}${TOKEN}` });
+    const sandbox = { execFile: async () => ({ code: 1, timedOut: false, stdout, tail: "" }) } as unknown as Parameters<typeof askClaude>[0];
+    const request = { systemPrompt: "", input: "", output: z.object({}), access: "read", auth: {}, signal: new AbortController().signal, timeoutMs: 10_000, log: () => {} };
+    await assert.rejects(askClaude(sandbox, request as unknown as Parameters<typeof askClaude>[1]), (e: Error) => {
+      assert.match(e.message, /xxx/);
+      assertHidden(e.message);
+      return true;
+    });
+  });
+});
+
 describe("作業用コンテナで読み込む設定（preload）", () => {
   const SCOPE = "@My_Org";
   /** preload を読ませて、.npmrc のある場所で Node.js を起動する */
-  function preloaded(script: string, args: string[], { npmrc = "", scope = "@my-org" } = {}) {
+  function preloaded(script: string, args: string[], { npmrc = "", scope = "@my-org", other = "" } = {}) {
     const dir = mkdtempSync(join(tmpdir(), "preload-"));
     const preload = join(dir, "preload.cjs");
     writeFileSync(preload, preloadScript([{ ...registry({ scope }), token: TOKEN }]));
     writeFileSync(join(dir, ".npmrc"), npmrc);
     mkdirSync(join(dir, "sub"));
+    mkdirSync(join(dir, "other/pkg"), { recursive: true });
+    writeFileSync(join(dir, "other/.npmrc"), other);
     const env = { PATH: process.env.PATH, HOME: dir };
     const r = spawnSync(process.execPath, ["--require", preload, script, ...args], { cwd: join(dir, "sub"), env, encoding: "utf8" });
     assert.equal(r.status, 0, r.stderr);
     return r.stdout;
   }
   /** name という名前のスクリプトとして起動し、引数と環境変数を返す */
-  function inspect(name: string, options?: Parameters<typeof preloaded>[2]) {
+  function inspect(name: string, options?: Parameters<typeof preloaded>[2], args = ["install"]) {
     const script = join(mkdtempSync(join(tmpdir(), "bin-")), name);
     writeFileSync(script, "console.log(JSON.stringify({ args: process.argv.slice(2), env: process.env }));");
-    return JSON.parse(preloaded(script, ["install"], options)) as { args: string[]; env: Record<string, string> };
+    return JSON.parse(preloaded(script, args, options)) as { args: string[]; env: Record<string, string> };
   }
 
   it("上の階層の .npmrc にある、同じ host のパス付きの認証の行も上書きする。ほかの host の行は変えない", () => {
@@ -406,6 +507,34 @@ describe("作業用コンテナで読み込む設定（preload）", () => {
     assert.equal(env[`npm_config_//${HOST}/download/:_authToken`], TOKEN);
     assert.equal(env["npm_config_//other.example.com/path/:_authToken"], undefined);
     assert.ok(env.NODE_AUTH_TOKEN, "上書きする行が参照する変数は、未定義にしない");
+  });
+
+  it("--prefix、-C、--dir で指定した場所と、その上の .npmrc の行も上書きする", () => {
+    const other = `//${HOST}/download/:_authToken=\${OTHER_TOKEN}\n`;
+    const key = `npm_config_//${HOST}/download/:_authToken`;
+    const used: [string, string[]][] = [
+      ["npm-cli.js", ["--prefix", "../other", "ci"]], ["npm-cli.js", ["ci", "--prefix=../other/pkg"]], ["npm-cli.js", ["-C", "../other", "ci"]],
+      ["pnpm.cjs", ["-C", "../other", "install"]], ["pnpm.mjs", ["--dir=../other/pkg", "install"]], ["pnpm.cjs", ["install", "--dir", "../other"]],
+      ["pnpm.js", ["--prefix", "../other", "install"]],
+    ];
+    for (const [name, args] of used) {
+      const r = inspect(name, { other }, args);
+      assert.equal(r.env[key], TOKEN, `${name} ${args.join(" ")}`);
+      assert.ok(r.env.OTHER_TOKEN);
+      assert.deepEqual(r.args, args);
+    }
+    const unused: [string, string[]][] = [["npm-cli.js", ["run", "x", "--", "--prefix", "../other"]], ["npm-cli.js", ["ci", "--prefix"]], ["tool.js", ["-C", "../other"]]];
+    for (const [name, args] of unused) assert.equal(inspect(name, { other }, args).env[key], undefined, `${name} ${args.join(" ")}`);
+  });
+
+  it("pnpm 11 以降が読む形でも、スコープごとの対応とトークンを渡す", () => {
+    const { env } = inspect("pnpm.mjs", { scope: SCOPE });
+    assert.deepEqual(JSON.parse(env.pnpm_config__auth!), { [`https://${HOST}`]: { [SCOPE]: { authToken: TOKEN } } });
+    const script = preloadScript([{ ...registry(), token: TOKEN }, { ...registry({ scope: "@other-org" }), token: TOKEN }]);
+    const file = join(mkdtempSync(join(tmpdir(), "preload-")), "p.cjs");
+    writeFileSync(file, `${script}\nconsole.log(process.env.pnpm_config__auth);`);
+    const out = spawnSync(process.execPath, [file], { encoding: "utf8" }).stdout;
+    assert.deepEqual(Object.keys(JSON.parse(out)[`https://${HOST}`]), ["@my-org", "@other-org"]);
   });
 
   for (const scope of [SCOPE, "@my_org", "@MyOrg"]) {

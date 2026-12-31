@@ -102,6 +102,8 @@ const DIFF_ARGS = ["--no-ext-diff", "--no-textconv", "--no-color", "--no-renames
 /** コミットする内容に、ホストの秘密情報（registries のトークン）があったときの失敗のコード */
 export const TOKEN_IN_COMMIT = "TOKEN_IN_COMMIT";
 
+export const NOT_ERASED = "git の中に残ったトークンを消せませんでした。この clone で git gc --prune=now を実行してください";
+
 /** コミットと stash に入れてはいけない値 */
 export interface Secret {
   tokenEnv: string;
@@ -131,15 +133,15 @@ export class WorkTree {
     return tree;
   }
 
-  /** コミットされていない変更を stash に退避する。退避したら true。秘密情報があれば、退避せずにすべて捨てる */
-  async stashLeftovers(message: string): Promise<boolean | "discarded"> {
+  /** コミットされていない変更を stash に退避する。退避したら true。秘密情報があれば、退避せずにすべて捨てる。git の中から消せなければ not-erased */
+  async stashLeftovers(message: string): Promise<boolean | "discarded" | "not-erased"> {
     this.checkNested();
     if (!(await this.git(["status", "--porcelain", "--untracked-files=normal"]))) return false;
     // --include-untracked は、空のディレクトリも消そうとする。コンテナを消した直後のマウント先は消せないことがあり、退避が途中で止まる
     await this.git(["add", "--all"]);
-    if ((await this.stagedLeaks()).length > 0) {
-      await this.discardAll();
-      return "discarded";
+    const leaks = await this.stagedLeaks();
+    if (leaks.length > 0) {
+      return (await this.discardAll(leaks)) ? "discarded" : "not-erased";
     }
     await this.git(["stash", "push", "--quiet", "-m", message]);
     return true;
@@ -210,8 +212,8 @@ export class WorkTree {
     const message = commitMessage(info);
     const leaks = [...(await this.stagedLeaks()), ...this.textLeaks("コミットメッセージ", `${info.issue.title}\n${info.summary}\n${message}`)];
     if (leaks.length > 0) {
-      await this.discardAll();
-      throw this.leakFailure(leaks, "コミットも push もせずに、変更をすべて捨てました");
+      const erased = await this.discardAll(leaks);
+      throw this.leakFailure(leaks, `コミットも push もせずに、変更をすべて捨てました${erased ? "" : `。ただし、${NOT_ERASED}: ${this.workdir}`}`);
     }
     await this.git(["commit", "--quiet", "--no-verify", "--cleanup=whitespace", "-F", "-"], message);
     return this.head();
@@ -360,7 +362,7 @@ export class WorkTree {
       child.stderr.on("data", (chunk: Buffer) => void (stderr += chunk));
       child.on("error", reject);
       child.on("close", (code) => {
-        if (code === 0) done([...found].map(({ tokenEnv }) => ({ where: path, tokenEnv })));
+        if (code === 0) done([...found].map(({ tokenEnv }) => ({ where: path, tokenEnv, blob: sha })));
         else reject(new GitError(`git cat-file に失敗しました: ${stderr.trim()}`, ""));
       });
     });
@@ -377,14 +379,21 @@ export class WorkTree {
     return new RunFailure(TOKEN_IN_COMMIT, `コミットする内容に、レジストリのトークンがあります。${done}\n${lines.join("\n")}`, false);
   }
 
-  /** コミットされていない変更をすべて消す。無視されるファイルは残る */
-  private async discardAll(): Promise<void> {
+  /**
+   * 秘密情報を含む、コミットされていない変更をすべて消す。無視されるファイルは残る。
+   * 検査のために git に入れた中身も消す。消せなければ false を返し、捨てる処理は失敗させない
+   */
+  private async discardAll(leaks: Leak[]): Promise<boolean> {
     // .gitignore への変更を戻すと、無視されていたファイルが現れることがあるので、2 回まで行う
     for (let i = 0; i < 2; i++) {
       await this.git(["add", "--all"]);
       await this.git(["reset", "--quiet", "--hard", "HEAD"]);
-      if (!(await this.git(["status", "--porcelain", "--untracked-files=normal"]))) return;
+      if (!(await this.git(["status", "--porcelain", "--untracked-files=normal"]))) break;
     }
+    await this.git(["prune", "--expire=now"]).catch(() => {});
+    // prune は、消せないファイルがあっても成功で終わることがある
+    for (const { blob } of leaks) if (blob && (await this.git(["cat-file", "-e", blob]).then(() => true, () => false))) return false;
+    return true;
   }
 
   private async nameStatus([command, ...args]: string[]): Promise<PhaseCommit["files"]> {
@@ -429,6 +438,8 @@ interface Leak {
   /** ファイル名か「コミットメッセージ」 */
   where: string;
   tokenEnv: string;
+  /** 中身に含まれるときの、git に入れた中身の SHA */
+  blob?: string;
 }
 
 const ATTRIBUTES = /(^|\/)\.gitattributes$/;

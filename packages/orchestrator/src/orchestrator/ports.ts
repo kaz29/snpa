@@ -5,6 +5,8 @@ export interface Issue {
   number: number;
   title: string;
   body: string;
+  /** GitHub が作った本文の表示結果。getIssue だけが読む。取れなければ undefined */
+  bodyHtml?: string;
   url: string;
   labels: string[];
   state: "open" | "closed";

@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 export interface FakePull { number: number; html_url: string; head: { ref: string }; state: string; title: string; body: string; draft: boolean; base: string }
 interface FakeReply { status: number; message: string; headers?: Record<string, string> }
 
-export interface FakeIssue { number: number; title: string; body: string | null; state: string; pull_request?: object }
+export interface FakeIssue { number: number; title: string; body: string | null; body_html?: string; state: string; pull_request?: object }
 
 /** issue の取得と、PR の一覧と作成、本文の変更だけを持つ、偽の GitHub API。リポジトリごとに分かれている */
 export async function startFakeGitHub() {
@@ -24,7 +24,10 @@ export async function startFakeGitHub() {
       const failed = failures.get(`GET ${from}/issues`)?.shift();
       if (failed) return send(failed.status, { message: failed.message }, failed.headers);
       const issue = issues.get(`${from}#${n}`);
-      return issue ? send(200, issue) : send(404, { message: "Not Found" });
+      if (!issue) return send(404, { message: "Not Found" });
+      // GitHub は、full の指定があるときだけ body_html を返す
+      const { body_html, ...plain } = issue;
+      return send(200, req.headers.accept === "application/vnd.github.full+json" ? issue : plain);
     }
     if (!repo) return send(404, { message: "Not Found" });
     const method = req.method!;

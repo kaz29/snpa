@@ -67,6 +67,7 @@ export class FakeTracker implements Tracker {
       number: partial.number,
       title: partial.title ?? `issue ${partial.number}`,
       body: partial.body ?? "",
+      bodyHtml: partial.bodyHtml,
       url: `https://example.test/issues/${partial.number}`,
       labels: partial.labels ?? [],
       state: partial.state ?? "open",
@@ -100,7 +101,7 @@ export class FakeTracker implements Tracker {
 
   async listByLabel(label: string) {
     this.maybeFail("listByLabel");
-    return [...this.issues.values()].map((i) => this.stale.get(i.id) ?? i).filter((i) => i.state === "open" && i.labels.includes(label)).map((i) => ({ ...i, labels: [...i.labels] }));
+    return [...this.issues.values()].map((i) => this.stale.get(i.id) ?? i).filter((i) => i.state === "open" && i.labels.includes(label)).map(({ bodyHtml: _, ...i }) => ({ ...i, labels: [...i.labels] })); // 本物の一覧は、表示結果を読まない
   }
   async getIssue(id: string) {
     this.maybeFail("getIssue");
@@ -133,8 +134,8 @@ export class FakeTracker implements Tracker {
   reopen(id: string) {
     Object.assign(this.issues.get(id)!, { state: "open", closedAt: null });
   }
-  humanEdits(id: string, body: string) {
-    this.issues.get(id)!.body = body;
+  humanEdits(id: string, body: string, bodyHtml?: string) {
+    Object.assign(this.issues.get(id)!, { body, bodyHtml });
     this.editTimes.set(id, this.now().toISOString());
   }
   humanLabels(id: string, label: string) {

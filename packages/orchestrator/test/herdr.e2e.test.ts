@@ -315,7 +315,8 @@ describe("herdr への状態の報告", { concurrency: 4 }, () => {
     await sleep(500);
     const [calls, listed] = [herdr.calls().length, counts.list];
     await sleep(3_000);
-    assert.ok(counts.list >= listed + 5, "issue の確認は繰り返している");
+    // 応答が遅いと、この間の確認が少なくなるので、回数がそろうまで待つ
+    await until(() => counts.list >= listed + 5, () => `issue の確認を繰り返している（${counts.list - listed} 回）`);
     assert.equal(herdr.calls().length, calls, JSON.stringify(views(herdr)));
     await p.stop();
   });

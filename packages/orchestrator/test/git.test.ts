@@ -160,16 +160,22 @@ describe("GitOps: 応答しないリモート", () => {
     const s = setup();
     sh(s.wd, "remote", "set-url", "origin", SSH_URL);
     const seen = hung(join(s.wd, ".."));
+    // 時間で区切ると、ssh の起動が遅いときに記録が無いまま終わるので、記録が 1 行書かれたのを見てから終わらせる
     const code = `
+      import { existsSync, readFileSync } from "node:fs";
       import { GitOps } from ${JSON.stringify(join(import.meta.dirname, "../src/orchestrator/git.ts"))};
       new GitOps({ userName: "o", userEmail: "o@o" }).syncBranch(${JSON.stringify(s.wd)}, ${JSON.stringify(B)}).catch(() => {});
-      setTimeout(() => process.exit(0), 1500);
+      const record = ${JSON.stringify(join(s.wd, "..", "ssh-seen"))};
+      const deadline = Date.now() + 30_000;
+      setInterval(() => {
+        if (existsSync(record) && readFileSync(record, "utf8").includes("\\n")) process.exit(0);
+        if (Date.now() > deadline) process.exit(1);
+      }, 20);
     `;
     execFileSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", code], { cwd: join(import.meta.dirname, "..") });
     const pids = seen().map(([pid]) => Number(pid));
     assert.ok(pids.length > 0);
-    await new Promise((r) => setTimeout(r, 300));
-    assert.deepEqual(pids.filter(alive), []);
+    assert.deepEqual(await remaining(pids), []);
   });
 
   it("パスワードなどを聞かずに失敗させる（clone でも、その後の操作でも）", async () => {

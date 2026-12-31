@@ -138,6 +138,7 @@ flowchart LR
 - 一緒に動かすプロジェクトの `auth` に書かれた名前の変数は取り除き、値は `GITHUB_TOKEN`、`CLAUDE_CODE_OAUTH_TOKEN`、`ANTHROPIC_API_KEY` の名前で渡す
 - `githubTokenEnv` を指定したプロジェクトには、`GH_TOKEN`、`GH_ENTERPRISE_TOKEN`、`GITHUB_ENTERPRISE_TOKEN` を渡さない
 - Claude の項目を指定したプロジェクトには、`ANTHROPIC_AUTH_TOKEN` と、`CLAUDE_CODE_USE_` に `BEDROCK`、`VERTEX`、`FOUNDRY`、`ANTHROPIC_AWS`、`ANTHROPIC_GOOGLE_CLOUD`、`MANTLE` を続けた名前の変数を渡さない。ホストで動く `claude`（proposer）が、指定した認証情報より優先するため
+- 取り除いた認証情報と同じ値（8 文字以上）の変数は、別の名前でも渡さない。名前を起動時のログと `--check` の注意に出す。そのプロジェクトに渡す認証情報と同じ値のものは残し、`registries` や `composerAuth` で使っていれば sandbox が止める
 - 1 件の `snpa start` は、ほかのプロジェクトの設定を読まない。同じシェルにある別のプロジェクト用の変数は取り除けず、子プロセスから見える
 - git の credential helper が `gh` だと、git の認証にも `GITHUB_TOKEN` が使われる。ただし GHES では `GITHUB_TOKEN` が git の認証に使われないことがある。その場合は、ホスト側で git の認証を設定しておく
 - `--check` で `doctor` が通らないときは、`doctor` の出力（子プロセス内の名前で表示する）に、どの変数の値を渡したかを書き添える

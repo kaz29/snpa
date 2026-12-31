@@ -1,3 +1,4 @@
+import { sameValueProblem } from "./auth.js";
 import { RunFailure } from "./flow.js";
 import { hideSecrets } from "./redact.js";
 import type { Stack } from "./stack.js";
@@ -36,6 +37,8 @@ export function composerProblems(env: NodeJS.ProcessEnv, a: ComposerAuth): strin
   return composerEnvNames(a).flatMap((name) => {
     const value = env[name];
     if (!value) return [`環境変数 ${name} がありません（未設定か空）。Composer の認証情報を設定してください`];
+    const same = sameValueProblem(env, name);
+    if (same) return [same];
     // ユーザー名は、ありふれた短い値でもよい。passwordEnv と同じ変数なら、password として調べる
     if (name !== secretEnv(a)) return [];
     // password は、空白や非 ASCII の文字を含みうる

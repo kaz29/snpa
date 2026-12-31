@@ -4,7 +4,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse, stringify } from "yaml";
 import { z } from "zod";
-import { AUTH_ENV } from "./auth.js";
+import { AUTH_ENV, HOST_CREDENTIAL_ENV } from "./auth.js";
 import { EGRESS_ALIAS, egressEnv } from "./egress.js";
 import { RunFailure } from "./flow.js";
 import { SERVICE_LIMITS, WORK_LIMITS, type Limits } from "./limits.js";
@@ -37,8 +37,6 @@ const Host = Text.toLowerCase().refine(
   "`registry.npmjs.org` のようなホスト名だけを書いてください（URL、ポート、IP アドレス、`*` は不可）",
 );
 
-/** ほかの認証情報は、作業用コンテナに渡さない（D25） */
-const NOT_PACKAGE_CREDENTIAL = [...AUTH_ENV, "ANTHROPIC_AUTH_TOKEN", "GITHUB_TOKEN", "GH_TOKEN"];
 /** 書き間違えたトークンの値に見える名前。英字と数字の混ざった長い部分は、変数名にはまず無い */
 const looksLikeToken = (name: string) =>
   /^(gh[pousr]_|github_pat_|npm_[A-Za-z0-9]{36}$)/.test(name) || name.split("_").some((part) => part.length >= 16 && /\d/.test(part) && /[A-Za-z]/.test(part));
@@ -48,7 +46,7 @@ const credentialEnv = (forbidden: string) =>
     .string()
     .regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "認証情報を入れた環境変数の名前だけを書いてください")
     .refine((k) => !looksLikeToken(k), "認証情報の値ではなく、環境変数の名前を書いてください")
-    .refine((k) => !NOT_PACKAGE_CREDENTIAL.includes(k), forbidden);
+    .refine((k) => !HOST_CREDENTIAL_ENV.includes(k), forbidden);
 
 /** 認証が要る npm レジストリ（docs/registries.md） */
 const Registry = z.strictObject({

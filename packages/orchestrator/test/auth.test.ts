@@ -80,4 +80,16 @@ describe("子プロセスに渡す環境変数", () => {
       assert.deepEqual(projectEnv(undefined, [name], { GITHUB_TOKEN: "common", [name]: "other" }), { GITHUB_TOKEN: "common" });
     }
   });
+  it("取り除いた認証情報と同じ値の、別の名前の変数も渡さない", () => {
+    const base = { GITHUB_TOKEN: "common-token", GH_TOKEN: "common-gh-token", MINE: "own-token", OTHER: "other-token", PATH: "/bin" };
+    const aliases = { A: "common-token", B: "common-gh-token\n", C: "other-token" };
+    assert.deepEqual(projectEnv({ githubTokenEnv: "MINE" }, ["MINE", "OTHER"], { ...base, ...aliases }), { GITHUB_TOKEN: "own-token", PATH: "/bin" });
+    // 共通の値は使うので、その別名は残る。sandbox が、GITHUB_TOKEN と同じだと示して止める
+    assert.deepEqual(projectEnv(undefined, ["MINE", "OTHER"], { ...base, ...aliases }), { GITHUB_TOKEN: "common-token", GH_TOKEN: "common-gh-token", A: "common-token", B: "common-gh-token\n", PATH: "/bin" });
+  });
+
+  it("自分の認証情報と同じ値の変数と、短い値の変数は残す", () => {
+    const env = projectEnv({ githubTokenEnv: "MINE" }, ["MINE"], { GITHUB_TOKEN: "own-token", MINE: "own-token", GH_TOKEN: "1", ALIAS: "own-token", SHLVL: "1" });
+    assert.deepEqual(env, { GITHUB_TOKEN: "own-token", ALIAS: "own-token", SHLVL: "1" });
+  });
 });

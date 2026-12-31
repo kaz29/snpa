@@ -32,7 +32,7 @@ composerAuth:
 | `http-basic` | `host`、`usernameEnv`、`passwordEnv` | `{"http-basic": {"<host>": {"username": "…", "password": "…"}}}` |
 | `bearer` | `host`、`tokenEnv` | `{"bearer": {"<host>": "…"}}` |
 
-- 書くのはホストの環境変数の**名前**だけ。Claude と GitHub の認証の変数（`GITHUB_TOKEN`、`GH_TOKEN` など）は指定できない
+- 書くのはホストの環境変数の**名前**だけ。Claude と GitHub の認証の変数（`GITHUB_TOKEN`、`GH_TOKEN`、`COPILOT_GITHUB_TOKEN` など）は指定できない。別の名前でも、値がそれらと同じなら `COMPOSER_AUTH_MISSING` で止まる（`usernameEnv` も調べる）
 - `host` の制限は `allowHosts` と同じ。大文字と小文字は区別しない
 - 次は読み込み時にエラーになる: `type: github` が 2 つ以上、同じ `host` が 2 つ以上、`http-basic` か `bearer` の `host` が `github.com` かそのサブドメイン、`env` の `COMPOSER_AUTH`
 - `extends` では、`composerAuth` は項目ごと置き換わる

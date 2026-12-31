@@ -63,7 +63,7 @@ describe("stack.yaml の registries", () => {
   });
 
   it("Claude と GitHub の認証情報は、レジストリのトークンとして渡せない", () => {
-    for (const tokenEnv of ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "GITHUB_TOKEN"]) {
+    for (const tokenEnv of ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "GITHUB_TOKEN", "GH_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "COPILOT_GITHUB_TOKEN"]) {
       assert.match(errorsOf([registry({ tokenEnv })]), /^registries\.0\.tokenEnv: /m, tokenEnv);
     }
   });
@@ -145,10 +145,10 @@ describe("stack.yaml の registries", () => {
 });
 
 describe("doctor: レジストリのトークン", () => {
-  const run = async (value: string | undefined) => {
+  const run = async (value: string | undefined, more: Record<string, string> = {}) => {
     const checks = await diagnose({
       stacksDir: stacks({ ...MINIMAL, registries: [registry()] }), stack: "a",
-      env: { PATH: process.env.PATH, CLAUDE_CODE_OAUTH_TOKEN: "dummy-token-for-test", [TOKEN_ENV]: value },
+      env: { PATH: process.env.PATH, CLAUDE_CODE_OAUTH_TOKEN: "dummy-token-for-test", [TOKEN_ENV]: value, ...more },
       fetch: (async () => assert.fail("レジストリには問い合わせない")) as typeof fetch,
     });
     assert.ok(!JSON.stringify(checks).includes(TOKEN));
@@ -162,6 +162,16 @@ describe("doctor: レジストリのトークン", () => {
   it("短すぎる値は、変数名を示して NG にする", async () => {
     assert.ok((await run("x".repeat(15))).some((c) => c.level === "ng" && /短/.test(c.detail)));
     assert.ok((await run("x".repeat(16))).every((c) => c.level !== "ng"));
+  });
+
+  it("Claude や GitHub の認証情報と同じ値なら、両方の変数名を示して NG にする。値は出さない", async () => {
+    for (const name of ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "GITHUB_TOKEN", "GH_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "COPILOT_GITHUB_TOKEN"]) {
+      for (const value of [TOKEN, `${TOKEN}\n`]) {
+        const checks = await run(TOKEN, { [name]: value });
+        assert.ok(checks.some((c) => c.level === "ng" && c.detail.includes(name)), `${name}: ${JSON.stringify(checks)}`);
+      }
+    }
+    assert.ok((await run(TOKEN, { GITHUB_TOKEN: `${TOKEN}x`, GH_TOKEN: "" })).every((c) => c.level !== "ng"));
   });
 
   it("設定されていれば OK にし、有効かは確かめていないことを示す", async () => {
@@ -220,6 +230,18 @@ describe("run の前のトークンの確認", () => {
     assert.equal(s.containers(), 0);
     hideSecrets(["test"]);
     assert.equal(createRedactor({})("test_impl"), "test_impl");
+  });
+
+  it("GITHUB_TOKEN と同じ値なら、両方の変数名を示し、コンテナを用意せずに止める。値は出さない", async () => {
+    const value = process.env.GITHUB_TOKEN!;
+    process.env[TOKEN_ENV] = value;
+    const s = flowRun();
+    assert.equal(await s.run(), 30);
+    const { message, retryable } = s.status().error!;
+    for (const name of [TOKEN_ENV, "GITHUB_TOKEN"]) assert.ok(message.includes(name), message);
+    assert.equal(retryable, false);
+    assert.equal(s.containers(), 0);
+    assert.ok(!(JSON.stringify(s.status()) + s.events()).includes(value), "値を出さない");
   });
 
   it("2 つ目の registries の変数が無くても、その名前を示して止める", async () => {

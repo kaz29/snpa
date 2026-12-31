@@ -77,7 +77,7 @@ describe("stack.yaml の composerAuth", () => {
   });
 
   it("Claude と GitHub の認証情報の環境変数は使えない（GH_TOKEN も）", () => {
-    for (const name of ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "GITHUB_TOKEN", "GH_TOKEN"]) {
+    for (const name of ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "GITHUB_TOKEN", "GH_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "COPILOT_GITHUB_TOKEN"]) {
       for (const [key, entry] of [["tokenEnv", github({ tokenEnv: name })], ["tokenEnv", bearer({ tokenEnv: name })], ["passwordEnv", basic({ passwordEnv: name })], ["usernameEnv", basic({ usernameEnv: name })]] as const) {
         assert.match(errorsOf(load([entry])), new RegExp(`^composerAuth\\.0\\.${key}: `, "m"), `${key}: ${name}`);
       }
@@ -188,6 +188,15 @@ describe("doctor: Composer の認証情報", () => {
     it(`${what}は使える`, async () => assert.ok((await run({ [name]: value })).every((c) => c.level !== "ng")));
   }
 
+  it("Claude や GitHub の認証情報と同じ値なら、ユーザー名でも、両方の変数名を示して NG にする", async () => {
+    for (const [name, value] of Object.entries(VALUES)) {
+      for (const [other, same] of [["GITHUB_TOKEN", value], ["COPILOT_GITHUB_TOKEN", `${value}\n`]] as const) {
+        const checks = await run({ [other]: same });
+        assert.ok(checks.some((c) => c.level === "ng" && c.detail.includes(name) && c.detail.includes(other)), `${name}: ${JSON.stringify(checks)}`);
+      }
+    }
+  });
+
   it("ユーザー名と password が同じ環境変数でも、短い値なら NG にする", async () => {
     const checks = await run({ [ENV.password]: "app" }, [basic({ usernameEnv: ENV.password })]);
     assert.ok(checks.some((c) => c.level === "ng" && c.detail.includes(ENV.password)), JSON.stringify(checks));
@@ -245,6 +254,19 @@ describe("run の前の Composer の認証情報の確認", () => {
       if (value) assert.ok(!(JSON.stringify(s.status()) + s.events()).includes(value), "値を出さない");
     });
   }
+
+  it("Claude の認証情報と同じ値なら、両方の変数名を示し、コンテナを用意せずに止める。値は出さない", async () => {
+    setValues();
+    const value = process.env.CLAUDE_CODE_OAUTH_TOKEN!;
+    process.env[ENV.password] = `${value}\n`;
+    const s = flowRun();
+    assert.equal(await s.run(), 30);
+    const { message, retryable } = s.status().error!;
+    for (const name of [ENV.password, "CLAUDE_CODE_OAUTH_TOKEN"]) assert.ok(message.includes(name), message);
+    assert.equal(retryable, false);
+    assert.equal(s.containers(), 0);
+    assert.ok(!(JSON.stringify(s.status()) + s.events()).includes(value), "値を出さない");
+  });
 
   it("password と token は、値そのものと、JSON でエスケープした値を伏せる。ユーザー名は伏せない", async () => {
     setValues();

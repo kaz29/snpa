@@ -151,6 +151,20 @@ describe("プロジェクトごとの認証情報: 常駐", { concurrency: 3 }, 
     noSecrets(p.output(), dir);
   });
 
+  it("取り除いた認証情報と同じ値の変数は渡さず、起動時に変数名を示す。値は出さない", T, async () => {
+    const gh = await fakeGitHub();
+    const dir = projectsRoot();
+    const rec = recorder();
+    const s = add(dir, gh, "order-api");
+    addIssue(s, 1, "[ok]");
+    const p = snpaStart(all(dir), { env: { ...rec.env, ...ORDER_ONLY, MY_NPM_ALIAS: HOST.GITHUB_TOKEN } });
+    await p.wait(() => labeled(s, 1, "ai:review"), "review");
+    await p.stop();
+    checkChildren(rec, ["run", "git"], ["order-api"]);
+    assert.match(p.output(), /MY_NPM_ALIAS/);
+    noSecrets(p.output(), dir);
+  });
+
   it("全プロジェクトが githubTokenEnv を書いていれば、共通の GITHUB_TOKEN は無くてもよい", T, async () => {
     const gh = await fakeGitHub();
     const dir = projectsRoot();
@@ -356,6 +370,14 @@ describe("プロジェクトごとの認証情報: --check", { concurrency: 3 },
     assert.equal(code, 0, out);
     checkGitHub(gh, NAMES);
     checkChildren(rec, ["doctor", "proposer", "git"], NAMES);
+  });
+
+  it("取り除いた認証情報と同じ値の変数は、名前を示して注意にする。関係のないプロジェクトには出さない", T, async () => {
+    const { run } = await check({ MY_NPM_ALIAS: HOST.GITHUB_TOKEN }, [["order-api"], ["user-api"]]);
+    const { code, out } = await run();
+    assert.equal(code, 0, out);
+    assert.match(section(out, "order-api"), /^注意 .*MY_NPM_ALIAS/m);
+    assert.doesNotMatch(section(out, "user-api"), /MY_NPM_ALIAS/);
   });
 
   it("1 件の --check でも、そのプロジェクトの認証情報で点検する", T, async () => {

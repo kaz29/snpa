@@ -6,6 +6,7 @@
 - 子プロセスには、プロジェクトの値をいつもの名前で渡し、`auth` に書かれた名前の変数は取り除く。契約と sandbox は変えない
 - `githubTokenEnv` を指定したプロジェクトには、`GH_TOKEN`、`GH_ENTERPRISE_TOKEN`、`GITHUB_ENTERPRISE_TOKEN` も渡さない
 - Claude の項目を指定したプロジェクトには、`ANTHROPIC_AUTH_TOKEN` と、提供元を切り替える `CLAUDE_CODE_USE_BEDROCK` などの変数も渡さない
+- 取り除いた認証情報と同じ値の変数は、別の名前でも渡さず、起動時と `--check` で名前を示す。sandbox は、受け取った認証情報としか値を比べられないため
 - rate limit の待ちは、同じトークンのプロジェクトの間だけで共有する。D206 の「トークンは全体で 1 つ」を改める
 
 ## 理由

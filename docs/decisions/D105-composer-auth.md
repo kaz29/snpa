@@ -37,7 +37,7 @@ composerAuth:
 - 次は読み込み時にエラーになる: `type: github` が 2 つ以上、同じ `host` が 2 つ以上、`http-basic` か `bearer` の `host` が `github.com` かそのサブドメイン、`env` の `COMPOSER_AUTH`
 - `extends` では、`composerAuth` は項目ごと置き換わる
 - プロジェクトごとには分けない。分けるなら、別の環境変数を書いたスタックを作る
-- 環境変数が未設定か空、`tokenEnv` か `passwordEnv` の値が 8 文字未満、`type: github` の値が `github_pat_` で始まらないときは、コンテナを用意する前に `COMPOSER_AUTH_MISSING` で止まる（再試行しない）。`snpa doctor` も同じことを確かめる。GitHub やリポジトリには問い合わせないので、有効かと権限は分からない
+- 環境変数が未設定か空、`tokenEnv` か `passwordEnv` の値が 8 文字未満、`tokenEnv` の値に空白・改行・非 ASCII の文字がある、`type: github` の値が `github_pat_` で始まらないときは、コンテナを用意する前に `COMPOSER_AUTH_MISSING` で止まる（再試行しない）。`snpa doctor` も同じことを確かめる。GitHub やリポジトリには問い合わせないので、有効かと権限は分からない
 
 ### GitHub のトークン
 - 専用の fine-grained PAT を作り、対象を必要なリポジトリに絞り、権限は **Contents の Read-only だけ**にする。余分な権限が付いているかは、snpa からは確かめられない
@@ -71,7 +71,7 @@ flowchart LR
 
 ## 認証情報を外に出さない
 - 秘密として扱うのは、`tokenEnv` と `passwordEnv` の値。`usernameEnv` の値は、`token` などのありふれた文字列のことがあるので、対象にしない
-- 値そのものと、JSON の文字列としてエスケープした値の両方を、伏せ字と、コミット前の検査の対象にする。値の末尾に空白や改行が混ざっていたら、それを除いた形（8 文字以上の場合）も対象にする。`composer config` で `auth.json` に書かれた場合も、ここで止まる（`TOKEN_IN_COMMIT`）。書きかけは、どの経路でも stash に退避せず、すべて捨てる
+- 値そのものと、JSON の文字列としてエスケープした値（非 ASCII の文字を `\uXXXX` にした形を含む）の両方を、伏せ字と、コミット前の検査の対象にする。`passwordEnv` の値の末尾に空白や改行が混ざっていたら、それを除いた形（8 文字以上の場合）も対象にする。`composer config` で `auth.json` に書かれた場合も、ここで止まる（`TOKEN_IN_COMMIT`）。書きかけは、どの経路でも stash に退避せず、すべて捨てる
 
 ## 理由
 - Claude も実装中に依存を足すので、`setup` の間だけ渡す方法では足りない

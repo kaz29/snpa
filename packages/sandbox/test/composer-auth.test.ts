@@ -151,18 +151,23 @@ const UNUSABLE: [string, string, string | undefined][] = [
   ["7 文字の password", ENV.password, "q7Zk2mW"],
   ["classic PAT", ENV.github, "ghp_0123456789abcdefghij0123456789abcdef"],
   ["github_pat_ で始まらない値", ENV.github, "q7Zk2mWq7Zk2mWq7Zk2mW"],
+  ["末尾に CR が付いた GitHub の token", ENV.github, "github_pat_crTest0123456789abcdef\r"],
+  ["末尾に LF が付いた bearer の token", ENV.bearer, "lfBearer0123456789\n"],
+  ["途中に空白がある bearer の token", ENV.bearer, "spBearer 0123456789"],
+  ["全角文字を含む bearer の token", ENV.bearer, "zenBearer０１２３456789"],
 ];
 /** 使える値の境界 */
 const USABLE: [string, string, string][] = [
   ["8 文字の bearer の token", ENV.bearer, "q7Zk2mWx"],
   ["8 文字の password", ENV.password, "q7Zk2mWx"],
   ["短いユーザー名", ENV.user, "me"],
+  ["空白と非 ASCII の文字を含む password", ENV.password, "pä ss wörd"],
 ];
 
 describe("doctor: Composer の認証情報", () => {
-  const run = async (over: Record<string, string | undefined> = {}) => {
+  const run = async (over: Record<string, string | undefined> = {}, auth: unknown[] = composerAuth()) => {
     const checks = await diagnose({
-      stacksDir: stacks({ ...MINIMAL, composerAuth: composerAuth() }), stack: "a",
+      stacksDir: stacks({ ...MINIMAL, composerAuth: auth }), stack: "a",
       env: { PATH: process.env.PATH, CLAUDE_CODE_OAUTH_TOKEN: "dummy-token-for-test", GITHUB_TOKEN: "dummy-github-token-for-test", ...VALUES, ...over },
       fetch: (async () => assert.fail("GitHub やリポジトリには問い合わせない")) as typeof fetch,
     });
@@ -182,6 +187,11 @@ describe("doctor: Composer の認証情報", () => {
   for (const [what, name, value] of USABLE) {
     it(`${what}は使える`, async () => assert.ok((await run({ [name]: value })).every((c) => c.level !== "ng")));
   }
+
+  it("ユーザー名と password が同じ環境変数でも、短い値なら NG にする", async () => {
+    const checks = await run({ [ENV.password]: "app" }, [basic({ usernameEnv: ENV.password })]);
+    assert.ok(checks.some((c) => c.level === "ng" && c.detail.includes(ENV.password)), JSON.stringify(checks));
+  });
 
   it("問題が無ければ OK にし、有効かと権限は確かめていないことを示す", async () => {
     const checks = await run();
@@ -243,6 +253,15 @@ describe("run の前の Composer の認証情報の確認", () => {
     for (const value of [GITHUB_PAT, PASSWORD, escaped(PASSWORD), BEARER]) assert.ok(!redact(`[${value}]`).includes(value), value);
     assert.ok(!redact(JSON.stringify({ password: PASSWORD })).includes("pw7Marker"));
     assert.equal(redact(`user=${USER}`), `user=${USER}`);
+  });
+
+  it("ユーザー名と password が同じ環境変数でも、短い値なら止める", async () => {
+    setValues();
+    process.env[ENV.password] = "app";
+    const s = flowRun([basic({ usernameEnv: ENV.password })]);
+    assert.equal(await s.run(), 30, JSON.stringify(s.status().error));
+    assert.ok(s.status().error!.message.includes(ENV.password), s.status().error!.message);
+    assert.equal(s.containers(), 0);
   });
 
   it("composerAuth の無いスタックは、Composer の環境変数が無くても、コンテナの用意に進む", async () => {
@@ -311,15 +330,34 @@ describe("非 ASCII の文字を含む値（大きなファイルを分けて読
   it("何度かに分けて読まれる長い password も見つける", () => assertDiscarded("あ".repeat(40_000), 64 * 1024, 10));
 });
 
-describe("末尾に空白や改行が混ざった値（CRLF の .env を読み込んだ場合など）", () => {
+describe("非 ASCII の文字を \\uXXXX にエスケープした password（PHP の json_encode など）", () => {
+  after(unsetValues);
+
+  const password = "pässw/örd😀Esc";
+  // 順に、json_encode の既定、JSON_UNESCAPED_SLASHES を付けた場合
+  for (const written of ["p\\u00e4ssw\\/\\u00f6rd\\ud83d\\ude00Esc", "p\\u00e4ssw/\\u00f6rd\\ud83d\\ude00Esc"]) {
+    it(`${written} を伏せ、含む書きかけは stash に退避せず捨てる`, async () => {
+      setValues();
+      process.env[ENV.password] = password;
+      assert.equal(JSON.parse(`"${written}"`), password);
+      const s = flowRun();
+      writeFileSync(join(s.workdir, "auth.json"), `{"password":"${written}"}`);
+      await s.run();
+      assert.ok(!createRedactor({})(`[${written}]`).includes(written));
+      assert.equal(s.stashes(), "");
+      assert.equal(s.changes(), "");
+      assertNoTokenCommit(s.workdir, written);
+    });
+  }
+});
+
+describe("末尾に空白や改行が混ざった password（CRLF の .env を読み込んだ場合など）", () => {
   after(unsetValues);
 
   // 伏せる値はプロセスの中に残るので、ほかのテストと違う値を使う
   const cases: [string, string, string, string][] = [
-    ["github の token の末尾の LF", ENV.github, "github_pat_trimTest0123456789abcdef", "\n"],
     ["password の末尾の CRLF", ENV.password, 'tr1mPass"w\\d/Zz', "\r\n"],
-    ["bearer の token の末尾の CR", ENV.bearer, "trimBearer0123456789", "\r"],
-    ["bearer の token の末尾の空白とタブ", ENV.bearer, "trimSpaced0123456789", " \t "],
+    ["password の末尾の空白とタブ", ENV.password, "trimSpaced0123456789", " \t "],
     ["ちょうど 8 文字の password の末尾の改行", ENV.password, "Tr8mEdge", "\n"],
   ];
   for (const [what, name, core, tail] of cases) {
@@ -349,7 +387,7 @@ describe("末尾に空白や改行が混ざった値（CRLF の .env を読み�
 
   it("除くと 8 文字より短くなる値は、除いた形を対象にしない", async () => {
     setValues();
-    process.env[ENV.bearer] = "Sh0rtie\r\n";
+    process.env[ENV.password] = "Sh0rtie\r\n";
     const s = flowRun();
     writeFileSync(join(s.workdir, "other.txt"), "[Sh0rtie]");
     await s.run();

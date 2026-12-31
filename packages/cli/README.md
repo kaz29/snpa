@@ -146,6 +146,7 @@ defaultStack: "node-pnpm"
 - 既定のブランチは、`git ls-remote` でリモートに問い合わせる。問い合わせられなければ作らない
 - `origin` が github.com でないとき（GitHub Enterprise Server や SSH の別名）と、`origin` の URL に認証情報があるときは作らない。GitHub Enterprise Server では、設定を手で作り、`repo.apiBase` に `https://<host>/api/v3` を書く
 - `.snpa/.gitignore` に `*` を書くので、設定はコミットされない。リポジトリの `.gitignore` は変えない
+- 設定に知らない項目（書き間違いなど）があると、エラーになり起動しない。項目の場所（例: `repo.baseBrnach`）と、そこに書ける項目の一覧が出る
 - `-f <path>`（`--file`）で作る場所を変えられる。`snpa start -f <path>`（または `snpa start <path>`）で読む。JSON で書いた設定も読める
 - `-f` が無いと、リポジトリの直下の `.snpa/config.yaml` を読む。設定のコマンドはこのマシンで実行されるので、このファイルが Git に追跡されていたら読まない
 - `.snpa` 自体か `.snpa/runs` が Git に追跡されていたら、`snpa init` は作らない（`-f` があっても同じ）。`.snpa/config.yaml` が追跡されているときも、`-f` で別の場所を指定しなければ作らない

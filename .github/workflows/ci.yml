@@ -16,7 +16,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # CPU を取り合わないよう、時間のかかるパッケージは別の job にする（docs/contract-test.md）。
+  # 1 台で流す量が待ち時間を決めるので、時間のかかるパッケージは、ファイルを 2 台に振り分ける（docs/contract-test.md）。
+  # --test-shard はファイルの一覧より前に要るので、package.json の test と同じものを直接書く。
   # 「その他」は除外で書き、パッケージを足したときに漏れないようにする
   test:
     name: テスト（${{ matrix.target.name }}）
@@ -25,8 +26,10 @@ jobs:
       fail-fast: false
       matrix:
         target:
-          - { name: sandbox, script: "pnpm --filter @snpa/sandbox test" }
-          - { name: orchestrator, script: "pnpm --filter @snpa/orchestrator test" }
+          - { name: sandbox 1/2, script: "pnpm --filter @snpa/sandbox exec node --import tsx --test --test-shard=1/2 'test/*.test.ts'" }
+          - { name: sandbox 2/2, script: "pnpm --filter @snpa/sandbox exec node --import tsx --test --test-shard=2/2 'test/*.test.ts'" }
+          - { name: orchestrator 1/2, script: "pnpm --filter @snpa/orchestrator exec node --import tsx --test --test-shard=1/2 'test/*.test.ts'" }
+          - { name: orchestrator 2/2, script: "pnpm --filter @snpa/orchestrator exec node --import tsx --test --test-shard=2/2 'test/*.test.ts'" }
           - { name: typecheck・その他, script: "pnpm typecheck && pnpm -r --no-bail --filter '!@snpa/sandbox' --filter '!@snpa/orchestrator' test" }
     timeout-minutes: 10
     steps:

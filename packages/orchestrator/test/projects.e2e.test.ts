@@ -222,7 +222,9 @@ describe("1 つのプロジェクトの失敗", { concurrency: 3 }, () => {
       return { status: 429, headers: { "retry-after": "60" } };
     };
     await p.wait(() => limited, "429");
-    await sleep(700); // 送り済みの要求を待つ
+    // 要求はプロジェクトごとに 1 件ずつ送るので、両方が送るのをやめたと言えば、送り済みの要求はすべて届いている
+    const refused = (name: string) => p.logs().some((l) => l.project === name && String(l.error).includes("要求を送りません"));
+    await p.wait(() => refused("order-api") && refused("user-api"), "両方のプロジェクトが要求を送らなくなる");
     const shared = gh.requests.length;
     await sleep(1_500);
     assert.equal(gh.requests.length, shared, "どのプロジェクトからも送らない");

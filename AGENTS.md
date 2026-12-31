@@ -75,6 +75,7 @@ CI で落ちたら、落ちたテストだけを手元で流して原因を調�
 - テストで本物の Claude の API と GitHub を呼ばない。偽の sandbox は `packages/orchestrator/scripts/fake-sandbox.ts`、偽の GitHub は `packages/sandbox/test/fake-github.ts` と `packages/orchestrator/test/fakes.ts`
 - テストの題名は、日本語で、外から見える動作を書く
 - 不安定なテストは、流し直して済ませず、原因を調べる。時間を延ばすだけの直し方は避ける
+- 起きることを待つときは、固定の時間ではなく条件で待つ
 - Docker が無いと、Docker を使うテストは省かれる。`CI` が設定されていれば、省かずに失敗する。snpa のコンテナの中のように Docker を使えない場所では、`SNPA_TEST_NO_DOCKER=1` で省く。GitHub の CI では設定しない
 
 ## 文書

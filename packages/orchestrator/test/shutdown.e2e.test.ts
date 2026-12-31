@@ -8,7 +8,7 @@ import { dirname, join, resolve } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { Config } from "../src/orchestrator/config.js";
-import { ProcessRunner, commandLineOf } from "../src/orchestrator/runner.js";
+import { ProcessRunner } from "../src/orchestrator/runner.js";
 import { T, body, dirOf, settle, setup, sleep, stateOf, type Setup } from "./helpers.js";
 
 /** 起動するもの。SNPA_CLI に snpa の入口の絶対パスを指定すると、`snpa start` で動かす */
@@ -20,7 +20,6 @@ const until = async (cond: () => boolean, what: string, ms = 30_000) => {
     await sleep(30);
   }
 };
-const alive = (pid: number) => commandLineOf(pid) !== null;
 const lifecycle = (s: Setup, n: number) => {
   const p = join(dirOf(s, n), "out", "lifecycle.log");
   return existsSync(p) ? readFileSync(p, "utf8").trim().split("\n") : [];
@@ -130,26 +129,47 @@ describe("オーケストレーターの終了と再起動", { concurrency: true
     const runner = new ProcessRunner({ cli: ["x"], git: { userName: "o", userEmail: "o@o" }, stallTimeoutMs: 1, killGraceMs: 300, monitorIntervalMs: 1 });
     assert.equal(runner.stopOrphan(out), false, "記録が無い");
 
-    const hold = (...args: string[]) => {
-      const c = spawn(process.execPath, ["-e", "process.on('SIGTERM',()=>{});setInterval(()=>{},1000);console.log(1)", ...args], { stdio: ["ignore", "pipe", "ignore"] });
+    /** SIGTERM では終わらず、標準入力をそのまま返すプロセス */
+    const hold = async (...args: string[]) => {
+      const c = spawn(process.execPath, ["-e", "process.on('SIGTERM',()=>{});process.stdin.pipe(process.stdout);setInterval(()=>{},1000);console.log(1)", ...args], { stdio: ["pipe", "pipe", "ignore"] });
       children.push(c);
-      return new Promise<number>((r) => c.stdout!.once("data", () => r(c.pid!)));
+      c.stdin!.on("error", () => {}); // 終わった後に書いた場合
+      const exited = new Promise<NodeJS.Signals | null>((r) => c.on("exit", (_, signal) => r(signal)));
+      await new Promise((r) => c.stdout!.once("data", r));
+      /** 呼んだ後に書いたものが返るか。SIGKILL を送られていれば、片付く前でも返せない */
+      const answers = () => {
+        const reply = new Promise<boolean>((r) => c.stdout!.once("data", () => r(true)));
+        c.stdin!.write("ping\n");
+        return Promise.race([reply, exited.then(() => false)]);
+      };
+      return { pid: c.pid!, exited, answers };
     };
+    /** 猶予の前と後は、実時間を待たずに、時計を差し替えて作る。f は同期なので、ほかのテストには影響しない */
+    const at = <V>(time: number, f: () => V): V => {
+      const real = Date.now;
+      Date.now = () => time;
+      try {
+        return f();
+      } finally {
+        Date.now = real;
+      }
+    };
+
     const orphan = await hold(join(out, "request.json"));
-    writeFileSync(join(out, "sandbox.pid"), String(orphan));
-    assert.equal(runner.stopOrphan(out), true);
-    await sleep(100);
-    assert.equal(runner.stopOrphan(out), true);
-    assert.equal(alive(orphan), true, "猶予の間は SIGKILL しない");
-    await sleep(300);
-    await until(() => !runner.stopOrphan(out), "killed", 5_000);
+    writeFileSync(join(out, "sandbox.pid"), String(orphan.pid));
+    const t0 = Date.now();
+    assert.equal(at(t0, () => runner.stopOrphan(out)), true);
+    assert.equal(at(t0 + 299, () => runner.stopOrphan(out)), true);
+    assert.equal(await orphan.answers(), true, "猶予の間は SIGKILL しない");
+    assert.equal(at(t0 + 300, () => runner.stopOrphan(out)), true);
+    assert.equal(await Promise.race([orphan.exited, sleep(10_000).then(() => "まだ動いている")]), "SIGKILL");
+    assert.equal(runner.stopOrphan(out), false);
     assert.equal(existsSync(join(out, "sandbox.pid")), false);
 
     const other = await hold("unrelated"); // PID が使い回された想定
-    writeFileSync(join(out, "sandbox.pid"), String(other));
+    writeFileSync(join(out, "sandbox.pid"), String(other.pid));
     assert.equal(runner.stopOrphan(out), false);
-    await sleep(100);
-    assert.equal(alive(other), true);
+    assert.equal(await other.answers(), true);
   });
 
   it("残った sandbox の有無を確かめられない間は起動しない", T, async () => {

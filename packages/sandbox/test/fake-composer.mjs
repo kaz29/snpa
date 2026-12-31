@@ -86,6 +86,8 @@ function github(path, req) {
       html_url: "https://github.com/acme/private", clone_url: "https://github.com/acme/private.git", ssh_url: "git@github.com:acme/private.git",
     } };
   }
+  // タグの一覧は、Composer の版によって取り方が違う
+  if (path === `${repo}/tags`) return { body: [{ name: "1.0.0", commit: { sha: SHA } }] };
   if (path === `${repo}/git/refs/tags`) return { body: [{ ref: "refs/tags/1.0.0", object: { sha: SHA, type: "commit" } }] };
   if (path === `${repo}/git/refs/heads`) return { body: [{ ref: "refs/heads/main", object: { sha: SHA, type: "commit" } }] };
   if (path === `${repo}/contents/composer.json`) return { body: { encoding: "base64", content: Buffer.from(manifest("acme/private")).toString("base64") } };

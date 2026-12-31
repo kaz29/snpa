@@ -22,6 +22,8 @@ import { clone, commitAll, sh } from "./container-helpers.js";
 import { assertNoTokenCommit, HOST, registry, TOKEN, TOKEN_ENV } from "./registry-helpers.js";
 
 const MINIMAL = { image: "alpine:3.22", test: "true" };
+/** gh auth token が返す値の形 */
+const GH_OAUTH = "gho_0123456789abcdefghij0123456789abcdef";
 
 /** name が a のスタックを置いた場所を作る。JSON は YAML としても読める */
 function stacks(def: Record<string, unknown>, name = "a") {
@@ -63,7 +65,7 @@ describe("stack.yaml の registries", () => {
   });
 
   it("Claude と GitHub の認証情報は、レジストリのトークンとして渡せない", () => {
-    for (const tokenEnv of ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "GITHUB_TOKEN"]) {
+    for (const tokenEnv of ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "GITHUB_TOKEN", "GH_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "COPILOT_GITHUB_TOKEN"]) {
       assert.match(errorsOf([registry({ tokenEnv })]), /^registries\.0\.tokenEnv: /m, tokenEnv);
     }
   });
@@ -145,10 +147,10 @@ describe("stack.yaml の registries", () => {
 });
 
 describe("doctor: レジストリのトークン", () => {
-  const run = async (value: string | undefined) => {
+  const run = async (value: string | undefined, more: Record<string, string> = {}) => {
     const checks = await diagnose({
       stacksDir: stacks({ ...MINIMAL, registries: [registry()] }), stack: "a",
-      env: { PATH: process.env.PATH, CLAUDE_CODE_OAUTH_TOKEN: "dummy-token-for-test", [TOKEN_ENV]: value },
+      env: { PATH: process.env.PATH, CLAUDE_CODE_OAUTH_TOKEN: "dummy-token-for-test", [TOKEN_ENV]: value, ...more },
       fetch: (async () => assert.fail("レジストリには問い合わせない")) as typeof fetch,
     });
     assert.ok(!JSON.stringify(checks).includes(TOKEN));
@@ -164,6 +166,22 @@ describe("doctor: レジストリのトークン", () => {
     assert.ok((await run("x".repeat(16))).every((c) => c.level !== "ng"));
   });
 
+  it("Claude や GitHub の認証情報と同じ値なら、両方の変数名を示して NG にする。値は出さない", async () => {
+    for (const name of ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "GITHUB_TOKEN", "GH_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "COPILOT_GITHUB_TOKEN"]) {
+      for (const value of [TOKEN, `${TOKEN}\n`]) {
+        const checks = await run(TOKEN, { [name]: value });
+        assert.ok(checks.some((c) => c.level === "ng" && c.detail.includes(name)), `${name}: ${JSON.stringify(checks)}`);
+      }
+    }
+    assert.ok((await run(TOKEN, { GITHUB_TOKEN: `${TOKEN}x`, GH_TOKEN: "" })).every((c) => c.level !== "ng"));
+  });
+
+  it("gh auth token の値（gho_）なら、変数名を示して NG にする。値は出さない", async () => {
+    const checks = await run(GH_OAUTH);
+    assert.ok(checks.some((c) => c.level === "ng" && c.detail.includes(TOKEN_ENV) && c.detail.includes("gh auth token")), JSON.stringify(checks));
+    assert.ok(!JSON.stringify(checks).includes(GH_OAUTH));
+  });
+
   it("設定されていれば OK にし、有効かは確かめていないことを示す", async () => {
     const checks = await run(TOKEN);
     assert.ok(checks.every((c) => c.level !== "ng"), JSON.stringify(checks));
@@ -171,15 +189,43 @@ describe("doctor: レジストリのトークン", () => {
   });
 });
 
+describe("doctor: スタックの env の値", () => {
+  const run = async (def: Record<string, unknown>, env: Record<string, string>) => {
+    const checks = await diagnose({
+      stacksDir: stacks({ ...MINIMAL, ...def }), stack: "a", env: { PATH: process.env.PATH, CLAUDE_CODE_OAUTH_TOKEN: "dummy-token-for-test", ...env },
+      fetch: (async () => assert.fail("問い合わせない")) as typeof fetch,
+    });
+    for (const value of [TOKEN, GH_OAUTH]) assert.ok(!JSON.stringify(checks).includes(value), "値を出さない");
+    return checks.filter((c) => c.level === "ng" && c.name.includes("env")).map((c) => c.detail).join("\n");
+  };
+  const service = (env: Record<string, string>) => ({ services: { db: { image: "x", ready: "x", env } } });
+
+  it("Claude や GitHub の認証情報と同じ値なら、サービスのものも、項目と変数の名前を示して NG にする", async () => {
+    for (const name of ["GITHUB_TOKEN", "COPILOT_GITHUB_TOKEN", "ANTHROPIC_API_KEY"]) {
+      assert.match(await run({ env: { MINE: `${TOKEN}\n` } }, { [name]: TOKEN }), new RegExp(`env\\.MINE .*${name}`));
+      assert.match(await run(service({ MINE: TOKEN }), { [name]: TOKEN }), new RegExp(`services\\.db\\.env\\.MINE .*${name}`));
+    }
+  });
+
+  it("gh auth token の値（gho_）なら NG にする", async () => {
+    assert.match(await run({ env: { MINE: GH_OAUTH } }, {}), /env\.MINE .*gh auth token/);
+    assert.match(await run(service({ MINE: GH_OAUTH }), {}), /services\.db\.env\.MINE .*gh auth token/);
+  });
+
+  it("関係のない値と、偶然同じになる短い値は使える", async () => {
+    assert.equal(await run({ env: { CI: "1", MINE: "value-for-test" }, ...service({ EMPTY: "" }) }, { GH_TOKEN: "1", GITHUB_TOKEN: TOKEN }), "");
+  });
+});
+
 /** 指示書をコミットした clone と、registries を持つスタックで、containerFlow を動かす。コンテナは用意しない */
-function flowRun(registries = [registry()]) {
+function flowRun(registries = [registry()], def: Record<string, unknown> = {}) {
   const c = clone();
   writeFileSync(join(c.workdir, "spec.md"), "仕様");
   commitAll(c.workdir);
   c.req.stack = "a";
   let containers = 0;
   const flow = containerFlow({
-    stacksDir: stacks({ ...MINIMAL, registries }), onLine: () => {},
+    stacksDir: stacks({ ...MINIMAL, registries, ...def }), onLine: () => {},
     prepareImage: async () => {
       containers++;
       throw new RunFailure("STOP", "ここで止める", false);
@@ -220,6 +266,44 @@ describe("run の前のトークンの確認", () => {
     assert.equal(s.containers(), 0);
     hideSecrets(["test"]);
     assert.equal(createRedactor({})("test_impl"), "test_impl");
+  });
+
+  it("GITHUB_TOKEN と同じ値なら、両方の変数名を示し、コンテナを用意せずに止める。値は出さない", async () => {
+    const value = process.env.GITHUB_TOKEN!;
+    process.env[TOKEN_ENV] = value;
+    const s = flowRun();
+    assert.equal(await s.run(), 30);
+    const { message, retryable } = s.status().error!;
+    for (const name of [TOKEN_ENV, "GITHUB_TOKEN"]) assert.ok(message.includes(name), message);
+    assert.equal(retryable, false);
+    assert.equal(s.containers(), 0);
+    assert.ok(!(JSON.stringify(s.status()) + s.events()).includes(value), "値を出さない");
+  });
+
+  it("gh auth token の値（gho_）なら、変数名を示し、コンテナを用意せずに止める。値は出さない", async () => {
+    process.env[TOKEN_ENV] = GH_OAUTH;
+    const s = flowRun();
+    assert.equal(await s.run(), 30);
+    const { message, retryable } = s.status().error!;
+    assert.match(message, new RegExp(`${TOKEN_ENV}.*gh auth token`));
+    assert.equal(retryable, false);
+    assert.equal(s.containers(), 0);
+    assert.ok(!(JSON.stringify(s.status()) + s.events()).includes(GH_OAUTH), "値を出さない");
+  });
+
+  it("スタックの env の値が GITHUB_TOKEN と同じなら、項目と変数の名前を示し、コンテナを用意せずに止める。値は出さない", async () => {
+    const value = process.env.GITHUB_TOKEN!;
+    for (const [def, item] of [
+      [{ env: { MINE: value } }, "env.MINE"],
+      [{ services: { db: { image: "x", ready: "x", env: { MINE: value } } } }, "services.db.env.MINE"],
+    ] as const) {
+      const s = flowRun([], def);
+      assert.equal(await s.run(), 30);
+      const { code, message, retryable } = s.status().error!;
+      for (const name of [item, "GITHUB_TOKEN"]) assert.ok(message.includes(name), message);
+      assert.deepEqual([code, retryable, s.containers()], ["STACK_INVALID", false, 0]);
+      assert.ok(!(JSON.stringify(s.status()) + s.events()).includes(value), "値を出さない");
+    }
   });
 
   it("2 つ目の registries の変数が無くても、その名前を示して止める", async () => {

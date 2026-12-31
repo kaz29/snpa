@@ -6,6 +6,8 @@
 - 子プロセスには、プロジェクトの値をいつもの名前で渡し、`auth` に書かれた名前の変数は取り除く。契約と sandbox は変えない
 - `githubTokenEnv` を指定したプロジェクトには、`GH_TOKEN`、`GH_ENTERPRISE_TOKEN`、`GITHUB_ENTERPRISE_TOKEN` も渡さない
 - Claude の項目を指定したプロジェクトには、`ANTHROPIC_AUTH_TOKEN` と、提供元を切り替える `CLAUDE_CODE_USE_BEDROCK` などの変数も渡さない
+- 取り除いた認証情報と同じ値の変数は、別の名前でも渡さず、起動時と `--check` で名前を示す。sandbox は、受け取った認証情報としか値を比べられないため
+- `COPILOT_GITHUB_TOKEN` は、取り除いた認証情報と同じ値でも残す。Copilot の proposer の認証に要るため。ほかの別名を残す理由にはしない
 - rate limit の待ちは、同じトークンのプロジェクトの間だけで共有する。D206 の「トークンは全体で 1 つ」を改める
 
 ## 理由
@@ -20,6 +22,7 @@
 
 ## 残ること
 - `repo.apiBase` が違うプロジェクトは、まとめて動かせないまま
+- 取り除いた認証情報の別名を git の credential helper が読んでいると、clone と push が失敗する。push は sandbox も行うので、git にだけ残すには契約を変えることになる。隔離を優先し、警告で知らせる
 - clone と push はホストの git の認証を使う。GHES で credential helper に `gh` を使う場合は、`GITHUB_TOKEN` が使われないことがある（未確認）
 - 1 件の `snpa start` では、同じシェルにある別のプロジェクト用の変数が、子プロセスから見える。取り除くには、無関係な設定まで読むことになる
 - `ANTHROPIC_BASE_URL` と `ANTHROPIC_CUSTOM_HEADERS` は、プロキシを通すのに要ることがあるので残す。専用の認証情報と組み合わせた動作は未確認

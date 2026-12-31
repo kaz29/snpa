@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { hostCredentialProblem } from "./auth.js";
 import { composerHosts } from "./composer-auth.js";
 import { RunFailure } from "./flow.js";
 import { hideSecrets } from "./redact.js";
@@ -31,7 +32,7 @@ export function tokenProblem(env: NodeJS.ProcessEnv, name: string): string | nul
   if (!value) return `環境変数 ${name} がありません（未設定か空）。レジストリのトークンを設定してください`;
   if (!/^[\x21-\x7e]+$/.test(value)) return `環境変数 ${name} に空白・改行・全角文字が混ざっています`;
   if (value.length < MIN_TOKEN_LENGTH) return `環境変数 ${name} の値が短すぎます（${MIN_TOKEN_LENGTH} 文字以上が必要）。仮の値ではなく、レジストリのトークンを設定してください`;
-  return null;
+  return hostCredentialProblem(env, `環境変数 ${name}`, value);
 }
 
 /** registries のトークンを読む。以後の出力では伏せる。1 つでも使えなければ、再試行しない失敗にする */

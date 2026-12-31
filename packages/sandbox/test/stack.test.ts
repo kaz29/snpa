@@ -70,6 +70,10 @@ describe("loadStack", () => {
     ["depDirs が .git", `${MINIMAL}depDirs: [".git/hooks"]\n`, /^depDirs\.0: /],
     ["env でトークンを渡す", `${MINIMAL}env: { CLAUDE_CODE_OAUTH_TOKEN: x }\n`, /^env\.CLAUDE_CODE_OAUTH_TOKEN: この環境変数は指定できません$/],
     ["env で API キーを渡す", `${MINIMAL}env: { ANTHROPIC_API_KEY: x }\n`, /^env\.ANTHROPIC_API_KEY: /],
+    ...["GITHUB_TOKEN", "GH_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "COPILOT_GITHUB_TOKEN"].flatMap((k) => [
+      [`env で ${k} を渡す`, `${MINIMAL}env: { ${k}: x }\n`, new RegExp(`^env\\.${k}: この環境変数は指定できません$`)] as const,
+      [`サービスの env で ${k} を渡す`, `${MINIMAL}services: { db: { image: x, ready: x, env: { ${k}: x } } }\n`, new RegExp(`^services\\.db\\.env\\.${k}: この環境変数`)] as const,
+    ]),
     ["env で出口を変える", `${MINIMAL}env: { https_proxy: x }\n`, /^env\.https_proxy: /],
     ...["https://a.example", "a.example:443", "*.a.example", "localhost", "10.0.0.1", "0x7f.1", "[::1]", "a..example", "a.example."].map(
       (h) => [`allowHosts が ${h}`, `${MINIMAL}allowHosts: ["${h}"]\n`, /^allowHosts\.0: /] as const,

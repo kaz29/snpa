@@ -58,7 +58,7 @@ export async function prepareRun(o: SpecRunOptions): Promise<Prepared> {
   const env = o.env ?? process.env;
   const file = "spec" in o.source ? await locateSpec(o.source.spec) : null;
   const repoRoot = file?.repoRoot ?? (await currentRepo());
-  const { stack } = loadStackForRun(o.stacksDir, o.stack);
+  const { stack } = loadStackForRun(o.stacksDir, o.stack, env);
   const tokens = [...registryTokens(stack, env), ...composerCredentials(stack, env).secrets];
   if (!selectAuth(env)) throw fatal("AUTH_MISSING", `Claude の認証情報がありません。${AUTH_ENV.join(" か ")} を設定してください`);
   if (!env.GITHUB_TOKEN) throw fatal("GITHUB_NOT_CONFIGURED", "環境変数 GITHUB_TOKEN がありません。gh を使っているなら、export GITHUB_TOKEN=$(gh auth token) で設定できます");

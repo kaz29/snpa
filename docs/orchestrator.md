@@ -138,6 +138,8 @@ flowchart LR
 - 一緒に動かすプロジェクトの `auth` に書かれた名前の変数は取り除き、値は `GITHUB_TOKEN`、`CLAUDE_CODE_OAUTH_TOKEN`、`ANTHROPIC_API_KEY` の名前で渡す
 - `githubTokenEnv` を指定したプロジェクトには、`GH_TOKEN`、`GH_ENTERPRISE_TOKEN`、`GITHUB_ENTERPRISE_TOKEN` を渡さない
 - Claude の項目を指定したプロジェクトには、`ANTHROPIC_AUTH_TOKEN` と、`CLAUDE_CODE_USE_` に `BEDROCK`、`VERTEX`、`FOUNDRY`、`ANTHROPIC_AWS`、`ANTHROPIC_GOOGLE_CLOUD`、`MANTLE` を続けた名前の変数を渡さない。ホストで動く `claude`（proposer）が、指定した認証情報より優先するため
+- 取り除いた認証情報と同じ値（8 文字以上）の変数は、別の名前でも渡さない。名前を起動時のログと `--check` の注意に出す。そのプロジェクトに渡す認証情報と同じ値のものは残し、`registries` や `composerAuth` で使っていれば sandbox が止める。`COPILOT_GITHUB_TOKEN` は、取り除いた認証情報と同じ値でも残す
+- 取り除いた変数は、git の credential helper からも見えない。clone や push の認証に使っているなら、helper が別の認証情報を読むように設定する
 - 1 件の `snpa start` は、ほかのプロジェクトの設定を読まない。同じシェルにある別のプロジェクト用の変数は取り除けず、子プロセスから見える
 - git の credential helper が `gh` だと、git の認証にも `GITHUB_TOKEN` が使われる。ただし GHES では `GITHUB_TOKEN` が git の認証に使われないことがある。その場合は、ホスト側で git の認証を設定しておく
 - `--check` で `doctor` が通らないときは、`doctor` の出力（子プロセス内の名前で表示する）に、どの変数の値を渡したかを書き添える
@@ -552,7 +554,7 @@ flowchart TD
 
   - `command` は、`--check` を付けて呼ばれたら、AI を呼ばずに動かせるかだけを確かめ、動かせるなら 0 で終わる（起動前の点検で使う。stdin は空）。同梱のコマンドは、CLI の `--version` を実行する
   - 共通の引数: `--model <名前>`（任意）、`--timeout-ms <ms>`（既定 240000。`proposer.timeoutMs` より短くする。先に外側で止めると CLI のプロセスが残る）
-  - issue と仕様の本文は信頼できない入力なので、ツール・MCP・ユーザー設定を使わせず、空の一時ディレクトリで動かし、オーケストレーター用の GitHub のトークンを環境変数から除く。Copilot では `COPILOT_HOME` も空の一時ディレクトリにし、ツールを自動で許可する `COPILOT_ALLOW_ALL` も除く
+  - issue と仕様の本文は信頼できない入力なので、ツール・MCP・ユーザー設定を使わせず、空の一時ディレクトリで動かし、オーケストレーター用の GitHub のトークンと、同じ値（8 文字以上）の別の変数を環境変数から除く。Claude では `COPILOT_GITHUB_TOKEN` も除き、Copilot では、同じ値でもこの変数だけは残す。Copilot では `COPILOT_HOME` も空の一時ディレクトリにし、ツールを自動で許可する `COPILOT_ALLOW_ALL` も除く
   - AI には、質問の順に振ったキー（`q1`、`q2`…）を入力の `key` で渡し、`{"proposals": {"q1": {"answer", "rationale"}}}` の形で返させる。質問の ID には長さの上限が無いので、キーに使わない（D202）。コマンドの stdout は、キーを ID に戻した `{blockerId, answer, rationale}` の配列。妥当な案を出せないブロッカーは `answer` を空にし、人が埋める
   - 次の出力は不正とする: JSON でない、形が違う、回答案の抜け、未知のキー、同じキーが 2 回以上ある。最後の重複は生の出力から調べる（Copilot のみ。Claude は解析済みの値を返すので、スキーマで防ぐ）
   - 不正なら、AI を 1 回だけ呼び直す。Claude CLI が `subtype: error_max_structured_output_retries` を返した場合も、終了コードによらず同じ。起動の失敗、そのほかの CLI のエラー、時間切れでは呼び直さない。2 回を合わせて `--timeout-ms` に収める

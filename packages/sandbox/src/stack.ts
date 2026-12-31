@@ -4,7 +4,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse, stringify } from "yaml";
 import { z } from "zod";
-import { AUTH_ENV } from "./auth.js";
+import { HOST_CREDENTIAL_ENV, hostCredentialProblem } from "./auth.js";
 import { EGRESS_ALIAS, egressEnv } from "./egress.js";
 import { RunFailure } from "./flow.js";
 import { SERVICE_LIMITS, WORK_LIMITS, type Limits } from "./limits.js";
@@ -28,7 +28,7 @@ const InnerPath = Text.refine(
 const DepDir = InnerPath.refine((p) => !p.includes("**") && !p.split("/").at(-1)!.includes("*"), "`*` は途中の階層にだけ使えます（`**` は不可）")
   .refine((p) => !p.split("/").includes(".git"), ".git は指定できません");
 /** CLI が決めるものと、秘密情報 */
-const RESERVED_ENV: string[] = ["HOME", "DISABLE_AUTOUPDATER", "ANTHROPIC_AUTH_TOKEN", ...AUTH_ENV, ...Object.keys(egressEnv())];
+const RESERVED_ENV: string[] = ["HOME", "DISABLE_AUTOUPDATER", ...HOST_CREDENTIAL_ENV, ...Object.keys(egressEnv())];
 const EnvName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "環境変数の名前が不正です").refine((k) => !RESERVED_ENV.includes(k), "この環境変数は指定できません");
 
 /** IP アドレスや `localhost`、`*` は使えない。末尾を英字で始まる名前に限るので、10 進や 16 進で書いた IP アドレスも通らない */
@@ -37,8 +37,6 @@ const Host = Text.toLowerCase().refine(
   "`registry.npmjs.org` のようなホスト名だけを書いてください（URL、ポート、IP アドレス、`*` は不可）",
 );
 
-/** ほかの認証情報は、作業用コンテナに渡さない（D25） */
-const NOT_PACKAGE_CREDENTIAL = [...AUTH_ENV, "ANTHROPIC_AUTH_TOKEN", "GITHUB_TOKEN", "GH_TOKEN"];
 /** 書き間違えたトークンの値に見える名前。英字と数字の混ざった長い部分は、変数名にはまず無い */
 const looksLikeToken = (name: string) =>
   /^(gh[pousr]_|github_pat_|npm_[A-Za-z0-9]{36}$)/.test(name) || name.split("_").some((part) => part.length >= 16 && /\d/.test(part) && /[A-Za-z]/.test(part));
@@ -48,7 +46,7 @@ const credentialEnv = (forbidden: string) =>
     .string()
     .regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "認証情報を入れた環境変数の名前だけを書いてください")
     .refine((k) => !looksLikeToken(k), "認証情報の値ではなく、環境変数の名前を書いてください")
-    .refine((k) => !NOT_PACKAGE_CREDENTIAL.includes(k), forbidden);
+    .refine((k) => !HOST_CREDENTIAL_ENV.includes(k), forbidden);
 
 /** 認証が要る npm レジストリ（docs/registries.md） */
 const Registry = z.strictObject({
@@ -306,11 +304,25 @@ export function loadStack(stacksDir: string | undefined, name: string): StackRes
   return resolveStack(source, overlay, inherited.raw as Record<string, unknown>);
 }
 
-/** run で使うスタックを読む。使えなければ、再試行しない失敗にする。 */
-export function loadStackForRun(stacksDir: string | undefined, name: string): LoadedStack {
+/** run で使うスタックを読む。使えないか、env に認証情報が書かれていれば、再試行しない失敗にする。 */
+export function loadStackForRun(stacksDir: string | undefined, name: string, env: NodeJS.ProcessEnv = process.env): LoadedStack {
   const loaded = loadStack(stacksDir, name);
   if (!loaded.ok) throw new RunFailure("STACK_INVALID", `スタック定義を使えません: ${name}\n${describeStackErrors(loaded)}`, false);
+  const problems = stackEnvProblems(loaded.stack, env);
+  if (problems.length) throw new RunFailure("STACK_INVALID", `スタック定義を使えません: ${name}\n${describeStackErrors({ ok: false, errors: problems, source: loaded.source })}`, false);
   return loaded;
+}
+
+/** これより短い値は認証情報と見なさない。`CI: "1"` のような値が、偶然同じになることがある */
+const MIN_CREDENTIAL_LENGTH = 8;
+
+/** スタックとサービスの env に書かれた、作業用コンテナに渡さない認証情報の説明。値は含めない */
+export function stackEnvProblems({ env: own, services }: Pick<Stack, "env" | "services">, env: NodeJS.ProcessEnv): string[] {
+  const maps = [["env", own], ...Object.entries(services).map(([name, s]) => [`services.${name}.env`, s.env])] as [string, Record<string, string>][];
+  return maps.flatMap(([path, map]) => Object.entries(map).flatMap(([key, value]) => {
+    if (value.trim().length < MIN_CREDENTIAL_LENGTH) return [];
+    return hostCredentialProblem(env, `${path}.${key}`, value) ?? [];
+  }));
 }
 
 type Yaml = { ok: true; raw: unknown } | { ok: false; errors: string[] };

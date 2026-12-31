@@ -12,7 +12,7 @@ const OUTPUT_FORMAT = `出力は次の形の JSON だけにする。前後に説
 
 /** COPILOT_GITHUB_TOKEN は Copilot 専用の認証なので残す。COPILOT_ALLOW_ALL は、ツールを確認なしで使えるようにするので除く。 */
 function childEnv(home: string): NodeJS.ProcessEnv {
-  const env = envWithoutGitHubTokens();
+  const env = envWithoutGitHubTokens({ keepCopilot: true });
   delete env.COPILOT_ALLOW_ALL;
   env.COPILOT_HOME = home;
   return env;

@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { CREDENTIAL_URL } from "@snpa/common";
 import { GitHubTracker } from "./adapters/github.js";
-import { authEntries, githubTokenName, missingAuthMessage, type AuthEntry } from "./orchestrator/auth.js";
+import { authEntries, droppedAliasMessage, githubTokenName, missingAuthMessage, type AuthEntry } from "./orchestrator/auth.js";
 import type { Config } from "./orchestrator/config.js";
 import { GitOps } from "./orchestrator/git.js";
 import { RunsRootError, checkOwner, runningNote } from "./orchestrator/runs-root.js";
@@ -27,6 +27,8 @@ export interface CheckOptions {
   env?: NodeJS.ProcessEnv;
   /** auth に指定したのに、環境変数が無いか空のもの */
   missing?: AuthEntry[];
+  /** 使わない認証情報と同じ値なので、env から除いた変数の名前 */
+  dropped?: string[];
   fetch?: typeof fetch;
 }
 
@@ -37,8 +39,9 @@ const warn = (name: string, detail: string): Check => ({ level: "warn", name, de
 const ng = (name: string, detail: string): Check => ({ level: "ng", name, detail });
 
 /** 設定の値が実際に使えるかを点検する。GitHub とリモートのリポジトリは変更しない。 */
-export async function diagnose({ config, token, env = process.env, missing = [], fetch: f = fetch }: CheckOptions): Promise<Check[]> {
+export async function diagnose({ config, token, env = process.env, missing = [], dropped = [], fetch: f = fetch }: CheckOptions): Promise<Check[]> {
   const auth = missing.map((e) => ng("認証情報", missingAuthMessage(e)));
+  if (dropped.length) auth.push(warn("認証情報", droppedAliasMessage(dropped)));
   // 専用のトークンが無ければ、GitHub は確かめられない（理由は「認証情報」の NG が示す）
   const noToken = missing.some((e) => e.field === "githubTokenEnv");
   // 渡せた値だけを、doctor の出力に書き添える

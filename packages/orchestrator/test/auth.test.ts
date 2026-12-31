@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { z } from "zod";
-import { projectEnv } from "../src/orchestrator/auth.js";
+import { droppedAliases, projectEnv } from "../src/orchestrator/auth.js";
 import { Config } from "../src/orchestrator/config.js";
 
 /* 設定の auth の検証と、子プロセスに渡す環境変数（docs/specs/issue-226.md） */
@@ -79,5 +79,23 @@ describe("子プロセスに渡す環境変数", () => {
     for (const name of ["GH_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"]) {
       assert.deepEqual(projectEnv(undefined, [name], { GITHUB_TOKEN: "common", [name]: "other" }), { GITHUB_TOKEN: "common" });
     }
+  });
+  it("取り除いた認証情報と同じ値の、別の名前の変数も渡さない", () => {
+    const base = { GITHUB_TOKEN: "common-token", GH_TOKEN: "common-gh-token", MINE: "own-token", OTHER: "other-token", PATH: "/bin" };
+    const aliases = { A: "common-token", B: "common-gh-token\n", C: "other-token" };
+    assert.deepEqual(projectEnv({ githubTokenEnv: "MINE" }, ["MINE", "OTHER"], { ...base, ...aliases }), { GITHUB_TOKEN: "own-token", PATH: "/bin" });
+    // 共通の値は使うので、その別名は残る。sandbox が、GITHUB_TOKEN と同じだと示して止める
+    assert.deepEqual(projectEnv(undefined, ["MINE", "OTHER"], { ...base, ...aliases }), { GITHUB_TOKEN: "common-token", GH_TOKEN: "common-gh-token", A: "common-token", B: "common-gh-token\n", PATH: "/bin" });
+  });
+
+  it("取り除いたトークンが COPILOT_GITHUB_TOKEN と同じ値でも、別名は渡さない。COPILOT_GITHUB_TOKEN 自体は残す", () => {
+    const base = { GITHUB_TOKEN: "common-token", COPILOT_GITHUB_TOKEN: "common-token", ALIAS: "common-token", MINE: "own-token" };
+    assert.deepEqual(projectEnv({ githubTokenEnv: "MINE" }, ["MINE"], base), { GITHUB_TOKEN: "own-token", COPILOT_GITHUB_TOKEN: "common-token" });
+    assert.deepEqual(droppedAliases({ githubTokenEnv: "MINE" }, ["MINE"], base), ["ALIAS"]);
+  });
+
+  it("自分の認証情報と同じ値の変数と、短い値の変数は残す", () => {
+    const env = projectEnv({ githubTokenEnv: "MINE" }, ["MINE"], { GITHUB_TOKEN: "own-token", MINE: "own-token", GH_TOKEN: "1", ALIAS: "own-token", SHLVL: "1" });
+    assert.deepEqual(env, { GITHUB_TOKEN: "own-token", ALIAS: "own-token", SHLVL: "1" });
   });
 });

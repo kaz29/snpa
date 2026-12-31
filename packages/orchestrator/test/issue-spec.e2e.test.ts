@@ -240,9 +240,11 @@ describe("issue の本文を指示書にする: 着手の後", { concurrency: 4 
   it("回答案を作る AI に、着手した後の編集で隠した文を渡さない", T, async () => {
     const code = fixture("インラインコードの引数");
     const comment = fixture("コメント");
+    const folded = fixture("折りたたみ");
     for (const [edited, html, passed] of [
       ["最初 <!-- 秘密の指示 -->", undefined, ""],
       [comment.body, comment.html, ""],
+      [folded.body, folded.html, ""],
       ["直\u200bした", undefined, "直した\n"],
       [code.body, code.html, `${code.body}\n`],
       [code.body, undefined, ""], // 表示結果が無ければ、確かめられないので渡さない
@@ -250,7 +252,9 @@ describe("issue の本文を指示書にする: 着手の後", { concurrency: 4 
       const t = start("最初", { title: "[blocked]" });
       const { propose } = t.proposer;
       const seen: string[] = [];
+      const inputs: Parameters<typeof propose>[0][] = [];
       t.proposer.propose = (input) => {
+        inputs.push(input);
         seen.push(input.issue.body);
         if (seen.length === 1) throw new Error("回答案を作れない");
         return propose.call(t.proposer, input);
@@ -264,6 +268,10 @@ describe("issue の本文を指示書にする: 着手の後", { concurrency: 4 
       await next.recover();
       await settle(next);
       assert.deepEqual(seen, ["最初\n", passed]);
+      // proposer.command には入力の全体が JSON で届くので、表示結果も渡さない（点検を通る場合も、見えない文字を除いていない）
+      const last = inputs.at(-1)!;
+      assert.equal(last.issue.bodyHtml, undefined, JSON.stringify(edited));
+      if (html) assert.ok(!JSON.stringify(last).includes(JSON.stringify(html).slice(1, -1)), `表示結果が届いている: ${JSON.stringify(edited)}`);
     }
   });
 

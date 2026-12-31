@@ -116,7 +116,7 @@ export class ProcessRunner implements SandboxRunner {
     const { cli: [cmd, ...rest], git } = this.opts;
     const logFd = openSync(join(req.outputDir, "cli.log"), "a");
     const child = spawn(cmd!, [...rest, "run", "--request", requestPath], {
-      cwd: req.workdir,
+      cwd: req.outputDir, // リポジトリの中身に左右されない場所
       stdio: ["ignore", logFd, logFd],
       env: {
         ...(this.opts.env ?? process.env), SNPA_RUN_ID: req.runId,

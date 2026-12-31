@@ -210,3 +210,15 @@ describe("snpa CLI（実プロセス）", () => {
     });
   }
 });
+
+describe("起動した場所の設定", () => {
+  it("tsconfig.json があっても、CLI の動きは変わらない", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "sandbox-cwd-"));
+    writeFileSync(join(dir, "other.ts"), "export {};\n");
+    const other = [join(dir, "other.ts")];
+    writeFileSync(join(dir, "tsconfig.json"), JSON.stringify({ compilerOptions: { paths: { "@snpa/*": other, yaml: other, zod: other } } }));
+    const r = await start(process.execPath, [BIN, "stacks", "list"], dir).done;
+    assert.equal(r.code, 0, r.output);
+    assert.match(r.output, /^node-pnpm\t/m);
+  });
+});

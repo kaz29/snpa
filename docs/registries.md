@@ -3,7 +3,7 @@
 社内用のレジストリ、GitHub Packages、npm の private パッケージなどから依存を取得する設計（#104、[D104](decisions/D104-registry-token.md)）。
 通信の制限は [egress.md](egress.md)、認証情報の扱いの原則は D25。
 
-> **状態**: 実装済み。偽のレジストリを使う自動テストだけで確かめている。GitHub Packages での確認は未実施。
+> **状態**: 実装済み。自動テストは偽のレジストリを使う。GitHub Packages の実物では、作業用コンテナでの依存の追加と、ロックファイルからの入れ直しを、npm と pnpm 10・11・12（corepack 経由）で確かめた。Claude を使う run 全体は、実物では未確認。
 
 ## 使い方
 
@@ -15,6 +15,9 @@ registries:
   - scope: "@my-org"
     host: "npm.pkg.github.com"
     tokenEnv: "MY_NPM_TOKEN"
+allowHosts: # 書くと継承元の一覧は置き換わるので、すべて書く
+  - registry.npmjs.org
+  - pkg-npm.githubusercontent.com # GitHub Packages が tarball を配る宛先
 ```
 
 ```bash
@@ -37,7 +40,7 @@ snpa doctor --stack my-app
 
 対応するのは、Bearer トークンで認証する、インターネット上の HTTPS（443 番）のレジストリだけ。Basic 認証、HTTP、ほかのポート、独自の CA 証明書、LAN のレジストリ、スコープの無い既定のレジストリの差し替えには対応しない。
 
-GitHub Packages で、`npm.pkg.github.com` のほかに `allowHosts` への追加が必要な宛先があるかは**未確認**。足りなければ、断った宛先がログとエラーに出る（[egress.md](egress.md)「宛先が足りないとき」）。
+GitHub Packages は、tarball の取得を `pkg-npm.githubusercontent.com` に転送する。`allowHosts` に足さないと、認証が通っても 403 などで失敗する。ほかのレジストリでも、宛先が足りなければ、断った宛先がログとエラーに出る（[egress.md](egress.md)「宛先が足りないとき」）。
 
 ## 仕組み
 

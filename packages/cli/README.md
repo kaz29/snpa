@@ -49,6 +49,9 @@ registries:
   - scope: "@my-org"
     host: "npm.pkg.github.com"
     tokenEnv: "MY_NPM_TOKEN"
+allowHosts: # 書くと継承元の一覧は置き換わるので、すべて書く
+  - registry.npmjs.org
+  - pkg-npm.githubusercontent.com # GitHub Packages が tarball を配る宛先
 ```
 
 トークンは、コンテナの中の AI が読める。読み取りだけの専用のトークンを使う（GitHub Packages なら `read:packages` だけの classic PAT）。対応する範囲と残るリスクは [docs/registries.md](https://github.com/kaz29/snpa/blob/main/docs/registries.md)。

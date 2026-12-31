@@ -217,3 +217,20 @@ describe("snpa-watch のスキル: 回答案が作られないとき（docs/spec
     assertLine(doc, /作れなかった/, /待たず/);
   });
 });
+
+describe("runs/ を読むスキル: AI が書ける work/ を読まない", () => {
+  for (const name of ["snpa-watch", "improve"]) {
+    const text = () => read(`.claude/skills/${name}/SKILL.md`);
+
+    it(`/${name} は、work/ を開く、検索する、cd することを、理由を添えて禁じる`, () => {
+      const rules = text().split(/^## /m).find((s) => s.startsWith("守ること"));
+      assert.ok(rules, "「守ること」の節がありません");
+      assertLine(rules, /`work\/`/, /開かない/, /検索しない/, /`cd` しない/, /CLAUDE\.md/);
+    });
+
+    it(`/${name} に、work/ を読むことを許す文が無い`, () => {
+      const lines = text().split("\n").filter((l) => l.includes("work/"));
+      for (const line of lines) assert.doesNotMatch(line, /読んでよい|読んでもよい|必要なところだけ|必要なら/);
+    });
+  }
+});

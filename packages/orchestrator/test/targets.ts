@@ -9,8 +9,8 @@ import { setup, T, type Setup } from "./helpers.js";
 export interface E2eTarget {
   name: string;
   setup: typeof setup;
-  /** テストの終わりに、失敗しても呼ぶ */
-  teardown(s: Setup): void;
+  /** テストの終わりに、失敗しても呼ぶ。後始末の失敗で元の失敗を隠さないよう、finally ではなく t.after で呼ぶ */
+  teardown(s: Setup): void | Promise<void>;
   /** 指示書を読むか。偽 sandbox は読まない */
   readsSpec: boolean;
   /** 無応答とみなす時間。実 CLI は、コンテナの用意中は何も書かない */

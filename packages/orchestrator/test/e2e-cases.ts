@@ -10,18 +10,15 @@ import { assertContract, type E2eTarget } from "./targets.js";
 export const defineE2e = (target: E2eTarget) => describe(`orchestrator e2e（実git・実プロセス・${target.name}）`, { concurrency: target.concurrency }, () => {
   /** テストが終わったら、sandbox の出力が契約どおりかも確かめる */
   const test = (name: string, body: (setup: E2eTarget["setup"]) => Promise<void>) =>
-    it(name, { timeout: target.timeoutMs }, async () => {
+    it(name, { timeout: target.timeoutMs }, async (t) => {
       const made: Setup[] = [];
-      try {
-        await body((...args) => {
-          const s = target.setup(...args);
-          made.push(s);
-          return s;
-        });
-        for (const s of made) assertContract(s, target.secrets);
-      } finally {
-        made.forEach((s) => target.teardown(s));
-      }
+      await body((...args) => {
+        const s = target.setup(...args);
+        t.after(() => target.teardown(s));
+        made.push(s);
+        return s;
+      });
+      for (const s of made) assertContract(s, target.secrets);
     });
 
   test("正常系: ready → 実行 → PR完了で ai:review", async (setup) => {

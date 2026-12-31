@@ -6,7 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseEventsJsonl, readStatus, type Status } from "@snpa/common";
 import { startFakeGitHub } from "../../../sandbox/test/fake-github.js";
-import { setup, type Setup } from "../helpers.js";
+import { setup, sleep, type Setup } from "../helpers.js";
 import type { E2eTarget } from "../targets.js";
 
 /* 本物の snpa と Docker で e2e を動かす。偽物は Claude と GitHub API だけ（docs/contract-test.md） */
@@ -29,6 +29,21 @@ export const resourcesOf = (outputDir: string) => {
     volumes: lines(docker("volume", "ls", "-q", ...filter)),
   };
 };
+/** その run のコンテナを消し、無くなるまで待つ。snpa や Docker が消している途中だと rm は失敗する */
+async function removeContainers(out: string): Promise<void> {
+  const deadline = Date.now() + 60_000;
+  for (;;) {
+    const { containers } = resourcesOf(out);
+    if (!containers.length) return;
+    try {
+      docker("rm", "-f", ...containers);
+    } catch (e) {
+      if (!/is already in progress/.test((e as Error).message)) throw e;
+    }
+    assert.ok(Date.now() < deadline, `コンテナが消えません: ${containers.join(" ")}`);
+    await sleep(200);
+  }
+}
 export const caches = () => lines(docker("volume", "ls", "-q", "--filter", `name=snpa-cache-${STACK}-`));
 
 const outDirs = (s: Setup) => {
@@ -108,15 +123,15 @@ export async function startRealTarget(): Promise<{ target: E2eTarget; close: () 
       stops.set(s, injectFaults(s));
       return s;
     },
-    teardown: (s) => {
+    teardown: async (s) => {
       stops.get(s)?.();
       s.orch.shutdown();
       for (const { out } of outDirs(s)) {
         const pid = pidOf(out); // 失敗したテストで残ったもの。終わっていればファイルは無い
         if (pid) kill(pid, "SIGKILL");
         // snpa clean は、強制終了の直後は「実行中」とみなして消さないので、使わない
-        const { containers, networks, volumes } = resourcesOf(out);
-        if (containers.length) docker("rm", "-f", ...containers);
+        await removeContainers(out);
+        const { networks, volumes } = resourcesOf(out);
         if (networks.length) docker("network", "rm", ...networks);
         if (volumes.length) docker("volume", "rm", ...volumes);
       }

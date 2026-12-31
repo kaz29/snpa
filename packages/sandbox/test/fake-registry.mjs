@@ -88,7 +88,9 @@ proxy.listen(0, "127.0.0.1", () => {
     HTTP_PROXY: url, HTTPS_PROXY: url, http_proxy: url, https_proxy: url,
     npm_config_proxy: url, npm_config_https_proxy: url,
     npm_config_strict_ssl: "false", NODE_TLS_REJECT_UNAUTHORIZED: "0",
-    npm_config_audit: "false", npm_config_fund: "false", npm_config_update_notifier: "false", npm_config_fetch_retries: "0",
+    npm_config_audit: "false", npm_config_fund: "false", npm_config_update_notifier: "false",
+    // pnpm は、プロキシを通すと、ときどき TLS の途中で接続を切ってやり直す。再試行を止めると、その 1 回で失敗する
+    npm_config_fetch_retries: "10", npm_config_fetch_retry_mintimeout: "50", npm_config_fetch_retry_maxtimeout: "200",
   };
   const child = spawn(command[0], command.slice(1), { env, stdio: "inherit" });
   child.on("error", (e) => {

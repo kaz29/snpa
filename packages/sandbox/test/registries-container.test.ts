@@ -47,7 +47,7 @@ describe("レジストリの認証（実際の Docker）", { skip: noDocker }, (
   });
 
   function sandbox({ npmrc, over = {} }: { npmrc?: string; over?: Record<string, unknown> } = {}) {
-    const p = prepare({ image: PM_IMAGE, setup: [], lockfiles: [], env: PM_ENV, registries: [registry()], ...over });
+    const p = prepare({ image: PM_IMAGE, setup: [], lockfiles: [], depDirs: [], env: PM_ENV, registries: [registry()], ...over }); // 入ったものをホストから見るので、node_modules を volume にしない
     writeFileSync(join(p.workdir, "package.json"), PACKAGE_JSON);
     if (npmrc !== undefined) writeFileSync(join(p.workdir, ".npmrc"), npmrc);
     const read = (path: string) => readFileSync(join(p.workdir, path), "utf8");

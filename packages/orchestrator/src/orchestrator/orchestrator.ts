@@ -496,9 +496,13 @@ export class Orchestrator {
       // 事前点検は規則だけで行う。指示書の内容は sandbox の spec_analysis が点検する（D35）
       const cannotStart = (message: string) => this.recordStop(issue, runId, { kind: "needs_human", message, resumable: false });
       // 隠した `spec:` や `blocked by` を読まないよう、本文のほかの点検より先に見る
-      const unseen = findUnseen(issue.body);
+      const unseen = findUnseen(issue.body, issue.bodyHtml);
+      if (unseen?.why === "no-html") {
+        this.log("error", "failed to get rendered issue body; will try again", { issue: issue.number });
+        continue;
+      }
       if (unseen) {
-        await cannotStart(`着手できません。${unseenReason(unseen)}本文を確かめて消すか、指示書をファイルにして \`spec: <指示書のパス>\` で指定し（本文からは消してください）、\`${L.ready}\` を付け直してください。`);
+        await cannotStart(`着手できません。${unseenReason(unseen)}それでも使えなければ、本文を確かめて消すか、指示書をファイルにして \`spec: <指示書のパス>\` で指定し（本文からは消してください）、\`${L.ready}\` を付け直してください。`);
         continue;
       }
       const specLine = parseSpecLine(issue.body);
@@ -536,7 +540,7 @@ export class Orchestrator {
       }
       if (waitingFor !== undefined) continue;
       if (issueSpec !== undefined) {
-        const checked = await this.checkBody(issue, issueSpec);
+        const checked = await this.checkBody(issue);
         if (checked === "retry") continue;
         if (checked === "edited") {
           await cannotStart(`着手できません。\`${L.ready}\` を付けた後に本文が編集されたか、付けた時刻を確かめられません。本文を確かめてから、\`${L.ready}\` を付け直してください。`);
@@ -602,10 +606,10 @@ export class Orchestrator {
    * 指示書にする本文を、`ai:ready` を付けた人が見たものとみなせるか。
    * issue の作者は、権限が無くても本文を編集できる。確かめられなければ決めつけず、次の tick でやり直す。
    */
-  private async checkBody(issue: Issue, text: string): Promise<"ok" | "edited" | "retry"> {
+  private async checkBody(issue: Issue): Promise<"ok" | "edited" | "retry"> {
     try {
       const { body, editedAt, labeledAt } = await this.d.tracker.readBody(issue.id, this.cfg.labels.ready);
-      if (findUnseen(body) || parseSpecLine(body) !== null || issueSpecText(body) !== text) return "retry"; // 読んだ後に変わった
+      if (body !== issue.body) return "retry"; // 点検した後に変わった
       if (editedAt === null) return "ok";
       // 時刻は秒単位なので、同じならどちらが先か分からない
       return labeledAt !== null && Date.parse(editedAt) < Date.parse(labeledAt) ? "ok" : "edited";
@@ -1100,7 +1104,7 @@ export class Orchestrator {
       if (!specFile) throw new Error(SPEC_OUTSIDE);
       const specText = existsSync(specFile) ? readFileSync(specFile, "utf8") : null;
       // 再試行や再起動の後は、着手した後に編集された本文が届く。仕様は specText で渡るので、見えない文がありうる本文は渡さない
-      const body = findUnseen(issue.body) ? "" : issueSpecText(issue.body);
+      const body = findUnseen(issue.body, issue.bodyHtml) ? "" : issueSpecText(issue.body);
       const proposals = await this.d.proposer.propose({ issue: { ...issue, body }, blockers: stop.blockers, specText });
       writeDraft(this.dir(runId), { stopId: stop.stopId, createdAt: this.now().toISOString(), proposals });
       this.emit(runId, { type: "draft_written", stopId: stop.stopId, round });

@@ -135,7 +135,7 @@ describe("本文の書き方を、GitHub の表示結果と比べる", () => {
   it("理由に、当たった行をすべて書き、本文の文は載せない", () => {
     const lines = Array.from({ length: 60 }, () => "あ");
     lines[11] = "秘密A <!-- 秘密B -->";
-    lines[33] = "`<秘密C>`";
+    lines[33] = "`<x秘密C>`";
     lines[55] = "[秘密D]: /secret";
     const reason = reasonOf(lines.join("\r\n"), '<p dir="auto">あ</p>');
     for (const n of [12, 34, 56]) assert.match(reason, new RegExp(`(?<!\\d)${n}(?!\\d)`), reason);

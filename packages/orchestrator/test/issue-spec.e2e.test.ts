@@ -194,7 +194,7 @@ describe("issue の本文を指示書にする: GitHub の表示結果で確か�
   it("案内に当たった行をすべて示し、コードに入れる直し方を先に書く。本文の文は載せない", T, async () => {
     const lines = Array.from({ length: 40 }, () => "あ");
     lines[11] = "秘密A <dir>";
-    lines[33] = "`<秘密B>`";
+    lines[33] = "`<x秘密B>`";
     const t = start(lines.join("\n"), { bodyHtml: '<p dir="auto">あ</p>' });
     await settle(t.orch);
     const { message } = lastStop(t.s, 1);

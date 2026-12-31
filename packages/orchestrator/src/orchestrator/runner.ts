@@ -102,8 +102,10 @@ export class ProcessRunner implements SandboxRunner {
   }
 
   async clean(outputDir: string): Promise<void> {
+    mkdirSync(outputDir, { recursive: true }); // 消されていると、起動できない
     const [cmd, ...rest] = this.opts.cli;
-    await promisify(execFile)(cmd!, [...rest, "clean", "--output-dir", outputDir], { timeout: CLEAN_TIMEOUT_MS, env: this.opts.env });
+    // start と同じく、リポジトリの中身に左右されない場所で動かす
+    await promisify(execFile)(cmd!, [...rest, "clean", "--output-dir", outputDir], { cwd: outputDir, timeout: CLEAN_TIMEOUT_MS, env: this.opts.env });
   }
 
   start(req: RunRequest): RunHandle {

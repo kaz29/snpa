@@ -387,6 +387,13 @@ describe("起動した場所の設定", () => {
       const r = spawnSync(process.execPath, [BIN, "stacks", "list"], { cwd, encoding: "utf8", env: e });
       assert.equal(r.status, 0, `${name}: ${r.stderr}`);
       assert.match(r.stdout, /^node-pnpm\t/m, name);
+
+      // オーケストレーター側のコマンドも、同じ入口で守られる
+      const claude = fakeClaude('console.log("1.2.3");');
+      const p = spawnSync(process.execPath, [BIN, "propose", "claude", "--check", "--claude-bin", claude], { cwd, encoding: "utf8", env: e, input: "" });
+      assert.deepEqual([p.status, p.stdout], [0, "claude 1.2.3\n"], `${name}: ${p.stderr}`);
+      const reply = spawnSync(process.execPath, [BIN, "reply", tmp()], { cwd, encoding: "utf8", env: e });
+      assert.equal(reply.status, 0, `${name}: ${reply.stderr}`);
     }
   });
 });

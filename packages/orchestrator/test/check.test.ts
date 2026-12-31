@@ -8,9 +8,8 @@ import { text } from "node:stream/consumers";
 import { describe, it } from "node:test";
 import { diagnose, formatChecks, type Check, type CheckOptions } from "../src/check.js";
 import { Config, Labels } from "../src/orchestrator/config.js";
-import { setup, sh } from "./helpers.js";
+import { SNPA, setup, sh } from "./helpers.js";
 
-const MAIN = resolve(import.meta.dirname, "../src/main.ts");
 const ALL = Object.values(Labels.parse({}));
 const TOKEN = "dummy-token";
 
@@ -160,7 +159,7 @@ describe("起動前の点検", { concurrency: true }, () => {
     }
   });
 
-  it("実プロセス: main.ts --check は点検だけで終わり、NG があれば 1", async () => {
+  it("実プロセス: snpa start --check は点検だけで終わり、NG があれば 1", async () => {
     const { config, root } = base();
     const server = createServer((req, res) => {
       res.setHeader("Content-Type", "application/json").end(JSON.stringify(req.url === "/graphql" ? { data: { repository: { id: "x" } } } : req.url!.includes("/labels") ? ALL.map((name) => ({ name })) : []));
@@ -170,7 +169,8 @@ describe("起動前の点検", { concurrency: true }, () => {
     const valid = { ...config, repo: { ...config.repo, apiBase: `http://127.0.0.1:${(server.address() as AddressInfo).port}` } };
     writeFileSync(path, JSON.stringify(valid));
     const main = async (args: string[], env: Record<string, string> = {}) => {
-      const child = spawn(process.execPath, ["--import", "tsx", MAIN, ...args], { env: { ...process.env, GITHUB_TOKEN: TOKEN, ...env }, stdio: ["ignore", "pipe", "pipe"] });
+      // 設定を指定しない場合も試すので、開発者の .snpa/config.yaml で本当に常駐しないよう、リポジトリの外で動かす
+      const child = spawn(process.execPath, [SNPA, "start", ...args], { cwd: root, env: { ...process.env, GITHUB_TOKEN: TOKEN, ...env }, stdio: ["ignore", "pipe", "pipe"] });
       const code = new Promise((r) => child.on("close", r));
       const [out, err] = await Promise.all([text(child.stdout), text(child.stderr)]);
       return { code: await code, out, err };

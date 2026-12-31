@@ -6,13 +6,12 @@ import type { AddressInfo } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { T, setup, sleep, type Setup } from "./helpers.js";
+import { SNPA, T, setup, sleep, type Setup } from "./helpers.js";
 
 /* `snpa start` が、issue を待ち始めたことを知らせるログ（docs/specs/issue-178.md） */
 
 const here = dirname(fileURLToPath(import.meta.url));
-/** 起動するもの。SNPA_CLI に snpa の入口の絶対パスを指定すると、`snpa start` で動かす。cwd を変えても動くように絶対パスにする */
-const START = process.env.SNPA_CLI ? [process.env.SNPA_CLI, "start"] : ["--import", import.meta.resolve("tsx"), resolve(here, "../src/main.ts")];
+const START = [SNPA, "start"];
 const MESSAGE = "started; waiting for issues";
 const TOKEN = "dummy-token-178";
 

@@ -9,13 +9,12 @@ import { fileURLToPath } from "node:url";
 import { Labels } from "../src/orchestrator/config.js";
 import { commandLineOf } from "../src/orchestrator/runner.js";
 import { FakeTracker } from "./fakes.js";
-import { FAKE_CLI, T, body, dirOf, setup, sleep, stateOf, type Setup } from "./helpers.js";
+import { FAKE_CLI, SNPA, T, body, dirOf, setup, sleep, stateOf, type Setup } from "./helpers.js";
 
 /* 同じ runsRoot を複数の `snpa start` に使わせない（docs/specs/issue-177.md） */
 
 const here = dirname(fileURLToPath(import.meta.url));
-/** 起動するもの。SNPA_CLI に snpa の入口の絶対パスを指定すると、`snpa start` で動かす */
-const START = process.env.SNPA_CLI ? [process.env.SNPA_CLI, "start"] : ["--import", import.meta.resolve("tsx"), resolve(here, "../src/main.ts")];
+const START = [SNPA, "start"];
 const STARTED = "started; waiting for issues";
 const TOKEN = "dummy-token-177";
 

@@ -3,16 +3,16 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { dirname, join, resolve } from "node:path";
+import { join } from "node:path";
 import { after, describe, it } from "node:test";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { pathToFileURL } from "node:url";
 import { writeStop } from "@snpa/common";
 import { TrackerPermissionError } from "../src/orchestrator/ports.js";
-import { FAKE_CLI, body, dirOf, reply, setup, sleep, stateOf, type Setup } from "./helpers.js";
+import { FAKE_CLI, SNPA, body, dirOf, reply, setup, sleep, stateOf, type Setup } from "./helpers.js";
 
 /* `snpa start` が herdr に伝える状態（docs/specs/issue-180.md）。本物の herdr の代わりに、引数と環境変数を記録するコマンドを使う */
 
-const START = process.env.SNPA_CLI ? [process.env.SNPA_CLI, "start"] : ["--import", "tsx", resolve(dirname(fileURLToPath(import.meta.url)), "../src/main.ts")];
+const START = [SNPA, "start"];
 const T = { timeout: 90_000 };
 /** シェルを通すと壊れる文字を含むペインの ID */
 const PANE = "w1:p2 $HOME;'x'";

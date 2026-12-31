@@ -6,9 +6,9 @@ import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { describe, it } from "node:test";
 import { readReplies, writeDraft, writeReceipt, writeReply, writeStop, type Stop } from "@snpa/common";
+import { SNPA } from "./helpers.js";
 
-const SCRIPT = resolve(import.meta.dirname, "../scripts/reply.ts");
-const NODE_ARGS = ["--import", import.meta.resolve("tsx"), SCRIPT];
+const NODE_ARGS = [SNPA, "reply"];
 const createdAt = "2026-12-28T00:00:00Z";
 /** タブと改行を除く制御文字と、双方向制御文字 */
 const CONTROL = /[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;

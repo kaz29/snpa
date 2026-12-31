@@ -16,7 +16,7 @@
 | `run --request <path>` | run の起動 | 下記の契約どおり |
 | `clean --output-dir <dir>` | issue が閉じた後の片付け。何度呼ばれてもよい | 0 = 完了。それ以外は失敗とみなし、後でやり直す |
 
-`run` のカレントディレクトリは `outputDir`。リポジトリの場所は、カレントディレクトリではなく `request.json` の `workdir` から取る。
+どちらも、カレントディレクトリは `outputDir`。対象リポジトリの中の設定ファイルが、ホストで動く CLI に影響しないようにするため。リポジトリの場所は、カレントディレクトリではなく `request.json` の `workdir` から取る。
 
 ## 1. 入力: `request.json`（`RunRequest`）
 オーケストレーターが `<outputDir>/request.json` に書き、CLI に `run --request <path>` で渡す。起動のたびに上書きされる。

@@ -1,6 +1,6 @@
 # オーケストレーター設計
 
-実装: `packages/orchestrator`。エントリは `src/start.ts`（`snpa start`。`src/main.ts` からも呼べる）、本体は `src/orchestrator/orchestrator.ts` の `Orchestrator`。
+実装: `packages/orchestrator`。エントリは `src/start.ts`（`snpa start`）、本体は `src/orchestrator/orchestrator.ts` の `Orchestrator`。
 
 ## 起動
 ```bash
@@ -193,7 +193,7 @@ GITHUB_TOKEN=... snpa start --check [-f <path> | <config>]
   - 一時リポジトリを作れなければ、「点検用の一時リポジトリ」を NG にし、`cloneUrl` と `push` は確かめない（リモートの問題ではないため）
 - clone と push には、`GITHUB_TOKEN` ではなく、このマシンの git の認証（credential helper や SSH）を使う。パスワードなどの入力は求めず、失敗させる（点検中も run の途中も同じ。「git の時間の上限」）
 - `snpa start` も、shim を経由していれば、常駐を始める前に同じ注意を warn のログに 1 回出し、そのまま動く。shim の PID に SIGTERM を送っても、本体には届かない
-- run は clone の中で sandbox CLI を動かすので、`sandbox.cli` の相対パスは見つからない。点検では `runsRoot` に作った一時ディレクトリで動かし、これを見つける
+- sandbox CLI は run の出力先（`outputDir`）で動かすので、`sandbox.cli` の相対パスは見つからない。点検では `runsRoot` に作った一時ディレクトリで動かし、これを見つける
 
 ### herdr への状態の報告
 `snpa start` を [herdr](https://herdr.dev/) のペインの中で動かすと、全 run をまとめた 1 つの状態を herdr に伝える（`src/herdr.ts`、D49）。設定は要らない。**本物の herdr では未確認**（コマンドの書式は herdr 0.9.5 の `--help` で確かめ、テストは引数を記録する偽のコマンドで行った）。
@@ -520,11 +520,11 @@ flowchart TD
 | `repo.apiBase` | `https://api.github.com` | GHES 用。URL で書く（`https://` などから） |
 | `runsRoot` | 必須（`--all` では `<プロジェクト>/runs`） | 相対パスは起動した場所から見て、絶対パスに直す。`--all` では相対パスを書けない |
 | `runsRetentionDays` | 14 | issue が閉じてから `runs/issue-<N>/` を消すまでの日数。`null` なら消さない |
-| `sandbox.cli` | `["snpa"]`（`main.ts` から直接起動するなら必須） | sandbox CLI の起動コマンド。先頭が `snpa` なら、PATH からは探さず、動いている `snpa` 自身を `node` の実体で起動する（`start.ts` の `withSelf`）。shim を挟まないので SIGTERM が届く。引数を足すなら `["snpa", "--stacks-dir", "/path"]`。オーケストレーターが `run --request <path>` と `clean --output-dir <dir>` を付ける。どちらかだけ設定を忘れることがないよう、場所だけを書く |
+| `sandbox.cli` | `["snpa"]` | sandbox CLI の起動コマンド。先頭が `snpa` なら、PATH からは探さず、動いている `snpa` 自身を `node` の実体で起動する（`start.ts` の `withSelf`）。shim を挟まないので SIGTERM が届く。引数を足すなら `["snpa", "--stacks-dir", "/path"]`。オーケストレーターが `run --request <path>` と `clean --output-dir <dir>` を付ける。どちらかだけ設定を忘れることがないよう、場所だけを書く |
 | `sandbox.command` / `sandbox.cleanCommand` | — | 廃止。残っていれば起動時にエラー |
 | `sandbox.cleanIntervalMs` | 600000 | 片付けと、保持期間が過ぎた run を調べる間隔 |
 | `sandbox.stallTimeoutMs` / `killGraceMs` / `monitorIntervalMs` | 300000 / 10000 / 1000 | |
-| `proposer.command` / `timeoutMs` | （main では必須）/ 300000 | stdin JSON → stdout JSON 配列。同梱のものは `["snpa", "propose", "claude"]` と `["snpa", "propose", "copilot"]`。先頭の `snpa` は `sandbox.cli` と同じ扱い（下記「差し替え可能なポート」） |
+| `proposer.command` / `timeoutMs` | （`snpa start` では必須）/ 300000 | stdin JSON → stdout JSON 配列。同梱のものは `["snpa", "propose", "claude"]` と `["snpa", "propose", "copilot"]`。先頭の `snpa` は `sandbox.cli` と同じ扱い（下記「差し替え可能なポート」） |
 | `auth.githubTokenEnv` / `claudeOauthTokenEnv` / `anthropicApiKeyEnv` | なし | このプロジェクトで使う認証情報の入った環境変数の名前。Claude の 2 つは片方だけ（「認証情報」） |
 | `labels.*` | `ai:ready` 等 | |
 | `concurrency` | 3 | 同時実行数。`--all` では、`--max-runs` の合計の上限も効く |
@@ -541,7 +541,7 @@ flowchart TD
 ## 差し替え可能なポート（`ports.ts`）
 - `Tracker`: `listByLabel` / `getIssue` / `addComment` / `setLabels` / `labeledAt`。実装は `GitHubTracker`（REST。github.com の実 API で確認済み、GHES は未確認）。一覧系（`listByLabel` / `labeledAt` のイベント）は Link ヘッダーの `rel="next"` を辿って全ページ取得する。イベントは古い順なので、1 ページ目だけでは最後に付いた時刻を取れない。100 ページを超えたとき、または API と別オリジンの URL を指されたときは例外にする（トークンを外に送らない）
 - `Proposer`: `propose({ issue, blockers, specText }) → BlockerProposal[]`。実装は `CommandProposer`（外部コマンド）。
-  - 同梱のコマンドは 2 つ。どちらもホストの CLI で回答案を作る。前からある入口（`src/proposer/claude.ts` / `copilot.ts`）も使える。`command` の相対パスは、起動した場所から見る
+  - 同梱のコマンドは 2 つ。どちらもホストの CLI で回答案を作る。`command` の相対パスは、起動した場所から見る
 
     | | `snpa propose claude` | `snpa propose copilot` |
     |---|---|---|
@@ -575,11 +575,11 @@ flowchart TD
   - `test/e2e.test.ts`（本体は `test/e2e-cases.ts`。各テストの終わりに、sandbox の出力が契約どおりかも確かめる）: 正常系、main 以外の baseBranch、ループ番号の引き継ぎ、再試行、無応答、依存、spec 不足、spec パスの外部参照、同時実行数
   - `test/recovery.e2e.test.ts`: 止めた run が再起動で再開しないこと、完了時のラベルとコメントの伝え直し、終了結果を保存できない場合、再試行の起動失敗、再試行を待つ間の `ai:needs-human` と issue のクローズ、壊れた `state.json`
   - `test/human-loop.e2e.test.ts`: 停止ごとの `resume` / `abort`、不正な回答、適用の途中で落ちた場合、ラベルの更新漏れ、壊れた停止、仕切り直し、`instructions`、反映の失敗の上限、反映済みの回答の訂正、停止の記録の途中で落ちた場合、閉じた issue、`ai:ready` が付いた時刻
-  - `test/shutdown.e2e.test.ts`: `main.ts` を別プロセスで動かし、SIGTERM / SIGKILL で止めてすぐ再起動しても sandbox が同時に 2 つ動かないこと。ラベルの更新を待つ間に shutdown されたら起動しないこと。残った sandbox の停止
-- `test/herdr.e2e.test.ts`: `main.ts` を別プロセスで動かし、偽の herdr に伝える状態、呼ばない条件、コマンドの失敗や無応答、環境変数
+  - `test/shutdown.e2e.test.ts`: `snpa start` を別プロセスで動かし、SIGTERM / SIGKILL で止めてすぐ再起動しても sandbox が同時に 2 つ動かないこと。ラベルの更新を待つ間に shutdown されたら起動しないこと。残った sandbox の停止
+- `test/herdr.e2e.test.ts`: `snpa start` を別プロセスで動かし、偽の herdr に伝える状態、呼ばない条件、コマンドの失敗や無応答、環境変数
 - `test/clean.e2e.test.ts` / `test/retention.e2e.test.ts`: 閉じた issue の volume の片付けと、`runs/` の保持期間
-- `test/check.test.ts`: 起動前の点検（モック fetch、偽の sandbox CLI、`main.ts --check` の実プロセス）。`test/start.test.ts`: `snpa` の置き換え
-- `test/replies.test.ts`（回答の検証）、`test/git.test.ts`（反映コミットの検索と後始末、応答しないリモートの打ち切り）、`test/reply-script.test.ts`（`scripts/reply.ts`。制御文字を端末に出さないことも）
+- `test/check.test.ts`: 起動前の点検（モック fetch、偽の sandbox CLI、`snpa start --check` の実プロセス）。`test/start.test.ts`: `snpa` の置き換え
+- `test/replies.test.ts`（回答の検証）、`test/git.test.ts`（反映コミットの検索と後始末、応答しないリモートの打ち切り）、`test/reply-script.test.ts`（`snpa reply`。制御文字を端末に出さないことも）
 - `test/real/e2e.test.ts`: `e2e.test.ts` と同じ本体を、本物の sandbox CLI で動かす（`pnpm test:real`。Docker が必要。[contract-test.md](contract-test.md)）
 - 偽 CLI は issue タイトルの `[ok|loop|blocked|blocked_empty|cancelled|slow_stop|flaky|crash|fatal|fatal10|stall|hang|loop_blocked|loop_crash|gate|blocked_gate]` で挙動を切り替える
 - `test/proposer.test.ts`: 回答案を作るコマンド（偽の `claude` と `copilot`。出力の検証と作り直し、異常終了、タイムアウト、トークンを渡さないこと。`copilot` は、子プロセスと一時ディレクトリが残らないことも）

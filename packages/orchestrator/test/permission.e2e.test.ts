@@ -3,17 +3,15 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { dirname, join, resolve } from "node:path";
+import { join } from "node:path";
 import { after, describe, it } from "node:test";
-import { fileURLToPath } from "node:url";
 import { readStatus } from "@snpa/common";
 import { TrackerPermissionError } from "../src/orchestrator/ports.js";
-import { T, attemptsOf, body, dirOf, receiptOf, reply, requestOf, settle, setup, sleep, stateOf, type Setup } from "./helpers.js";
+import { SNPA, T, attemptsOf, body, dirOf, receiptOf, reply, requestOf, settle, setup, sleep, stateOf, type Setup } from "./helpers.js";
 
 /* トークンに issue の書き込み権限が無いときの `snpa start`（docs/specs/151-no-write-permission.md） */
 
-/** 起動するもの。SNPA_CLI に snpa の入口の絶対パスを指定すると、`snpa start` で動かす */
-const START = process.env.SNPA_CLI ? [process.env.SNPA_CLI, "start"] : ["--import", "tsx", resolve(dirname(fileURLToPath(import.meta.url)), "../src/main.ts")];
+const START = [SNPA, "start"];
 const until = async (cond: () => boolean, what: string, ms = 30_000) => {
   const deadline = Date.now() + ms;
   while (!cond()) {
@@ -30,7 +28,7 @@ const children: ChildProcess[] = [];
 after(() => children.forEach((c) => c.kill("SIGKILL")));
 
 /**
- * FakeTracker を GitHub の REST API として見せる（main.ts を別プロセスで動かすため）。
+ * FakeTracker を GitHub の REST API として見せる（snpa start を別プロセスで動かすため）。
  * 権限の不足は 403、それ以外の失敗は 500 で返す。respond で、ラベルの変更への応答を差し替えられる。
  */
 async function serve(s: Setup) {

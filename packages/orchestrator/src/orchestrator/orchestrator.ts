@@ -1103,9 +1103,9 @@ export class Orchestrator {
       const specFile = resolveSpecFile(workDir(this.cfg.runsRoot, runId), state.specPath);
       if (!specFile) throw new Error(SPEC_OUTSIDE);
       const specText = existsSync(specFile) ? readFileSync(specFile, "utf8") : null;
-      // 再試行や再起動の後は、着手した後に編集された本文が届く。仕様は specText で渡るので、見えない文がありうる本文は渡さない
+      // 再試行や再起動の後は、着手した後に編集された本文が届く。仕様は specText で渡るので、見えない文がありうる本文は渡さない。表示結果は、点検の有無によらず渡さない
       const body = findUnseen(issue.body, issue.bodyHtml) ? "" : issueSpecText(issue.body);
-      const proposals = await this.d.proposer.propose({ issue: { ...issue, body }, blockers: stop.blockers, specText });
+      const proposals = await this.d.proposer.propose({ issue: { ...issue, body, bodyHtml: undefined }, blockers: stop.blockers, specText });
       writeDraft(this.dir(runId), { stopId: stop.stopId, createdAt: this.now().toISOString(), proposals });
       this.emit(runId, { type: "draft_written", stopId: stop.stopId, round });
       this.log("info", "drafted answers", { runId, stopId: stop.stopId });

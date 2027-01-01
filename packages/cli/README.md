@@ -217,7 +217,7 @@ snpa start --all --check
 - `repo.apiBase` が違うプロジェクトは、まとめて動かせない（トークンを別のホストに送らないため）。github.com と GitHub Enterprise Server を併用するなら、置き場を分け、それぞれの `GITHUB_TOKEN` で `snpa start --all --projects-dir <dir>` を起動する
 - プロジェクトの追加や削除、設定の変更は、起動し直すと反映する
 - 見張りと停止の一覧は、`--all` で全プロジェクトをまとめる（下の「全プロジェクトをまとめて見張る」）
-- 回答と集計は、プロジェクトの `runs` を指定する（例: `snpa reply ~/.snpa/projects/order-api/runs`）
+- 回答は、プロジェクトの `runs` を指定する（例: `snpa reply ~/.snpa/projects/order-api/runs`）
 
 #### プロジェクトごとの認証情報
 指定しなければ、全プロジェクトが起動した環境の `GITHUB_TOKEN` と Claude の認証情報を使う。分けるときは、`config.yaml` に、値の入った**環境変数の名前**を書く。値は書かない。1 件の `snpa start` でも同じように効く。
@@ -343,9 +343,6 @@ user-api/issue-12: 完了 https://github.com/...
 
 ### 実行中の run を 1 件だけ止める
 issue から `ai:running` を外すか、`ai:needs-human` を付ける。1 分ほどで止まり、`resume` で続けられる。やめるなら issue を閉じる。
-
-### 記録を集計する
-`snpa report ./runs` で、run の結果、時間、止まった理由などを集計する。指示書や質問などの文章は出ない。
 
 ### 常駐させる
 `snpa doctor` が示す `node` と CLI の絶対パスで起動する（Volta などの shim を挟むと、終了の合図が届かない）。shim 経由なら、`snpa start --check` でも注意が出る。更新は、止めてから行う。

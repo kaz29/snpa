@@ -69,6 +69,11 @@ describe("配布物", () => {
     assert.doesNotMatch(text, /packages\/|watch\.mjs|このリポジトリの直下で動かす。/);
   });
 
+  it("消した report は、配布物に残らない", () => {
+    assert.equal(snpa("report", home).code, 30);
+    assert.doesNotMatch(readFileSync(ENTRY, "utf8"), /snpa report/);
+  });
+
   it("watch は、入れた配布物だけで見張りを始める", () => {
     const root = join(home, "runs");
     mkdirSync(join(root, "issue-1", "stops"), { recursive: true });

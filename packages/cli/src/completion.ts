@@ -92,7 +92,6 @@ const COMMANDS: Record<string, Command> = {
       "--help": help,
     },
   },
-  report: { about: "run の結果や時間などを数える", args: ["dirs"], options: { "--json": ["flag", "JSON で出力する"], "--help": help } },
   watch: {
     about: "run の記録を見張る",
     args: ["dirs"],

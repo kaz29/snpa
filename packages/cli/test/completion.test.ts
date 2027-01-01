@@ -49,7 +49,7 @@ describe("補完の候補", () => {
   it("オプションは、使い方に載っているものと同じ", () => {
     const flags = (text: string) => new Set(text.match(/--[a-z][a-z-]*/g));
     const offered = new Set(["-", ...complete("")].flatMap((c) => (c === "-" ? complete("-") : complete(c, "-"))));
-    const help = [["--help"], ["reply", "--help"], ["report", "--help"], ["watch", "--help"], ["propose"]].map((a) => snpa(...a)).map((r) => r.out + r.err).join("\n");
+    const help = [["--help"], ["reply", "--help"], ["watch", "--help"], ["propose"]].map((a) => snpa(...a)).map((r) => r.out + r.err).join("\n");
     assert.deepEqual([...offered].sort(), [...flags(help)].sort());
   });
 
@@ -160,7 +160,14 @@ describe("補完の候補", () => {
 
   it("ファイルとディレクトリは、シェルの補完に任せる", () => {
     for (const words of [["start", ""], ["start", "--check", ""], ["run", "--spec", ""]]) assert.deepEqual(complete(...words), [":files"], words.join(" "));
-    for (const words of [["status", ""], ["reply", ""], ["report", "--json", ""], ["clean", "--output-dir", ""]]) assert.deepEqual(complete(...words), [":dirs"], words.join(" "));
+    for (const words of [["status", ""], ["reply", ""], ["clean", "--output-dir", ""]]) assert.deepEqual(complete(...words), [":dirs"], words.join(" "));
+  });
+
+  it("report は消したので、コマンドにも引数にも、知らないコマンドと同じものしか出ない", () => {
+    assert.ok(!complete("").includes("report"));
+    for (const words of [[""], ["-"], ["--json", ""]]) {
+      assert.deepEqual(complete("report", ...words), complete("nope", ...words), words.join(" "));
+    }
   });
 
   it("候補が無いときや、場所を読めないときは、何も出さない", () => {

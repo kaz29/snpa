@@ -28,6 +28,7 @@ import {
   type StopKind,
 } from "@snpa/common";
 import { PROPOSER_TIMEOUT_MS, type Config } from "./config.js";
+import { KILL_GRACE_MS } from "./process-group.js";
 import type { SlotQueue } from "./slots.js";
 import { OrchestratorEvents } from "./events.js";
 import { GitTimeoutError, STOP_PUSH_TIMEOUT_MS, type GitOps } from "./git.js";
@@ -151,6 +152,18 @@ interface PendingLabel {
   since: string;
 }
 
+/** 順番待ちか作成中の回答案 */
+interface DraftJob {
+  issue: Issue;
+  runId: string;
+  round: number;
+  specPath: string;
+  stop: Stop;
+}
+
+/** shutdown で、中断した回答案のコマンドが終わるのを待つ上限。コマンドは SIGKILL まで KILL_GRACE_MS かかる */
+const DRAFT_STOP_WAIT_MS = KILL_GRACE_MS + 1_000;
+
 /** 停止として記録する内容 */
 interface StopInput {
   kind: StopKind;
@@ -202,6 +215,12 @@ export class Orchestrator {
   private nextCleanAt = 0;
   /** runId → これより前には保持期間が過ぎない時刻(epoch ms)。それまでは issue を確かめない */
   private readonly keepUntil = new Map<string, number>();
+  /** 停止の uid → 作成中と順番待ちの回答案。古いものから 1 件ずつ作る */
+  private readonly drafts = new Map<string, DraftJob>();
+  /** 列を処理している間の Promise */
+  private drafting: Promise<void> | null = null;
+  /** shutdown で、作成中の回答案を中断する */
+  private readonly draftAbort = new AbortController();
   /** shutdown が呼ばれた。以後は sandbox を起動しない */
   private stopping = false;
   /** 状態ラベルの変更が権限の不足で断られた。時間をおいても直らないので、以後は何も進めない */
@@ -222,6 +241,10 @@ export class Orchestrator {
 
   get runningCount(): number {
     return this.running.size;
+  }
+  /** 作成中と順番待ちの回答案の件数 */
+  get pendingDrafts(): number {
+    return this.drafts.size;
   }
   get pendingRetries(): number {
     return this.retryQueue.size + this.prepareRetries.size + this.htmlRetries.size;
@@ -322,7 +345,7 @@ export class Orchestrator {
         if (stop?.kind !== "blocked" || last.draft || state?.currentStopId !== stop.stopId) continue;
         if (state.round > this.cfg.maxProposalRounds) continue;
         this.actions++;
-        await this.draftAnswers(issue, state, stop);
+        this.enqueueDraft(issue, state, stop);
       } catch (e) {
         this.log("error", "failed to check recovered stop; will try again", { runId, error: (e as Error).message });
       }
@@ -463,13 +486,19 @@ export class Orchestrator {
     this.events.forget(runId);
   }
 
-  /** 子プロセスを止め、すべて終わるまで待つ（再起動時は recover で再開される）。以後の tick は sandbox を起動しない。 */
+  /**
+   * 子プロセスを止め、すべて終わるまで待つ。回答案の作成は中断して少しだけ待ち、順番待ちの分は始めない
+   * 再起動時は recover で再開される）。以後の tick は sandbox を起動しない。
+   */
   async shutdown(): Promise<void> {
     this.stopping = true;
     this.d.slots?.withdraw();
     const handles = [...this.running.values()].map((r) => r.handle);
     for (const h of handles) h.cancel();
-    await Promise.all(handles.map((h) => h.done));
+    this.draftAbort.abort(new Error("終了するので、回答案の作成を中断しました"));
+    let timer: NodeJS.Timeout | undefined;
+    const draftStopped = Promise.race([this.drafting, new Promise((r) => (timer = setTimeout(r, DRAFT_STOP_WAIT_MS)))]).finally(() => clearTimeout(timer));
+    await Promise.all([draftStopped, ...handles.map((h) => h.done)]);
   }
 
   /* ---------------------------- dispatch ---------------------------- */
@@ -1111,7 +1140,7 @@ export class Orchestrator {
     }
   }
 
-  /** ブロッカーで止め、回答案を作る。回答案を作れなくても、人は質問を見て回答できる。 */
+  /** ブロッカーで止め、回答案を列に積む。回答案を作れなくても、人は質問を見て回答できる。 */
   private async stopBlocked(
     issue: Issue,
     state: RunStateFile,
@@ -1142,29 +1171,65 @@ export class Orchestrator {
       patch: { round },
     });
     // 終了するときは作らない。起動し直した後に checkRecoveredStops が作る
-    if (stop && !limited && !this.denied) await this.draftAnswers(issue, { ...state, round }, stop);
+    if (stop && !limited && !this.denied) this.enqueueDraft(issue, { ...state, round }, stop);
   }
 
-  /** 回答案を作って書く。例外は投げない。 */
-  private async draftAnswers(issue: Issue, state: RunStateFile, stop: Stop): Promise<void> {
-    const { runId, round } = state;
+  /** 回答案を作る列に積む。同じ停止が作成中か順番待ちなら、何もしない。tick は作り終わるのを待たない */
+  private enqueueDraft(issue: Issue, { runId, round, specPath }: RunStateFile, stop: Stop): void {
+    if (this.stopping || this.drafts.has(stop.uid)) return;
+    this.drafts.set(stop.uid, { issue, runId, round, specPath, stop });
+    this.drafting ??= this.runDrafts();
+  }
+
+  private async runDrafts(): Promise<void> {
+    // 処理の間に積まれた分も、続けて作る
+    for (const [uid, job] of this.drafts) {
+      if (this.stopping || this.denied) break;
+      try {
+        await this.draftAnswers(job);
+      } catch (e) {
+        this.log("error", "failed to draft answers", { runId: job.runId, stopId: job.stop.stopId, error: (e as Error).message });
+      }
+      this.drafts.delete(uid);
+    }
+    this.drafts.clear();
+    this.drafting = null;
+  }
+
+  /** この停止が、まだ回答を待っているか。同じ番号でも別の停止に替わっていれば false */
+  private isUnresolved(runId: string, { stopId, uid }: Stop): boolean {
+    const last = readStops(this.dir(runId)).at(-1);
+    if (!last || last.closed || !last.stop.ok || last.stop.value.uid !== uid) return false;
+    // closed.json を書けなくても、state で確定していれば解決済み
+    return this.loadStateOrNull(runId)?.lastClosed?.stopId !== stopId;
+  }
+
+  /** 回答案を作って書く。作る前か書く前に停止が解決していれば、何もしない */
+  private async draftAnswers({ issue, runId, round, specPath, stop }: DraftJob): Promise<void> {
+    const { stopId } = stop;
+    if (!this.isUnresolved(runId, stop)) return;
+    /** 作った結果を使わないか。解決した run のファイルは消されていることもあるので、イベントも書かない */
+    const discarded = () => this.stopping || !this.isUnresolved(runId, stop);
     try {
       const expiresAt = new Date(this.now().getTime() + (this.cfg.proposer?.timeoutMs ?? PROPOSER_TIMEOUT_MS)).toISOString();
-      this.emit(runId, { type: "draft_started", stopId: stop.stopId, round, expiresAt });
-      this.log("info", "drafting answers", { runId, stopId: stop.stopId });
-      const specFile = resolveSpecFile(workDir(this.cfg.runsRoot, runId), state.specPath);
+      this.emit(runId, { type: "draft_started", stopId, round, expiresAt });
+      this.log("info", "drafting answers", { runId, stopId });
+      const specFile = resolveSpecFile(workDir(this.cfg.runsRoot, runId), specPath);
       if (!specFile) throw new Error(SPEC_OUTSIDE);
       const specText = existsSync(specFile) ? readFileSync(specFile, "utf8") : null;
       // 再試行や再起動の後は、着手した後に編集された本文が届く。仕様は specText で渡るので、見えない文がありうる本文は渡さない。表示結果は、点検の有無によらず渡さない
       const body = findUnseen(issue.body, issue.bodyHtml) ? "" : issueSpecText(issue.body);
-      const proposals = await this.d.proposer.propose({ issue: { ...issue, body, bodyHtml: undefined }, blockers: stop.blockers, specText });
-      writeDraft(this.dir(runId), { stopId: stop.stopId, createdAt: this.now().toISOString(), proposals });
-      this.emit(runId, { type: "draft_written", stopId: stop.stopId, round });
-      this.log("info", "drafted answers", { runId, stopId: stop.stopId });
+      const proposals = await this.d.proposer.propose({ issue: { ...issue, body, bodyHtml: undefined }, blockers: stop.blockers, specText }, this.draftAbort.signal);
+      if (discarded()) return;
+      writeDraft(this.dir(runId), { stopId, createdAt: this.now().toISOString(), proposals });
+      this.emit(runId, { type: "draft_written", stopId, round });
+      this.log("info", "drafted answers", { runId, stopId });
     } catch (e) {
+      // 終了で中断したものは失敗にしない。次の起動で作り直す
+      if (discarded()) return;
       const message = (e as Error).message;
-      this.log("error", "failed to draft answers", { runId, stopId: stop.stopId, error: message });
-      this.emit(runId, { type: "draft_failed", stopId: stop.stopId, message });
+      this.log("error", "failed to draft answers", { runId, stopId, error: message });
+      this.emit(runId, { type: "draft_failed", stopId, message });
     }
   }
 

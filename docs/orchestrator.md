@@ -11,7 +11,7 @@ GITHUB_TOKEN=... snpa start --all [--json] [--projects-dir <dir>] [--max-runs <n
 ```
 `snpa` は `npm install -g @snpa/cli` で入るコマンド。リポジトリの中では `node packages/cli/bin/snpa.mjs` で動く（D41）。
 
-`start.ts` は config を検証し、依存（`GitHubTracker` / `CommandProposer` / `GitOps` / `ProcessRunner`）を組み立てて `recover()` → `tick()` を `pollIntervalMs` ごとに回す。SIGINT/SIGTERM を受けると新しい sandbox の起動をやめ、動いている sandbox に SIGTERM を送り、すべて終わるまで待って終了する（`killGraceMs` を過ぎたものは SIGKILL。止めた run は次回起動時の `recover()` で再開）。起動の直前でラベルの更新を待っていた run も起動しない（state は `running` で保存済みなので、同じく `recover()` で再開する）。処理中の tick は 3 秒だけ待つ。常駐の仕組み（systemd など）の停止の猶予は `killGraceMs` より長くする。`node` が Volta の shim だと、shim に送った SIGTERM は本体に届かず、本体が動き続ける。`snpa` を Volta で入れたときの `snpa` も shim なので同じ。常駐させるときは、`snpa doctor` が示す `node` と CLI の絶対パスで起動し、本体に直接シグナルを送る。動いている間に `snpa` や `node` を更新すると、次に起動する sandbox が前の場所を見つけられないことがあるので、止めてから更新する。
+`start.ts` は config を検証し、依存（`GitHubTracker` / `CommandProposer` / `GitOps` / `ProcessRunner`）を組み立てて `recover()` → `tick()` を `pollIntervalMs` ごとに回す。SIGINT/SIGTERM を受けると新しい sandbox の起動をやめ、動いている sandbox に SIGTERM を送り、すべて終わるまで待って終了する（`killGraceMs` を過ぎたものは SIGKILL。止めた run は次回起動時の `recover()` で再開）。起動の直前でラベルの更新を待っていた run も起動しない（state は `running` で保存済みなので、同じく `recover()` で再開する）。処理中の tick は 3 秒だけ待つ。作成中の回答案は、proposer を子プロセスごと止めて（SIGTERM、2 秒後に SIGKILL）中断し、順番待ちの分は始めない（次の起動で作り直す。「回答案の作成」）。SIGHUP（端末を閉じたとき）では後始末を待たず、別のプロセスグループで動かしている git、proposer、`clean` を止めて終わる。常駐の仕組み（systemd など）の停止の猶予は `killGraceMs` より長くする。`node` が Volta の shim だと、shim に送った SIGTERM は本体に届かず、本体が動き続ける。`snpa` を Volta で入れたときの `snpa` も shim なので同じ。常駐させるときは、`snpa doctor` が示す `node` と CLI の絶対パスで起動し、本体に直接シグナルを送る。動いている間に `snpa` や `node` を更新すると、次に起動する sandbox が前の場所を見つけられないことがあるので、止めてから更新する。
 
 常駐を始めるときは、issue を待ち始めたことを示す info のログを 1 回だけ出す。着手できる issue が無くても出るので、待機していることが分かる。`recover()` の後、最初に issue を確認する前に出す。`--check` や、起動時のエラーで終わるときは出さない。
 
@@ -233,7 +233,7 @@ GITHUB_TOKEN=... snpa start --check [-f <path> | <config>]
 ## tick の処理順
 1 回の `tick()` は次を順に実行し、何か処理した件数を返す（0 なら静か）。
 
-1. **flushLabels / flushReadies / flushComments**: 前回までに反映できなかった状態ラベル（`pendingLabel`）、外せなかった Draft（`pendingReady`）、完了のコメント（`pendingComment`）をやり直す。続けて、起動時に `state.json` を読めなかった run を止める（`stopUnreadableRuns`、「`state.json` を読めないとき」）。起動時に停止が未解決だった run は、issue が閉じていれば停止を閉じ、`blocked` の回答案が無ければ作り直す（`checkRecoveredStops`）。
+1. **flushLabels / flushReadies / flushComments**: 前回までに反映できなかった状態ラベル（`pendingLabel`）、外せなかった Draft（`pendingReady`）、完了のコメント（`pendingComment`）をやり直す。続けて、起動時に `state.json` を読めなかった run を止める（`stopUnreadableRuns`、「`state.json` を読めないとき」）。起動時に停止が未解決だった run は、issue が閉じていれば停止を閉じ、`blocked` の回答案が無ければ作り直す列に積む（`checkRecoveredStops`。「回答案の作成」）。
 2. **drainFinished**: 終了した子プロセスの結果を振り分ける（`handleExit`）。shutdown で止めたもの（`cancelledByUs`）は何もしない。処理に失敗した結果（`state.json` を保存できないなど）は次の tick に残し、他の run の処理は続ける。人が止めた run の扱いは [stop-run.md](stop-run.md)「終了の結果との組み合わせ」。
 3. **stopRequested**: 実行中の run のうち、人が `ai:running` を外す・`ai:needs-human` を付ける・issue を閉じる、のどれかをしたものに SIGTERM を送る。間をあけて 2 回確かめてから止め、終わるのは待たない（[stop-run.md](stop-run.md)）。
 4. **startDueRetries**: 再試行待ちのうち時刻が来たものを `resume` で再起動（同時実行数の範囲内）。`pendingLabel` が無いのに、`ai:needs-human` が付いているか `ai:running` が無い（= 人が変えた）issue は再開せず、`needs_human` の停止を作る。閉じた issue は停止を作らず、state を `done` にしてラベルを外す。起動の失敗も再試行として数える（下記）。
@@ -424,7 +424,7 @@ GitHub の rate limit に達したら、応答が示す時刻（`retry-after` �
 ## 停止と回答
 形式と規則は [human-loop.md](human-loop.md)。ここでは実装の入口だけを示す。
 
-- **ブロッカーと回答案**（`stopBlocked`）: 停止を記録してから、`draft_started` を記録し、proposer に指示書本文を渡して回答案を作り、`stops/<stopId>.draft.json` に書く。失敗しても、`spec:` が外を指していても `blocked` のまま残し、人が回答できるようにする。`round + 1 > maxProposalRounds` なら `proposal_round_limit` を記録し、回答案を作らない
+- **ブロッカーと回答案**（`stopBlocked`）: 停止を記録してから、回答案を作る列に積む（「回答案の作成」）。作れなくても、`spec:` が外を指していても `blocked` のまま残し、人が回答できるようにする。`round + 1 > maxProposalRounds` なら `proposal_round_limit` を記録し、回答案を作らない
 - **検証**（`replies.ts` の `judgeReplies`）: 停止・回答・処理結果から「適用する 1 件」と「却下するものと理由」を返す。古い `resume` があれば、反映コミットがリモートにあるかを `findRemoteReplyCommit` で確かめてから判定する。副作用は無い。`snpa reply`（`src/reply.ts`）も書き込む前に同じ `checkReply` を使う
 - **適用**（`processReplies`）:
   1. `blocked` の `resume` なら、前回の途中で残ったものを捨て（`discardReplyLeftovers`）、`syncBranch` の後、`Reply-Key: <停止の uid>/<replyId>` のコミットを探す。無ければ仕様に `renderSpecAddendum`（`## 確定事項（Issue #N / 承認: X）`）を追記し、`Approved-by:` / `AI-Proposed: true` / `Reply-Key:` を付けてコミット・push する。それ以外の `resume` は `syncBranch` だけ
@@ -432,6 +432,29 @@ GitHub の rate limit に達したら、応答が示す時刻（`retry-after` �
   3. `receipts/` と `closed.json` を書き、ラベルを更新して起動する
 - **反映の失敗**: 間隔を空けて `maxRetries` 回までやり直し、上限に達したら後始末をして却下する（`giveUpReply`）
 - **閉じた issue**: `resume` の適用前に確認し、閉じていれば停止を `issue_closed` で閉じる（`closeForIssue`）
+
+### 回答案の作成
+回答案は `tick` の外で、プロジェクトごとに 1 件ずつ作る（[D242](decisions/D242-draft-outside-tick.md)）。`tick` は停止を記録したら列に積んで先に進むので、作成中も、ほかの run の終了の処理、人の停止の指示、再試行、回答の適用、着手は進む。
+
+```mermaid
+sequenceDiagram
+  participant T as tick
+  participant Q as 回答案の列
+  participant P as proposer
+  T->>Q: 停止を記録して積む
+  T->>T: ほかの run の処理を続ける
+  Q->>Q: 停止が未解決かを uid で確かめる
+  Q->>P: draft_started を記録して起動
+  P-->>Q: 回答案
+  Q->>Q: もう一度確かめる
+  Q->>Q: stops/<stopId>.draft.json に書く
+```
+
+- 作る直前と書く直前に、その停止がまだ未解決かを `uid` で確かめる。回答の適用などで解決していれば、作らない、書かない。回答案より先に届いた回答は、そのまま適用する
+- 同じ停止は 2 回積まない（起動時の確認と重なるため）
+- `draft_started` の `expiresAt` は、作り始めた時から数える。順番待ちの間は、イベントを記録しない
+- proposer は別のプロセスグループで動かし、`proposer.timeoutMs` を過ぎたら子プロセスごと止める
+- 列はメモリ上だけに持つ。`snpa start` の終了で中断した分と順番待ちの分は、次の起動で作り直す
 
 ## git の時間の上限
 オーケストレーターが動かす git（clone / fetch / push など）は、1 回 10 分で打ち切る（`GIT_TIMEOUT_MS`）。停止の前の push だけは 1 分。パスワードなどの入力も求めず、聞かれたらその場で失敗させる。`tick` は run を順に処理するので、1 つの git が止まると、ほかの run の終了の処理・再試行・回答の反映・着手もすべて止まる。
@@ -464,7 +487,7 @@ sequenceDiagram
 - sandbox が動かす git（コミット、push）は対象外（[finalize.md](finalize.md)）
 
 ## 閉じた issue の片付け（cleanClosed）
-`cleanIntervalMs` ごとに、`needsClean` の run の issue を `getIssue` で確かめ、閉じていれば `sandbox.cli` に `clean --output-dir <out>` を付けて実行する（上限 60 秒）。実行中・再試行待ち・前回の sandbox が残っている run は対象にしない。issue の確認や片付けに失敗したら、次の機会にやり直す。消すものは [container.md](container.md)「片付け」。`runs/` のファイルは、保持期間が過ぎてから消す（次の節）。
+`cleanIntervalMs` ごとに、`needsClean` の run の issue を `getIssue` で確かめ、閉じていれば `sandbox.cli` に `clean --output-dir <out>` を付けて実行する（上限 60 秒。過ぎたら SIGTERM、2 秒後に SIGKILL で、子プロセスごと止める）。実行中・再試行待ち・前回の sandbox が残っている run は対象にしない。issue の確認や片付けに失敗したら、次の機会にやり直す。消すものは [container.md](container.md)「片付け」。`runs/` のファイルは、保持期間が過ぎてから消す（次の節）。
 
 ## `runs/` の保持期間（removeExpired）
 issue が閉じて `runsRetentionDays`（既定 14 日）たった run は、`runs/issue-<N>/` を丸ごと消す（D36）。`cleanClosed` に続けて、同じ間隔で調べる。
@@ -587,7 +610,8 @@ flowchart TD
   - `test/human-loop.e2e.test.ts`: 停止ごとの `resume` / `abort`、不正な回答、適用の途中で落ちた場合、ラベルの更新漏れ、壊れた停止、仕切り直し、`instructions`、反映の失敗の上限、反映済みの回答の訂正、停止の記録の途中で落ちた場合、閉じた issue、`ai:ready` が付いた時刻
   - `test/shutdown.e2e.test.ts`: `snpa start` を別プロセスで動かし、SIGTERM / SIGKILL で止めてすぐ再起動しても sandbox が同時に 2 つ動かないこと。ラベルの更新を待つ間に shutdown されたら起動しないこと。残った sandbox の停止
 - `test/herdr.e2e.test.ts`: `snpa start` を別プロセスで動かし、偽の herdr に伝える状態、呼ばない条件、コマンドの失敗や無応答、環境変数
-- `test/clean.e2e.test.ts` / `test/retention.e2e.test.ts`: 閉じた issue の volume の片付けと、`runs/` の保持期間
+- `test/clean.e2e.test.ts` / `test/retention.e2e.test.ts`: 閉じた issue の volume の片付けと、`runs/` の保持期間。SIGTERM を無視する `clean` の打ち切り
+- `test/draft-queue.e2e.test.ts` / `test/draft-shutdown.e2e.test.ts`: 回答案を `tick` の外で作ることと、終了で proposer を子プロセスごと止めること
 - `test/check.test.ts`: 起動前の点検（モック fetch、偽の sandbox CLI、`snpa start --check` の実プロセス）。`test/start.test.ts`: `snpa` の置き換え
 - `test/replies.test.ts`（回答の検証）、`test/git.test.ts`（反映コミットの検索と後始末、応答しないリモートの打ち切り）、`test/reply-script.test.ts`（`snpa reply`。制御文字を端末に出さないことも）
 - `test/real/e2e.test.ts`: `e2e.test.ts` と同じ本体を、本物の sandbox CLI で動かす（`pnpm test:real`。Docker が必要。[contract-test.md](contract-test.md)）

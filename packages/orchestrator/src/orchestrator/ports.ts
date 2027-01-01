@@ -57,7 +57,8 @@ export interface BlockerProposal {
 
 /** ブロッカー解消案を作る AI */
 export interface Proposer {
-  propose(input: { issue: Issue; blockers: Blocker[]; specText: string | null }): Promise<BlockerProposal[]>;
+  /** signal が中断されたら、作るのをやめる */
+  propose(input: { issue: Issue; blockers: Blocker[]; specText: string | null }, signal?: AbortSignal): Promise<BlockerProposal[]>;
 }
 
 export type LogLevel = "debug" | "info" | "warn" | "error";

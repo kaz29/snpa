@@ -175,7 +175,7 @@ sequenceDiagram
 1. `stops/<stopId>.json` を書く
 2. `state.json` の `status` を `waiting_human`、`currentStopId` をこの停止、`pendingLabel` を停止に対応するラベルにする。state がまだ無ければ省く
 3. 状態ラベルを更新する（「状態ラベルの更新」）
-4. `blocked` なら回答案を作り、`stops/<stopId>.draft.json` を書く。失敗したらイベントに記録し、停止はそのまま残す
+4. `blocked` なら回答案を作る列に積む。回答案は `tick` の外で作って `stops/<stopId>.draft.json` を書き、その前に停止が解決していれば作らない、書かない（[orchestrator.md](orchestrator.md)「回答案の作成」）。失敗したらイベントに記録し、停止はそのまま残す
 
 - 有効な停止は、run で最後の 1 件だけ。新しい停止を書いたら、それより前の未解決の停止を `superseded` で閉じる。
 - 着手処理中の停止と、`state.json` を読めないための停止（どちらも `abort` のみ）は、同じ `message` の未解決の停止があれば新しく作らない。ラベルの更新に失敗し続けても停止が増えないようにするため。

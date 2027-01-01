@@ -572,12 +572,16 @@ export class Orchestrator {
         try {
           const branch = branchFor(issue);
           forgetSetup(outDir(this.cfg.runsRoot, runId)); // 書きかけを捨てるので、setup が作ったファイルも消えるかもしれない
+          const workdir = workDir(this.cfg.runsRoot, runId);
           const baseSha = await this.d.git.prepareWorkspace({
             cloneUrl: this.cfg.repo.cloneUrl,
-            workdir: workDir(this.cfg.runsRoot, runId),
+            workdir,
             baseBranch: this.cfg.repo.baseBranch,
             branch,
-            warn: (message) => this.log("warn", message, { runId }),
+            onLeft: (what, error) => {
+              if (what === "files") this.log("warn", "failed to discard some leftovers", { runId, error });
+              else this.log("warn", "discarded leftovers may remain in git", { runId, workdir, error });
+            },
           });
           if (existing) await this.d.git.syncBranch(workDir(this.cfg.runsRoot, runId), branch);
           if (issueSpec !== undefined) await this.commitIssueSpec(issue.number, branch, issueSpec, existing?.issueSpec);

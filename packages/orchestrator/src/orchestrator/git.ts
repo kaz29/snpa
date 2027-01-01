@@ -97,6 +97,8 @@ function runGit(args: string[], opts: { cwd?: string; timeoutMs: number; raw?: b
   });
 }
 
+type OnLeft = (what: "files" | "objects", error: string) => void;
+
 /** git CLI の薄いラッパ。作業ブランチの作成・同期・コミット・push だけを担う。 */
 export class GitOps {
   private readonly timeoutMs: number;
@@ -155,10 +157,10 @@ export class GitOps {
   /**
    * 作業ディレクトリを用意し、作業ブランチへチェックアウトする。
    * 既にリモートにブランチがあればそれを使い、無ければ base から作って push する。
-   * 前の実行の書きかけ（未コミットの変更と、追跡していないファイル）は捨てる。捨てきれなければ warn で知らせて続ける。
+   * 前の実行の書きかけ（未コミットの変更と、追跡していないファイル）は捨てる。捨てきれなければ onLeft で知らせて続ける（files は作業ツリーのファイル、objects は git の中に残った内容）。
    * 戻り値は作成時点の base の SHA。
    */
-  async prepareWorkspace(opts: { cloneUrl: string; workdir: string; baseBranch: string; branch: string; warn?: (message: string) => void }): Promise<string> {
+  async prepareWorkspace(opts: { cloneUrl: string; workdir: string; baseBranch: string; branch: string; onLeft?: OnLeft }): Promise<string> {
     const cloned = existsSync(join(opts.workdir, ".git"));
     if (!cloned) {
       mkdirSync(dirname(opts.workdir), { recursive: true });
@@ -172,7 +174,7 @@ export class GitOps {
       }
     }
     await this.git(opts.workdir, ["fetch", "origin"]);
-    if (cloned) await this.discardLeftovers(opts.workdir, opts.warn);
+    if (cloned) await this.discardLeftovers(opts.workdir, opts.onLeft);
     const baseSha = await this.git(opts.workdir, ["rev-parse", `origin/${opts.baseBranch}`]);
     if (await this.remoteBranchExists(opts.workdir, opts.branch)) {
       await this.git(opts.workdir, ["checkout", "-B", opts.branch, `origin/${opts.branch}`]);
@@ -184,7 +186,7 @@ export class GitOps {
   }
 
   /** 書きかけが残っていると checkout が失敗する。秘密情報を含みうるので、stash にも git の中にも残さない。 */
-  private async discardLeftovers(workdir: string, warn: (message: string) => void = () => {}): Promise<void> {
+  private async discardLeftovers(workdir: string, onLeft: OnLeft = () => {}): Promise<void> {
     const attempt = (args: string[]) =>
       this.git(workdir, args).then(() => null, (e: Error) => {
         if (e instanceof GitTimeoutError) throw e;
@@ -198,10 +200,10 @@ export class GitOps {
       failed = await attempt(["clean", "-qffd"]);
       if (!(await this.git(workdir, ["status", "--porcelain", "--untracked-files=normal"]))) break;
     }
-    if (failed) warn(`書きかけの一部を消せませんでした: ${failed}`);
+    if (failed) onLeft("files", failed);
     // sandbox は、テストの前に変更をステージする。その内容は、reset しても git の中に残る
     const unpruned = await attempt(["prune", "--expire=now"]);
-    if (unpruned) warn(`捨てた書きかけの内容が git の中に残っていることがあります。${workdir} で git gc --prune=now を実行してください: ${unpruned}`);
+    if (unpruned) onLeft("objects", unpruned);
   }
 
   /** 人が push した変更を取り込む（fast-forward のみ。force は使わない）。 */

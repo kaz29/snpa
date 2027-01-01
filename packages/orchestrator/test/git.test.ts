@@ -210,8 +210,8 @@ describe("GitOps: 付け直しの準備は、書きかけの変更を捨てる",
     mkdirSync(join(s.wd, "new-dir"));
     writeFileSync(join(s.wd, "new-dir", "untracked.txt"), "追跡していない\n");
     const remote = join(s.wd, "..", "remote.git");
-    const warnings: string[] = [];
-    const prepare = () => s.git.prepareWorkspace({ cloneUrl: remote, workdir: s.wd, baseBranch: "main", branch: B, warn: (m: string) => warnings.push(m) });
+    const left: string[] = [];
+    const prepare = () => s.git.prepareWorkspace({ cloneUrl: remote, workdir: s.wd, baseBranch: "main", branch: B, onLeft: (what, error) => left.push(`${what}: ${error}`) });
     /** 人が別の clone から、作業ブランチにコミットを push する */
     const humanPush = (path: string, content: string) => {
       const other = join(s.wd, "..", "human");
@@ -228,7 +228,7 @@ describe("GitOps: 付け直しの準備は、書きかけの変更を捨てる",
       assert.equal(existsSync(join(s.wd, "new-dir", "untracked.txt")), false);
       assert.equal(sh(s.wd, "stash", "list"), "", "stash には残さない");
     };
-    return { ...s, prepare, humanPush, assertClean, warnings };
+    return { ...s, prepare, humanPush, assertClean, left };
   }
 
   it("リモートが進んでいなくても捨てる", async () => {
@@ -280,7 +280,7 @@ describe("GitOps: 付け直しの準備は、書きかけの変更を捨てる",
     const blob = sh(s.wd, "rev-parse", ":staged.txt");
     await s.prepare();
     assert.throws(() => sh(s.wd, "cat-file", "-e", blob));
-    assert.deepEqual(s.warnings, []);
+    assert.deepEqual(s.left, []);
   });
 
   it("消せないディレクトリがあっても、知らせて準備を続ける", { skip: process.getuid?.() === 0 && "root は権限に関係なく消せる" }, async () => {
@@ -293,7 +293,7 @@ describe("GitOps: 付け直しの準備は、書きかけの変更を捨てる",
       const sha = s.humanPush("spec.md", "人の変更\n");
       await s.prepare();
       assert.deepEqual([s.head(), s.read("spec.md"), existsSync(join(s.wd, "staged.txt"))], [sha, "人の変更\n", false]);
-      assert.match(s.warnings.join("\n"), /stuck/);
+      assert.match(s.left.join("\n"), /^files: .*stuck/);
     } finally {
       chmodSync(stuck, 0o755);
     }

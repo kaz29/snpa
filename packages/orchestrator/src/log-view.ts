@@ -117,6 +117,8 @@ const RULES = new Map<string, Rule>([
   ["failed to clean up workspace of rejected reply", rule("受け付けなかった回答の後始末ができませんでした")],
   ["failed to comment", rule((m) => (m.issueId === undefined ? "issue にコメントできませんでした" : `issue #${str(m.issueId)} にコメントできませんでした`))],
   ["failed to write event", rule("出来事を記録できませんでした")],
+  ["failed to discard some leftovers", rule("前の実行の書きかけの一部を消せませんでした")],
+  ["discarded leftovers may remain in git", rule((m) => `捨てた書きかけの内容が git の中に残っていることがあります。${str(m.workdir)} で git gc --prune=now を実行してください`)],
   ["failed to update state", rule("状態ファイルを更新できませんでした")],
 
   ["dependency still open; skipping", repeated((m) => `依存の #${str(m.dependency)} がまだ閉じていないので、待っています`)],

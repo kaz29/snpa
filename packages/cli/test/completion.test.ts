@@ -74,6 +74,17 @@ describe("補完の候補", () => {
     assert.ok(!complete("skill", "install", "--user", "-").includes("--user"));
   });
 
+  for (const command of ["watch", "reply"]) {
+    it(`${command} の --all と --projects-dir を補完でき、--all なら runsRoot を補完しない`, () => {
+      const options = complete(command, "-");
+      assert.ok(options.includes("--all") && options.includes("--projects-dir"), options.join());
+      assert.deepEqual(complete(command, "--all", "--projects-dir", ""), [":dirs"]);
+      assert.deepEqual(complete(command, "--all", "").filter((c) => !c.startsWith("-")), []);
+      assert.ok(!complete(command, "--all", "-").includes("--all"));
+      assert.ok(!complete(command, "runs", "-").includes("--all"));
+    });
+  }
+
   it("指定済みのオプションは出さない。何度も書けるものは出す", () => {
     assert.ok(!complete("run", "--spec", "a.md", "-").includes("--spec"));
     assert.ok(complete("run", "--spec", "a.md", "").includes("--stack"));

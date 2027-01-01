@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { IsoDateTime } from "@snpa/common";
 import type { Config } from "./config.js";
 import { TrackerPermissionError, type Logger, type Tracker } from "./ports.js";
 import type { RunStateFile } from "./state.js";
@@ -13,6 +14,8 @@ import type { RunStateFile } from "./state.js";
 /** 残っている用事。ready は Draft を外す PR の番号、comment は投稿するコメントの本文 */
 export const Completion = z.looseObject({
   id: z.string().min(1),
+  /** 完了した時刻。ai:ready が、その後に付け直されたものかを見分ける。以前の版の state を読み替えた記録には無い */
+  since: IsoDateTime.optional(),
   ready: z.number().int().optional(),
   comment: z.string().min(1).optional(),
 });
@@ -20,9 +23,9 @@ export type Completion = z.infer<typeof Completion>;
 
 type Task = "ready" | "comment";
 type Tasks = Pick<Completion, Task>;
-type Pending = Tasks & { id: string; issueId: string };
+type Pending = Tasks & { id: string; since?: string; issueId: string };
 
-export const newCompletion = (tasks: Tasks): Completion => ({ id: randomUUID(), ...tasks });
+export const newCompletion = (since: Date, tasks: Tasks): Completion => ({ id: randomUUID(), since: since.toISOString(), ...tasks });
 
 /** state の記録から用事を消す。知らない項目がある記録は、新しい版の用事かもしれないので残す */
 function removeTask(state: RunStateFile, task: Task): void {
@@ -30,7 +33,7 @@ function removeTask(state: RunStateFile, task: Task): void {
   const rest: Completion = { ...state.completion };
   delete rest[task];
   // 以前の版の state を読み替えた記録には、値が undefined の用事があるので、キーの有無ではなく値で見る
-  state.completion = Object.entries(rest).some(([k, v]) => k !== "id" && v !== undefined) ? rest : undefined;
+  state.completion = Object.entries(rest).some(([k, v]) => k !== "id" && k !== "since" && v !== undefined) ? rest : undefined;
 }
 
 export class Completions {
@@ -54,9 +57,9 @@ export class Completions {
 
   /** state の記録を、この後に行う用事として覚える。前の記録は置き換える */
   load({ runId, issueId, completion }: RunStateFile): void {
-    const { id, ready, comment } = completion ?? {};
+    const { id, since, ready, comment } = completion ?? {};
     if (id === undefined || (ready === undefined && comment === undefined)) this.pending.delete(runId);
-    else this.pending.set(runId, { id, issueId, ready, comment });
+    else this.pending.set(runId, { id, since, issueId, ready, comment });
   }
 
   hasComment(runId: string): boolean {
@@ -101,8 +104,8 @@ export class Completions {
     const p = this.pending.get(runId);
     if (p?.ready === undefined || this.d.denied() || this.d.labelPending(runId)) return;
     try {
-      // 完了のラベルを付けるときに ai:ready は外すので、付いていれば人が付け直したもの
-      if ((await this.d.tracker.getIssue(p.issueId)).labels.includes(this.d.config.labels.ready)) {
+      if (await this.relabeled(p)) {
+        this.d.log("info", `${this.d.config.labels.ready} が付け直されたので、PR #${p.ready} の Draft の解除を取りやめました。次に完了したときに外します`, { runId, pr: p.ready });
         this.cancelReady(runId);
         return;
       }
@@ -127,6 +130,17 @@ export class Completions {
     }
     this.d.acted();
     this.done(runId, p.id, "ready");
+  }
+
+  /** 完了した後に、人が ai:ready を付け直したか */
+  private async relabeled({ issueId, since }: Pending): Promise<boolean> {
+    const { ready } = this.d.config.labels;
+    if (!(await this.d.tracker.getIssue(issueId)).labels.includes(ready)) return false;
+    if (since === undefined) return true;
+    // 完了のラベルを付けるときに外した ai:ready が、直後の読み取りにはまだ残っていることがあるので、付いた時刻で見分ける
+    const at = await this.d.tracker.labeledAt(issueId, ready);
+    if (!at) throw new Error(`${ready} が付いた時刻を取得できません`);
+    return Date.parse(at) > Date.parse(since);
   }
 
   /** 投稿してから state に記録するまでに落ちると 2 回投稿するが、伝わらないよりよい。 */

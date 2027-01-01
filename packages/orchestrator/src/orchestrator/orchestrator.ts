@@ -1117,7 +1117,7 @@ export class Orchestrator {
       // 権限が無ければコメントもできないので、起動し直した後に投稿する
       if (this.denied) {
         this.updateState(runId, (state) => {
-          state.completion = newCompletion({ comment: body });
+          state.completion = newCompletion(this.now(), { comment: body });
           this.completions.load(state);
         });
       }
@@ -1518,7 +1518,7 @@ export class Orchestrator {
     state.status = "done";
     state.instructions = undefined;
     state.pendingLabel = { label, since: this.now().toISOString() };
-    if (comment) state.completion = newCompletion({ comment, ready: prNumber });
+    if (comment) state.completion = newCompletion(this.now(), { comment, ready: prNumber });
     saveState(this.cfg.runsRoot, state);
     this.pendingLabels.set(state.runId, { issueId: state.issueId, ...state.pendingLabel });
     if (comment) this.completions.load(state);

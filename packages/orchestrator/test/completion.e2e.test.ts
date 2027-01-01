@@ -108,7 +108,7 @@ describe("完了の記録", { concurrency: 4 }, () => {
 
     s.tracker.readyFails = false;
     await quiet(s.orch);
-    assert.deepEqual(completionOf(s, 1), { id: first.id, comment: first.comment }, "済んだ用事だけを消す");
+    assert.deepEqual(completionOf(s, 1), { id: first.id, since: first.since, comment: first.comment }, "済んだ用事だけを消す");
 
     fail.on = false;
     await quiet(s.orch);

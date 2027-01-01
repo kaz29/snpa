@@ -308,7 +308,7 @@ push できなくても、しなくても、停止は記録し、`message` に�
 | `resolutions` | 承認済み解消内容（累積し、再開のたびに request に入れる） |
 | `needsClean` | 起動した後、まだ片付けていない。issue が閉じて `clean` が成功したら `false` に戻す |
 | `pendingLabel` | issue にまだ反映できていない状態ラベル。`label: null` は「すべて外す」 |
-| `completion` | 完了の記録。`id` と、残っている用事の `ready`（Draft を外す PR の番号）と `comment`（issue に投稿する本文）。下記「完了の記録」 |
+| `completion` | 完了の記録。`id`、完了した時刻の `since` と、残っている用事の `ready`（Draft を外す PR の番号）と `comment`（issue に投稿する本文）。下記「完了の記録」 |
 | `issueSpec` | 指示書としてコミットした issue の本文（[issue-spec.md](issue-spec.md)）。`spec:` の行で指定した run には無い |
 | `issueTitle` | 着手したときの issue の題名（下記「issue の書き換え」） |
 | `branch`, `baseSha`, `specPath`, `stack`, `issueId`, `issueNumber` | |
@@ -390,19 +390,20 @@ flowchart LR
 
 | 用事 | 行う条件 | 取りやめ |
 |---|---|---|
-| Draft の解除（`ready`） | ラベルを反映済みで、`ai:ready` が付いていない | する |
+| Draft の解除（`ready`） | ラベルを反映済みで、完了した後に `ai:ready` が付け直されていない | する |
 | コメント（`comment`） | 条件は無い。ラベルや Draft の解除が失敗しても投稿する | しない |
 
 - 取りやめるのは、`ai:ready` の付け直し、次の run の着手・再開、停止の記録のとき
+- `ai:ready` が付いていたら、付いた時刻を `since` と比べ、後に付いたものだけを付け直しとみなす。完了のラベルを付けるときに外した `ai:ready` が、直後の読み取りに残っていても取りやめないため。時刻を取得できなければ、次の tick で決める。取りやめたらログに出す
 - 記録は run ごとに最後の 1 件。次の記録ができたら置き換え、前の未投稿のコメントは投稿しない
 - 用事を実行している間に記録が置き換わったら（`id` が違う）、新しい記録の用事は消さない
 - 投稿の直後、記録から消す前に落ちると同じコメントが 2 件になるが、伝わらないよりよいので許容する
 - 停止のコメントはやり直さない（内容は `stops/` にある）。ただし、ラベルを変える権限が無くて終了するときは、コメントだけの記録にして、起動し直した後に投稿する
 - 投稿していないコメントがある run のファイルは、保持期間を過ぎても消さない
 
-例: `ai:review` を付けられない間に完了した run は、コメントだけを先に投稿し、`{ "id": "…", "ready": 12 }` が残る。ラベルを付けられた後に、PR #12 の Draft を外して記録を消す。
+例: `ai:review` を付けられない間に完了した run は、コメントだけを先に投稿し、`{ "id": "…", "since": "…", "ready": 12 }` が残る。ラベルを付けられた後に、PR #12 の Draft を外して記録を消す。
 
-以前の版の `pendingReady` / `pendingComment` は、読むときに `completion`（`id` は `legacy`）に移し、新しくは書かない。この記録がある版より前に戻すと、残った用事は実行されず、保存で失われる。
+以前の版の `pendingReady` / `pendingComment` は、読むときに `completion`（`id` は `legacy`。`since` は無いので、`ai:ready` が付いていれば取りやめる）に移し、新しくは書かない。この記録がある版より前に戻すと、残った用事は実行されず、保存で失われる。
 
 ### 完了した PR の Draft を外す
 `ai:review` を付けた後、`status.pr` の番号の PR の Draft を外す（D55）。設定は無く、いつも行う。REST では外せないので、GraphQL の `markPullRequestReadyForReview` を使う。

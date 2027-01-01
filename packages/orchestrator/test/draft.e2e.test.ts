@@ -328,6 +328,67 @@ describe("完了した run の PR の Draft を外す", { concurrency: 4 }, () =
     assert.equal(s.tracker.pull(18).draft, false, "次の run の完了で外す");
   });
 
+  /** 実行中に ai:ready を付けてから完了させる。完了した後の getIssue は、外したはずの ai:ready をまだ返す */
+  async function finishWithStaleReady(s: Setup, orch: Orchestrator, n: number) {
+    add(s, n, "[gate]");
+    await until(orch, () => orch.runningCount === 1, "run の開始");
+    await until(orch, () => !s.tracker.labelsOf(String(n)).includes("ai:ready"), "着手のラベルの反映");
+    s.tracker.humanLabels(String(n), "ai:ready");
+    const getIssue = s.tracker.getIssue.bind(s.tracker);
+    s.tracker.getIssue = async (id) => {
+      const issue = await getIssue(id);
+      return issue.labels.includes("ai:review") ? { ...issue, labels: [...issue.labels, "ai:ready"] } : issue;
+    };
+    writeFileSync(join(dirOf(s, n), "out", "release"), "");
+    await until(orch, () => orch.runningCount === 0, "run の完了");
+  }
+
+  it("実行中に付いた ai:ready を外した直後に、GitHub が古いラベルを返しても、Draft を外す", T, async () => {
+    const s = setup();
+    await finishWithStaleReady(s, s.orch, 22);
+    await quiet(s.orch);
+    assert.deepEqual(s.tracker.labelsOf("22"), ["ai:review"]);
+    assert.equal(attemptsOf(s, 22), 1);
+    assert.equal(s.tracker.pull(22).draft, false);
+    assert.equal(completionOf(s, 22), undefined);
+  });
+
+  for (const restart of [false, true]) {
+    it(`ai:ready が付いた時刻を取得できなければ、取りやめずに、${restart ? "再起動した後" : "次の tick "}で決める`, T, async () => {
+      const s = setup();
+      s.tracker.failNext("labeledAt", 1_000);
+      await finishWithStaleReady(s, s.orch, 23);
+      assert.equal(s.tracker.pull(23).draft, true);
+      assert.equal(completionOf(s, 23)?.ready, 23);
+
+      const orch = restart ? s.make() : s.orch;
+      if (restart) orch.recover();
+      s.tracker.failNext("labeledAt", 0);
+      await quiet(orch);
+      assert.equal(s.tracker.pull(23).draft, false);
+    });
+  }
+
+  it("ai:ready の付け直しで Draft の解除を取りやめたら、対象の PR をログに出す", T, async () => {
+    const s = setup({ concurrency: 1 });
+    const l = logged(s);
+    add(s, 24);
+    await finishWithDraft(s, l.orch, 24);
+    add(s, 25, "[gate]"); // 次の run が着手できないように、枠を埋める
+    await until(l.orch, () => l.orch.runningCount === 1, "ほかの run の開始");
+    s.tracker.humanLabels("24", "ai:ready");
+    await l.orch.tick();
+    await l.orch.tick();
+    const cancelled = l.logs.filter((x) => x.level === "info" && /Draft の解除を取りやめ/.test(x.text));
+    assert.equal(cancelled.length, 1);
+    assert.match(cancelled[0]!.text, /PR #24 /);
+    assert.equal(s.tracker.pull(24).draft, true);
+
+    writeFileSync(join(dirOf(s, 25), "out", "release"), "");
+    s.tracker.readyFails = false;
+    await quiet(l.orch);
+  });
+
   it("項目の無い以前の版の state.json も読め、既に完了している run の PR は変えない", T, async () => {
     const s = setup();
     add(s, 20);

@@ -1,6 +1,8 @@
 /** テスト用: 中断されるまで終わらないフローで CLI を動かす。HANG=1 なら中断にも応じない。 */
+import { writeFileSync } from "node:fs";
 import { main } from "../src/cli.js";
 
+if (process.env.PID_FILE) writeFileSync(process.env.PID_FILE, String(process.pid));
 const code = await main(process.argv.slice(2), {
   heartbeatMs: 50,
   cancelGraceMs: 300,

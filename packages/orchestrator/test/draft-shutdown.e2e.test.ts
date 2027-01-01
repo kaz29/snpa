@@ -53,7 +53,7 @@ process.stdin.on("data", (d) => (input += d)).on("end", () => {
 `;
 
 describe("snpa start の終了と proposer", { concurrency: 2 }, () => {
-  // SIGHUP は、端末を閉じたときに届く。後始末をせずに、そのシグナルで終わる
+  // SIGHUP は、端末を閉じたときに届く
   for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
     it(`${signal} で終了すると、proposer の子プロセスが残らず、次の起動で回答案を作り直す`, T, async () => {
       const gh = await fakeGitHub();
@@ -74,13 +74,7 @@ describe("snpa start の終了と proposer", { concurrency: 2 }, () => {
       await first.wait(() => pids().length === 2, "proposer と、その子の起動");
       leftovers.push(...pids());
       assert.ok(pids().every(alive));
-      if (signal === "SIGHUP") {
-        first.child.kill(signal);
-        await first.exitCode();
-        assert.equal(first.child.signalCode, signal);
-      } else {
-        await first.stop(signal);
-      }
+      await first.stop(signal);
 
       const deadline = Date.now() + 5_000;
       while (pids().some(alive) && Date.now() < deadline) await sleep(30);

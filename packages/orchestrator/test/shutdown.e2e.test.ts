@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -23,6 +23,11 @@ const lifecycle = (s: Setup, n: number) => {
   const p = join(dirOf(s, n), "out", "lifecycle.log");
   return existsSync(p) ? readFileSync(p, "utf8").trim().split("\n") : [];
 };
+/** 新しい端末で、シェルを挟まずに動かすコマンド（`ssh -t host snpa start` などと同じ）。BSD と util-linux で引数が違う */
+const inTerminal = (argv: string[]) =>
+  process.platform === "linux"
+    ? ["script", "-qc", `exec ${argv.map((a) => `'${a.replaceAll("'", "'\\''")}'`).join(" ")}`, "/dev/null"]
+    : ["script", "-q", "/dev/null", ...argv];
 const children: ChildProcess[] = [];
 after(() => children.forEach((c) => c.kill("SIGKILL")));
 
@@ -50,8 +55,9 @@ async function serve(s: Setup) {
     ...rest, repo: { ...repo, apiBase: `http://127.0.0.1:${(server.address() as AddressInfo).port}` },
     proposer: { command: ["true"] }, pollIntervalMs: 100, sandbox: { ...s.config.sandbox, killGraceMs: 8_000 },
   }));
-  return () => {
-    const child = spawn(process.execPath, [...START, configPath], { env: { ...process.env, GITHUB_TOKEN: "dummy-token" }, stdio: ["ignore", "pipe", "inherit"] });
+  return (command: (argv: string[]) => string[] = (argv) => argv) => {
+    const [cmd, ...args] = command([process.execPath, ...START, configPath]);
+    const child = spawn(cmd!, args, { env: { ...process.env, GITHUB_TOKEN: "dummy-token" }, stdio: ["ignore", "pipe", "inherit"] });
     children.push(child);
     child.stdout!.resume();
     return { child, exited: new Promise<number | null>((r) => child.on("close", (code) => r(code))) };
@@ -132,6 +138,28 @@ describe("オーケストレーターの終了と再起動", { concurrency: true
     first.child.kill("SIGHUP"); // 2 回届いても、後始末は打ち切らない
     assert.equal(await first.exited, 0);
     assert.deepEqual(lifecycle(s, 1), ["start 1", "end 1"]);
+  });
+
+  it("snpa start を直接動かしている端末を閉じても、固まらずに、後始末をしてから終わる", T, async () => {
+    const s = setup();
+    s.tracker.add({ number: 1, title: "[slow_stop]", body, labels: ["ai:ready"] });
+    const terminal = (await serve(s))(inTerminal);
+    await until(() => lifecycle(s, 1).length === 1, "start");
+    const locks = () => readdirSync(s.config.runsRoot).filter((f) => f.startsWith(".snpa-start-"));
+    assert.equal(locks().length, 1);
+    const { pid } = JSON.parse(readFileSync(join(s.config.runsRoot, locks()[0]!), "utf8")) as { pid: number };
+    terminal.child.kill("SIGKILL"); // 端末が閉じ、snpa に SIGHUP が届く
+    try {
+      // SIGHUP でそのまま落ちたときも、固まったときも、占有のファイルが残る
+      await until(() => locks().length === 0, "runsRoot の占有の解除", 15_000);
+    } catch (e) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        // 終了している
+      }
+      throw e;
+    }
   });
 
   it("sandbox は、リポジトリの中ではなく、出力先で起動する", T, async () => {

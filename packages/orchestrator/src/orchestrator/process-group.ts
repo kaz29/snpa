@@ -20,8 +20,10 @@ const killAll = () => {
   for (const [pid, signal] of running) killGroup(pid, signal);
 };
 process.on("exit", killAll);
-// 端末を閉じたときの SIGHUP では exit が呼ばれないので、止めてから、同じシグナルで終わる
+// 端末を閉じたときの SIGHUP では exit が呼ばれないので、止めてから、同じシグナルで終わる。
+// 後始末をする処理がほかにあれば（snpa start）、任せる。終わるときに exit で止まる
 process.once("SIGHUP", () => {
+  if (process.listenerCount("SIGHUP") > 0) return;
   killAll();
   process.kill(process.pid, "SIGHUP");
 });

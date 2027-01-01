@@ -161,7 +161,17 @@ describe("Sandbox（実際の Docker）", { skip: noDocker }, () => {
       const deadline = Date.now() + 60_000;
       while (!existsSync(join(p.workdir, "started")) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
       assert.ok(existsSync(join(p.workdir, "started")), output);
-      process.kill(-child.pid!, "SIGHUP"); // docker のコマンドを含む全体に届く
+      // 端末とシェルの両方から届くことがある。後始末の docker を動かしている間にも届くよう、終わるまで送り続ける
+      const hangup = () => {
+        try {
+          process.kill(-child.pid!, "SIGHUP"); // docker のコマンドを含む全体に届く
+        } catch {
+          // 終了している
+        }
+      };
+      hangup();
+      const again = setInterval(hangup, 20);
+      void closed.then(() => clearInterval(again));
       assert.equal(await closed, 130, output);
       assert.equal(readStatus(p.req.outputDir)!.state, "cancelled");
       assert.deepEqual(ids(p.key, "ps"), []);

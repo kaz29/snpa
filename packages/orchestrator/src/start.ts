@@ -336,10 +336,12 @@ async function serve(targets: Target[], { note, herdr, json, slots }: RunOptions
     ]);
     finish(failed ? 1 : code);
   };
+  // 端末を閉じた後に初めて触ると、Node が端末を開こうとして固まるので、先に開いておく
+  const outputs = [process.stdout, process.stderr];
   for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
     process.on(sig, () => {
       // 端末を閉じた。後始末の間のログは書けないので、そのエラーで落ちないようにする（console が受け止めるのは、最初の 1 回だけ）
-      if (sig === "SIGHUP") for (const stream of [process.stdout, process.stderr]) stream.on("error", () => {});
+      if (sig === "SIGHUP") for (const stream of outputs) stream.on("error", () => {});
       if (!stopping) log("info", `received ${sig}; stopping children`);
       void stop(0);
     });

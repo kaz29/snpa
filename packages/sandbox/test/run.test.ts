@@ -225,6 +225,23 @@ describe("snpa CLI（実プロセス）", () => {
     assert.equal(s.status().state, "cancelled");
     assert.ok(s.events().some((e) => e.type === "log"), "後始末を待っている");
   });
+
+  it("直接動かしている端末を閉じても、固まらずに、後始末を終えて cancelled を書く", async () => {
+    const s = setup();
+    const argv = [process.execPath, "--import", "tsx", HANGING, "run", "--request", s.requestPath];
+    // シェルを挟まない（`ssh -t host snpa run` などと同じ）。BSD と util-linux で引数が違う
+    const [cmd, ...args] = process.platform === "linux"
+      ? ["script", "-qc", `exec ${argv.map((a) => `'${a.replaceAll("'", "'\\''")}'`).join(" ")}`, "/dev/null"]
+      : ["script", "-q", "/dev/null", ...argv];
+    const pidFile = join(dirname(s.requestPath), "pid");
+    const p = start(cmd!, args, here, { PID_FILE: pidFile });
+    for (let i = 0; i < 200 && readStatus(s.req.outputDir)?.phase !== "test_impl"; i++) await sleep(50);
+    p.child.kill("SIGKILL"); // 端末が閉じ、CLI に SIGHUP が届く
+    for (let i = 0; i < 200 && s.status().state === "running"; i++) await sleep(50);
+    if (s.status().state === "running") process.kill(Number(readFileSync(pidFile, "utf8")), "SIGKILL"); // 固まったものを残さない
+    assert.equal(s.status().state, "cancelled");
+    assert.ok(s.events().some((e) => e.type === "log"), "後始末を待っている");
+  });
 });
 
 describe("起動した場所の設定", () => {

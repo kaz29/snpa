@@ -7,7 +7,7 @@ import { createLogView } from "../src/log-view.js";
 import { GitTimeoutError } from "../src/orchestrator/git.js";
 import { Orchestrator } from "../src/orchestrator/orchestrator.js";
 import { saveState } from "../src/orchestrator/state.js";
-import { T, attemptsOf, body, clock, closings, dirOf, lastStop, reply, requestOf, settle, setup, sleep, stateOf, switchScenario, type Setup } from "./helpers.js";
+import { T, attemptsOf, body, clock, closings, completionOf, dirOf, lastStop, reply, requestOf, settle, setup, sleep, stateOf, switchScenario, type Setup } from "./helpers.js";
 
 /** 実行中に落ちた想定にする。直前の停止は、仕切り直しで解決済みにする */
 type LogEntry = Parameters<ReturnType<typeof createLogView>>[0];
@@ -200,7 +200,7 @@ describe("e2e: 失敗と再起動からの復旧", () => {
         assert.deepEqual(s.tracker.labelsOf(id), [labelFails ? "ai:running" : "ai:review"]);
         assert.equal(s.tracker.comments.get(id)?.length ?? 0, commentFails ? 0 : 1, "片方が失敗しても、もう片方は伝える");
         const st = stateOf(s, n);
-        assert.deepEqual([st.status, !!st.pendingLabel, !!st.pendingComment], ["done", !!labelFails, !!commentFails]);
+        assert.deepEqual([st.status, !!st.pendingLabel, !!completionOf(s, n)?.comment], ["done", !!labelFails, !!commentFails]);
 
         const orch = restart ? s.make() : s.orch;
         if (restart) orch.recover();
@@ -208,7 +208,7 @@ describe("e2e: 失敗と再起動からの復旧", () => {
         assert.deepEqual(s.tracker.labelsOf(id), ["ai:review"]);
         assert.equal(s.tracker.comments.get(id)!.length, 1);
         assert.match(s.tracker.lastComment(id)!.body, /PRを作成しました/);
-        assert.deepEqual([stateOf(s, n).pendingLabel, stateOf(s, n).pendingComment], [undefined, undefined]);
+        assert.deepEqual([stateOf(s, n).pendingLabel, completionOf(s, n)?.comment], [undefined, undefined]);
         assert.equal(attemptsOf(s, n), 1);
       });
     }

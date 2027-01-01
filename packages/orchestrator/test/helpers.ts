@@ -122,6 +122,10 @@ export const clock = () => {
 export const dirOf = (s: Setup, n: number) => join(s.config.runsRoot, `issue-${n}`);
 export const stateOf = (s: Setup, n: number) => loadState(s.config.runsRoot, `issue-${n}`)!;
 export const requestOf = (s: Setup, n: number) => RunRequest.parse(JSON.parse(readFileSync(join(dirOf(s, n), "out", "request.json"), "utf8")));
+/** state.json をそのまま読む。スキーマを通さないので、書かれている項目がそのまま分かる */
+export const stateJson = (s: Setup, n: number): Record<string, any> => JSON.parse(readFileSync(join(dirOf(s, n), "state.json"), "utf8"));
+/** 完了の記録。残っている用事は、Draft を外す PR の番号（ready）と、投稿するコメントの本文（comment） */
+export const completionOf = (s: Setup, n: number) => stateJson(s, n).completion as { id: string; ready?: number; comment?: string } | undefined;
 /** 偽の sandbox と Claude の挙動は題名で決まる。題名は着手したときのもので固定されるので、途中で変えるときは state も書き換える */
 export function switchScenario(s: Setup, n: number, title: string): void {
   s.tracker.issues.get(String(n))!.title = title;

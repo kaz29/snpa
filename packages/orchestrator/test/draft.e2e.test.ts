@@ -5,7 +5,7 @@ import { describe, it } from "node:test";
 import { Orchestrator } from "../src/orchestrator/orchestrator.js";
 import type { LogLevel } from "../src/orchestrator/ports.js";
 import { saveState } from "../src/orchestrator/state.js";
-import { T, attemptsOf, body, dirOf, lastStop, reply, settle, setup, sleep, stateOf, switchScenario, type Setup } from "./helpers.js";
+import { T, attemptsOf, body, completionOf, dirOf, lastStop, reply, settle, setup, sleep, stateOf, switchScenario, type Setup } from "./helpers.js";
 
 /* 完了した run の PR の Draft を外す（docs/specs/issue-192.md） */
 
@@ -283,7 +283,7 @@ describe("完了した run の PR の Draft を外す", { concurrency: 4 }, () =
     const s = setup({ maxRetries: 0 }, { now });
     add(s, 21);
     await finishWithDraft(s, s.orch, 21);
-    assert.equal(stateOf(s, 21).pendingReady, 21);
+    assert.equal(completionOf(s, 21)?.ready, 21);
 
     const sync = s.git.syncBranch.bind(s.git);
     s.git.syncBranch = async (workdir, branch) => {

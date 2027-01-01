@@ -18,7 +18,6 @@ const USAGE = `${SANDBOX_USAGE}
   snpa reply <runsRoot> [...]         止まった run の質問を表示し、回答する（詳しくは snpa reply --help）
   snpa reply --all [--projects-dir <dir>]
                                       start --all の全プロジェクトの、止まった run を表示する
-  snpa report [--json] <runsRoot>     run の結果、時間、止まった理由などを数える。指示書や質問などの文章は出さない
   snpa watch <runsRoot> [--since <ISO 時刻>]
                                       run の記録を見張り、停止や完了を 1 行ずつ出す。読むだけで、何も書かない
   snpa watch --all [--projects-dir <dir>] [--since <ISO 時刻>]
@@ -50,8 +49,6 @@ export async function main(argv: string[], entry: string): Promise<number> {
       return (await import("@snpa/orchestrator/start")).start(args, { self: [process.execPath, entry] });
     case "reply":
       return (await import("@snpa/orchestrator/reply")).reply(args, await projects());
-    case "report":
-      return (await import("@snpa/orchestrator/report")).report(args);
     case "watch":
       return (await import("@snpa/orchestrator/watch")).watch(args, await projects());
     case "skill":

@@ -320,7 +320,7 @@ describe("出しているログの message に、対応する文がある", () =
     const text = expression.slice(1, -1);
     if (expression.startsWith('"')) return [{ level, message: text }];
     if (text === "${reason}; retry scheduled") return reasons.map((r) => ({ level, message: `${r}; retry scheduled` }));
-    if (text === "received ${sig}; stopping children") return ["SIGINT", "SIGTERM"].map((s) => ({ level, message: `received ${s}; stopping children` }));
+    if (text === "received ${sig}; stopping children") return ["SIGINT", "SIGTERM", "SIGHUP"].map((s) => ({ level, message: `received ${s}; stopping children` }));
     unreadable.push(expression);
     return [];
   });

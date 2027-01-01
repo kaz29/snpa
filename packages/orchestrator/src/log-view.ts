@@ -102,6 +102,7 @@ const RULES = new Map<string, Rule>([
   ["stopping run by human request", rule((m) => `${STOP_SIGNAL.get(str(m.signal)) ?? "人の操作があった"}ので、実行を止めます`)],
   ["received SIGINT; stopping children", SIGNAL_TEXT("SIGINT")],
   ["received SIGTERM; stopping children", SIGNAL_TEXT("SIGTERM")],
+  ["received SIGHUP; stopping children", SIGNAL_TEXT("SIGHUP")],
   ["failed to report state to herdr", rule("herdr に状態を伝えられません")],
   ["failed to summarize runs for herdr", rule("herdr に伝える状態を調べられません")],
 

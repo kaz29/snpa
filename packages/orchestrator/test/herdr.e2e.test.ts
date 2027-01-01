@@ -321,7 +321,7 @@ describe("herdr への状態の報告", { concurrency: 4 }, () => {
     await p.stop();
   });
 
-  for (const sig of ["SIGINT", "SIGTERM"] as const) {
+  for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
     it(`${sig} で終わるときに、伝えた状態を取り消す`, T, async () => {
       const s = setup();
       const herdr = fakeHerdr(s);

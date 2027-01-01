@@ -11,7 +11,7 @@ GITHUB_TOKEN=... snpa start --all [--json] [--projects-dir <dir>] [--max-runs <n
 ```
 `snpa` は `npm install -g @snpa/cli` で入るコマンド。リポジトリの中では `node packages/cli/bin/snpa.mjs` で動く（D41）。
 
-`start.ts` は config を検証し、依存（`GitHubTracker` / `CommandProposer` / `GitOps` / `ProcessRunner`）を組み立てて `recover()` → `tick()` を `pollIntervalMs` ごとに回す。SIGINT/SIGTERM を受けると新しい sandbox の起動をやめ、動いている sandbox に SIGTERM を送り、すべて終わるまで待って終了する（`killGraceMs` を過ぎたものは SIGKILL。止めた run は次回起動時の `recover()` で再開）。起動の直前でラベルの更新を待っていた run も起動しない（state は `running` で保存済みなので、同じく `recover()` で再開する）。処理中の tick は 3 秒だけ待つ。作成中の回答案は、proposer を子プロセスごと止めて（SIGTERM、2 秒後に SIGKILL）中断し、順番待ちの分は始めない（次の起動で作り直す。「回答案の作成」）。SIGHUP（端末を閉じたとき）では後始末を待たず、別のプロセスグループで動かしている git、proposer、`clean` を止めて終わる。常駐の仕組み（systemd など）の停止の猶予は `killGraceMs` より長くする。`node` が Volta の shim だと、shim に送った SIGTERM は本体に届かず、本体が動き続ける。`snpa` を Volta で入れたときの `snpa` も shim なので同じ。常駐させるときは、`snpa doctor` が示す `node` と CLI の絶対パスで起動し、本体に直接シグナルを送る。動いている間に `snpa` や `node` を更新すると、次に起動する sandbox が前の場所を見つけられないことがあるので、止めてから更新する。
+`start.ts` は config を検証し、依存（`GitHubTracker` / `CommandProposer` / `GitOps` / `ProcessRunner`）を組み立てて `recover()` → `tick()` を `pollIntervalMs` ごとに回す。SIGINT/SIGTERM/SIGHUP（端末を閉じた）を受けると新しい sandbox の起動をやめ、動いている sandbox に SIGTERM を送り、すべて終わるまで待って終了する（`killGraceMs` を過ぎたものは SIGKILL。止めた run は次回起動時の `recover()` で再開）。起動の直前でラベルの更新を待っていた run も起動しない（state は `running` で保存済みなので、同じく `recover()` で再開する）。処理中の tick は 3 秒だけ待つ。作成中の回答案は、proposer を子プロセスごと止めて（SIGTERM、2 秒後に SIGKILL）中断し、順番待ちの分は始めない（次の起動で作り直す。「回答案の作成」）。別のプロセスグループで動かしている git と `clean` が残っていれば、終わるときに止める。常駐の仕組み（systemd など）の停止の猶予は `killGraceMs` より長くする。`node` が Volta の shim だと、shim に送った SIGTERM は本体に届かず、本体が動き続ける。`snpa` を Volta で入れたときの `snpa` も shim なので同じ。常駐させるときは、`snpa doctor` が示す `node` と CLI の絶対パスで起動し、本体に直接シグナルを送る。動いている間に `snpa` や `node` を更新すると、次に起動する sandbox が前の場所を見つけられないことがあるので、止めてから更新する。
 
 常駐を始めるときは、issue を待ち始めたことを示す info のログを 1 回だけ出す。着手できる issue が無くても出るので、待機していることが分かる。`recover()` の後、最初に issue を確認する前に出す。`--check` や、起動時のエラーで終わるときは出さない。
 
@@ -163,7 +163,7 @@ flowchart LR
 状態ラベルの変更が、権限の不足（rate limit ではない 403。`TrackerPermissionError`）で断られたら、`snpa start` は終了コード 1 で終える（D45）。着手、回答による再開、自動再試行、終わった run の後始末のどれでも同じ。`--all` では、そのプロジェクトだけを止める（「複数のプロジェクト」）。
 
 - 着手や再開では、sandbox を起動しない
-- 動いているほかの run は、SIGINT/SIGTERM を受けたときと同じ手順で終わらせる
+- 動いているほかの run は、SIGINT/SIGTERM/SIGHUP を受けたときと同じ手順で終わらせる
 - 終える前に、必要な権限（Issues: Read and write）、トークンの対象に対象リポジトリが入っているかの確認、直した後の起動し直しを、エラーのログに 1 回出す
 - 権限を直して起動し直すと、途中だった着手、再開、後始末は続きから動く。受理済みの回答は失わない。停止と完了のコメントは、起動し直した後に投稿する。ただし、着手前に止まった issue（本文が空など、state が無いもの）では、ラベルだけを付け、停止のコメントは投稿しない（内容は `stops/` にある）。権限が無いままなら、sandbox を起動せずに再び終える
 - 通信の失敗、5xx、rate limit では終えず、次の tick でやり直す
@@ -456,6 +456,9 @@ sequenceDiagram
 - proposer は別のプロセスグループで動かし、`proposer.timeoutMs` を過ぎたら子プロセスごと止める
 - 列はメモリ上だけに持つ。`snpa start` の終了で中断した分と順番待ちの分は、次の起動で作り直す
 
+## GitHub の要求の時間の上限
+オーケストレーターの GitHub への要求は、1 回ごとに 30 秒で打ち切る（応答の本文を読み終えるまで。複数ページの一覧は、ページごと）。打ち切りは、ほかの取得の失敗と同じに扱い、次の tick などでやり直す。書き込みをその場で送り直すことはしない。打ち切っても、GitHub 側では書き込みが済んでいることがある。sandbox の要求は、この上限とは別。
+
 ## git の時間の上限
 オーケストレーターが動かす git（clone / fetch / push など）は、1 回 10 分で打ち切る（`GIT_TIMEOUT_MS`）。停止の前の push だけは 1 分。パスワードなどの入力も求めず、聞かれたらその場で失敗させる。`tick` は run を順に処理するので、1 つの git が止まると、ほかの run の終了の処理・再試行・回答の反映・着手もすべて止まる。
 
@@ -608,12 +611,12 @@ flowchart TD
   - `test/e2e.test.ts`（本体は `test/e2e-cases.ts`。各テストの終わりに、sandbox の出力が契約どおりかも確かめる）: 正常系、main 以外の baseBranch、ループ番号の引き継ぎ、再試行、無応答、依存、spec 不足、spec パスの外部参照、同時実行数
   - `test/recovery.e2e.test.ts`: 止めた run が再起動で再開しないこと、完了時のラベルとコメントの伝え直し、終了結果を保存できない場合、再試行の起動失敗、再試行を待つ間の `ai:needs-human` と issue のクローズ、壊れた `state.json`
   - `test/human-loop.e2e.test.ts`: 停止ごとの `resume` / `abort`、不正な回答、適用の途中で落ちた場合、ラベルの更新漏れ、壊れた停止、仕切り直し、`instructions`、反映の失敗の上限、反映済みの回答の訂正、停止の記録の途中で落ちた場合、閉じた issue、`ai:ready` が付いた時刻
-  - `test/shutdown.e2e.test.ts`: `snpa start` を別プロセスで動かし、SIGTERM / SIGKILL で止めてすぐ再起動しても sandbox が同時に 2 つ動かないこと。ラベルの更新を待つ間に shutdown されたら起動しないこと。残った sandbox の停止
+  - `test/shutdown.e2e.test.ts`: `snpa start` を別プロセスで動かし、SIGINT / SIGTERM / SIGHUP / SIGKILL で止めてすぐ再起動しても sandbox が同時に 2 つ動かないこと。ラベルの更新を待つ間に shutdown されたら起動しないこと。残った sandbox の停止
 - `test/herdr.e2e.test.ts`: `snpa start` を別プロセスで動かし、偽の herdr に伝える状態、呼ばない条件、コマンドの失敗や無応答、環境変数
 - `test/clean.e2e.test.ts` / `test/retention.e2e.test.ts`: 閉じた issue の volume の片付けと、`runs/` の保持期間。SIGTERM を無視する `clean` の打ち切り
 - `test/draft-queue.e2e.test.ts` / `test/draft-shutdown.e2e.test.ts`: 回答案を `tick` の外で作ることと、終了で proposer を子プロセスごと止めること
 - `test/check.test.ts`: 起動前の点検（モック fetch、偽の sandbox CLI、`snpa start --check` の実プロセス）。`test/start.test.ts`: `snpa` の置き換え
-- `test/replies.test.ts`（回答の検証）、`test/git.test.ts`（反映コミットの検索と後始末、応答しないリモートの打ち切り）、`test/reply-script.test.ts`（`snpa reply`。制御文字を端末に出さないことも）
+- `test/replies.test.ts`（回答の検証）、`test/git.test.ts`（反映コミットの検索と後始末、応答しないリモートの打ち切り）、`test/process-group.test.ts`（SIGHUP で止めるか、後始末をする側に任せるか）、`test/reply-script.test.ts`（`snpa reply`。制御文字を端末に出さないことも）
 - `test/real/e2e.test.ts`: `e2e.test.ts` と同じ本体を、本物の sandbox CLI で動かす（`pnpm test:real`。Docker が必要。[contract-test.md](contract-test.md)）
 - 偽 CLI は issue タイトルの `[ok|loop|blocked|blocked_empty|cancelled|slow_stop|flaky|crash|fatal|fatal10|stall|hang|loop_blocked|loop_crash|gate|blocked_gate]` で挙動を切り替える
 - `test/proposer.test.ts`: 回答案を作るコマンド（偽の `claude`。出力の検証と作り直し、異常終了、タイムアウト、トークンを渡さないこと、一時ディレクトリが残らないこと）。`test/copilot-removed.test.ts`: 消した `snpa propose copilot` の案内

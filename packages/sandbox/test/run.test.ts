@@ -196,19 +196,52 @@ describe("snpa CLI（実プロセス）", () => {
     assert.match(usage.output, /usage:/);
   });
 
-  for (const hang of [false, true]) {
-    it(`SIGTERM: ${hang ? "後始末が終わらなくても" : "後始末を待って"} cancelled を書き、130 で終わる`, async () => {
-      const s = setup();
-      const p = start(process.execPath, ["--import", "tsx", HANGING, "run", "--request", s.requestPath], here, hang ? { HANG: "1" } : {});
-      for (let i = 0; i < 200 && readStatus(s.req.outputDir)?.phase !== "test_impl"; i++) await sleep(50);
-      p.child.kill("SIGTERM");
-      const { code, output } = await p.done;
-      assert.equal(code, 130, output);
-      assert.deepEqual([s.status().state, s.status().exitCode, s.status().error], ["cancelled", 130, null]);
-      assert.equal(s.events().some((e) => e.type === "log"), !hang, "後始末中のイベントは残る");
-      assert.equal(s.events().at(-1)!.type, "run_finished");
-    });
+  for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+    for (const hang of [false, true]) {
+      it(`${sig}: ${hang ? "後始末が終わらなくても" : "後始末を待って"} cancelled を書き、130 で終わる`, async () => {
+        const s = setup();
+        const p = start(process.execPath, ["--import", "tsx", HANGING, "run", "--request", s.requestPath], here, hang ? { HANG: "1" } : {});
+        for (let i = 0; i < 200 && readStatus(s.req.outputDir)?.phase !== "test_impl"; i++) await sleep(50);
+        p.child.kill(sig);
+        const { code, output } = await p.done;
+        assert.equal(code, 130, output);
+        assert.deepEqual([s.status().state, s.status().exitCode, s.status().error], ["cancelled", 130, null]);
+        assert.equal(s.events().some((e) => e.type === "log"), !hang, "後始末中のイベントは残る");
+        assert.equal(s.events().at(-1)!.type, "run_finished");
+      });
+    }
   }
+
+  it("端末が閉じて出力先が無くなっても、SIGHUP で後始末を終えてから 130 で終わる", async () => {
+    const s = setup();
+    const p = start(process.execPath, ["--import", "tsx", HANGING, "run", "--request", s.requestPath], here);
+    for (let i = 0; i < 200 && readStatus(s.req.outputDir)?.phase !== "test_impl"; i++) await sleep(50);
+    p.child.stdout.destroy(); // 閉じた端末には書けない
+    p.child.stderr.destroy();
+    p.child.kill("SIGHUP");
+    p.child.kill("SIGHUP"); // 2 回届いても、後始末は打ち切らない
+    const { code } = await p.done;
+    assert.equal(code, 130);
+    assert.equal(s.status().state, "cancelled");
+    assert.ok(s.events().some((e) => e.type === "log"), "後始末を待っている");
+  });
+
+  it("直接動かしている端末を閉じても、固まらずに、後始末を終えて cancelled を書く", async () => {
+    const s = setup();
+    const argv = [process.execPath, "--import", "tsx", HANGING, "run", "--request", s.requestPath];
+    // シェルを挟まない（`ssh -t host snpa run` などと同じ）。BSD と util-linux で引数が違う
+    const [cmd, ...args] = process.platform === "linux"
+      ? ["script", "-qc", `exec ${argv.map((a) => `'${a.replaceAll("'", "'\\''")}'`).join(" ")}`, "/dev/null"]
+      : ["script", "-q", "/dev/null", ...argv];
+    const pidFile = join(dirname(s.requestPath), "pid");
+    const p = start(cmd!, args, here, { PID_FILE: pidFile });
+    for (let i = 0; i < 200 && readStatus(s.req.outputDir)?.phase !== "test_impl"; i++) await sleep(50);
+    p.child.kill("SIGKILL"); // 端末が閉じ、CLI に SIGHUP が届く
+    for (let i = 0; i < 200 && s.status().state === "running"; i++) await sleep(50);
+    if (s.status().state === "running") process.kill(Number(readFileSync(pidFile, "utf8")), "SIGKILL"); // 固まったものを残さない
+    assert.equal(s.status().state, "cancelled");
+    assert.ok(s.events().some((e) => e.type === "log"), "後始末を待っている");
+  });
 });
 
 describe("起動した場所の設定", () => {

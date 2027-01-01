@@ -3,7 +3,10 @@ import { RunFailure } from "./flow.js";
 import { createRedactor, fragmentLength } from "./redact.js";
 
 export interface DockerOptions {
-  /** 中断されたら docker コマンドを止める。コンテナの中のプロセスは止まらないので、別にコンテナを消すこと */
+  /**
+   * 中断されたら docker コマンドを止める。コンテナの中のプロセスは止まらないので、別にコンテナを消すこと。
+   * 渡さなければ、端末の Ctrl-C や、端末を閉じたときのシグナルでも止まらない（後始末など、途中で止めると残りが出るもの）
+   */
   signal?: AbortSignal;
   /** 標準入力に渡す内容 */
   input?: string;
@@ -35,7 +38,8 @@ export const MAX_LINE = 8_192;
 export function docker(args: string[], opts: DockerOptions = {}): Promise<DockerResult> {
   opts.signal?.throwIfAborted();
   return new Promise((resolve, reject) => {
-    const child = spawn("docker", args, { stdio: ["pipe", "pipe", "pipe"], signal: opts.signal });
+    // 端末のシグナルはグループ全体に届くので、止めてはいけないものは別のグループで動かす
+    const child = spawn("docker", args, { stdio: ["pipe", "pipe", "pipe"], signal: opts.signal, detached: !opts.signal });
     let stdout = "";
     let timedOut = false;
     const timer = opts.timeoutMs === undefined ? undefined : setTimeout(() => {

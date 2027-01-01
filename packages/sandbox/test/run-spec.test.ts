@@ -287,29 +287,32 @@ describe("run --spec", () => {
     assert.match(req.runId, /^spec-[0-9a-f]{6}$/);
   });
 
-  it("実プロセス: 準備中に Ctrl-C を押すと、git も止めて 130 で終わる", { timeout: 30_000 }, async () => {
-    const s = setup();
-    const server = createServer(); // 応答しないリモート
-    /** つながったら呼ばれる。disconnected は、git の通信用のプロセスまで止まると終わる */
-    let disconnected: Promise<unknown> | undefined;
-    const connected = new Promise<void>((done) => server.once("connection", (socket) => {
-      disconnected = new Promise((gone) => socket.on("error", () => {}).once("close", gone).resume());
-      done();
-    }));
-    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-    git(s.repo, "remote", "set-url", "origin", `http://127.0.0.1:${(server.address() as AddressInfo).port}/o/r.git`);
-    const bin = resolve(dirname(fileURLToPath(import.meta.url)), "../bin/snpa.mjs");
-    const child = spawn(process.execPath, [bin, "run", "--spec", SPEC, "--stack", "s", "--stacks-dir", s.stacksDir, "--runs-root", s.runsRoot, "--github", "o/r"], { cwd: s.repo, detached: true });
-    let output = "";
-    for (const stream of [child.stdout, child.stderr]) stream.on("data", (d) => (output += d));
-    const closed = new Promise<number | null>((done) => child.on("close", done));
-    await connected;
-    process.kill(-child.pid!, "SIGINT"); // 端末の Ctrl-C は、子も含めた全体に届く
-    assert.equal(await closed, 130, output);
-    assert.match(output, /中断しました/);
-    await disconnected;
-    server.close();
-  });
+  for (const [sig, what] of [["SIGINT", " Ctrl-C を押す"], ["SIGHUP", "端末を閉じる"]] as const) {
+    it(`実プロセス: 準備中に${what}と、git も止めて 130 で終わる`, { timeout: 30_000 }, async () => {
+      const s = setup();
+      const server = createServer(); // 応答しないリモート
+      /** つながったら呼ばれる。disconnected は、git の通信用のプロセスまで止まると終わる */
+      let disconnected: Promise<unknown> | undefined;
+      const connected = new Promise<void>((done) => server.once("connection", (socket) => {
+        disconnected = new Promise((gone) => socket.on("error", () => {}).once("close", gone).resume());
+        done();
+      }));
+      await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+      server.unref(); // 失敗しても、テストのプロセスが終われるようにする
+      git(s.repo, "remote", "set-url", "origin", `http://127.0.0.1:${(server.address() as AddressInfo).port}/o/r.git`);
+      const bin = resolve(dirname(fileURLToPath(import.meta.url)), "../bin/snpa.mjs");
+      const child = spawn(process.execPath, [bin, "run", "--spec", SPEC, "--stack", "s", "--stacks-dir", s.stacksDir, "--runs-root", s.runsRoot, "--github", "o/r"], { cwd: s.repo, detached: true });
+      let output = "";
+      for (const stream of [child.stdout, child.stderr]) stream.on("data", (d) => (output += d));
+      const closed = new Promise<number | null>((done) => child.on("close", done));
+      await connected;
+      process.kill(-child.pid!, sig); // 端末からの合図は、子も含めた全体に届く
+      assert.equal(await closed, 130, output);
+      assert.match(output, /中断しました/);
+      await disconnected;
+      server.close();
+    });
+  }
 
   it("loopStartAfter: 終わり方ごとの続ける位置", () => {
     const at = (state: Status["state"], changed: boolean) => loopStartAfter({ state, loop: { current: 2, max: 5 } }, changed);

@@ -136,7 +136,7 @@ CLI が追記する 1 行 1 JSON。共通項目 `schemaVersion, runId, seq, ts`�
 
 ## 6. CLI 側の義務（契約上）
 - `status.json` は原子的に書く。running 中は `heartbeatAt` を約 30 秒ごとに更新する（オーケストレーターは status.json / events.jsonl の mtime で無応答を検知する。既定 5 分）。
-- SIGTERM を受けたらコンテナを止め、`cancelled` を書いて 130 で終了する（猶予後 SIGKILL される。既定 10 秒）。
+- SIGTERM（SIGINT、SIGHUP も同じ）を受けたらコンテナを止め、`cancelled` を書いて 130 で終了する（猶予後 SIGKILL される。既定 10 秒）。
 - 秘密情報をログ・イベントに出さない。
 - `blocked` で止まるときは `blockers[]` を 1 件以上入れる（空だとオーケストレーターは needs-human に回す）。
 - `status.loop.current` は `loopStart` から始める。

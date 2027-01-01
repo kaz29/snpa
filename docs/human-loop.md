@@ -166,7 +166,7 @@ sequenceDiagram
 
 - `resume` すると `ai:running` になる。
 - `abort` は sandbox を起動せずに run を終える。state があれば `done` にし、状態ラベル（`ai:*`）をすべて外す。issue は open のままにし、ブランチと `runs/` は残す。後から `ai:ready` を付ければ仕切り直せる。
-- `ai:ready` の付け直しは「回答なしの仕切り直し」として残す。3 つの回数を 0 に戻し、未解決の停止を `restarted` で閉じる。
+- `ai:ready` の付け直しは「回答なしの仕切り直し」として残す。3 つの回数を 0 に戻し、未解決の停止を `restarted` で閉じる。作業ブランチはリモートの内容から始め、`work/` の書きかけは捨てる（[orchestrator.md](orchestrator.md)「停止の前の push」）。
 - `ai:blocked` の issue は、これまでどおり `ai:ready` の対象外。仕切り直すには先に `abort` する。
 
 ## 停止の記録

@@ -153,6 +153,7 @@ export class GitOps {
   /**
    * 作業ディレクトリを用意し、作業ブランチへチェックアウトする。
    * 既にリモートにブランチがあればそれを使い、無ければ base から作って push する。
+   * 前の実行の書きかけ（未コミットの変更と、追跡していないファイル）は捨てる。
    * 戻り値は作成時点の base の SHA。
    */
   async prepareWorkspace(opts: { cloneUrl: string; workdir: string; baseBranch: string; branch: string }): Promise<string> {
@@ -168,6 +169,9 @@ export class GitOps {
       }
     }
     await this.git(opts.workdir, ["fetch", "origin"]);
+    // 書きかけが残っていると checkout が失敗する。秘密情報を含みうるので、stash にも残さない
+    await this.git(opts.workdir, ["reset", "-q", "--hard"]);
+    await this.git(opts.workdir, ["clean", "-qffd"]); // -ff は、中に作られた別のリポジトリも消す
     const baseSha = await this.git(opts.workdir, ["rev-parse", `origin/${opts.baseBranch}`]);
     if (await this.remoteBranchExists(opts.workdir, opts.branch)) {
       await this.git(opts.workdir, ["checkout", "-B", opts.branch, `origin/${opts.branch}`]);

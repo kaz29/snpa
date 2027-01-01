@@ -818,19 +818,27 @@ export class Orchestrator {
     }
     const L = this.cfg.labels;
     const why = signal === "needsHuman" ? `\`${L.needsHuman}\` が付けられた` : `\`${L.running}\` が外された`;
-    // 中断された sandbox は push しない。残したまま人が push すると履歴が分かれ、再開のときに取り込めなくなる
-    let unpushed = "";
-    try {
-      await this.d.git.push(workDir(this.cfg.runsRoot, runId), state.branch);
-    } catch (e) {
-      unpushed = `\n作業ブランチを push できませんでした。\`${runId}/work\` に、push できていないコミットが残っていることがあります: ${(e as Error).message}`;
-    }
+    const unpushed = await this.pushWork(state);
     await this.recordStop(issue, runId, {
       kind: "needs_human",
       resumable: true,
       message: `${why}ため、実行を止めました。\`resume\` で回答すると続けられます。${unpushed}`,
       ...seen,
     });
+  }
+
+  /**
+   * `resume` で続けられる停止を記録する前に、作業ブランチを push する。
+   * 中断された sandbox は push しない。残したままだと、`ai:ready` の付け直しで作業ブランチから外れ、人が push すると履歴が分かれて取り込めなくなる。
+   * 戻り値は停止の文に足す案内（push できれば空）。
+   */
+  private async pushWork({ runId, branch }: RunStateFile): Promise<string> {
+    try {
+      await this.d.git.push(workDir(this.cfg.runsRoot, runId), branch);
+      return "";
+    } catch (e) {
+      return `\n作業ブランチを push できませんでした。\`${runId}/work\` に、push できていないコミットが残っていることがあります。\`${this.cfg.labels.ready}\` を付け直すとリモートの作業ブランチの内容から始めるので、そのコミットは作業ブランチから外れ、書きかけの変更は捨てます: ${(e as Error).message}`;
+    }
   }
 
   private async handleExit(issue: Issue, exit: RunExit, stop?: StopSignal): Promise<void> {
@@ -897,7 +905,8 @@ export class Orchestrator {
         break;
       }
       case "cancelled": {
-        await this.recordStop(issue, runId, { kind: "needs_human", resumable: true, message: "実行が中断されました。", ...seen });
+        const unpushed = await this.pushWork(state);
+        await this.recordStop(issue, runId, { kind: "needs_human", resumable: true, message: `実行が中断されました。${unpushed}`, ...seen });
         break;
       }
       default: {
@@ -905,10 +914,11 @@ export class Orchestrator {
         const retryable = exit.stalled || isRetryable(code, status);
         if (retryable && this.scheduleRetry(state, "run failed")) break;
         const why = exit.stalled ? "無応答のため停止しました" : (status?.error?.message ?? `終了コード ${code}`);
+        const unpushed = await this.pushWork(state);
         await this.recordStop(issue, runId, {
           kind: "failed",
           resumable: true,
-          message: `実行に失敗しました（再試行 ${state.retries}回後）: ${why}\nログ: \`${join(outDir(this.cfg.runsRoot, runId), "cli.log")}\``,
+          message: `実行に失敗しました（再試行 ${state.retries}回後）: ${why}\nログ: \`${join(outDir(this.cfg.runsRoot, runId), "cli.log")}\`${unpushed}`,
           ...seen,
         });
       }
@@ -987,10 +997,11 @@ export class Orchestrator {
     const { runId } = state;
     this.log("error", "run failed to start", { runId, error: e.message });
     if (this.scheduleRetry(state, "run failed to start")) return;
+    const unpushed = await this.pushWork(state);
     await this.recordStop(issue, runId, {
       kind: "needs_human",
       resumable: true,
-      message: `sandbox を起動できませんでした（再試行 ${state.retries}回後）: ${e.message}`,
+      message: `sandbox を起動できませんでした（再試行 ${state.retries}回後）: ${e.message}${unpushed}`,
     });
   }
 

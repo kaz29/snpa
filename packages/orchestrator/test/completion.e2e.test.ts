@@ -351,6 +351,40 @@ describe("以前の版の state.json に残った用事", { concurrency: 4 }, ()
     assertNoOldFields(s, 21);
   });
 
+  it("pendingComment だけが残っていれば、投稿した後に記録を消す", T, async () => {
+    const s = setup();
+    await doneRun(s, 26, { pendingComment: old(26).pendingComment });
+    await restarted(s);
+    assert.deepEqual(commentsOf(s, 26), [old(26).pendingComment]);
+    assert.deepEqual(s.tracker.readyCalls, []);
+    assert.equal(completionOf(s, 26), undefined);
+    assertNoOldFields(s, 26);
+  });
+
+  it("pendingReady だけが残っていれば、Draft を外した後に記録を消す", T, async () => {
+    const s = setup();
+    await doneRun(s, 27, { pendingReady: 27 });
+    await restarted(s);
+    assert.equal(s.tracker.pull(27).draft, false);
+    assert.equal(readyCount(s, 27), 1);
+    assert.deepEqual(commentsOf(s, 27), []);
+    assert.equal(completionOf(s, 27), undefined);
+    assertNoOldFields(s, 27);
+  });
+
+  it("pendingReady だけが残っていて ai:ready が付いていれば、取りやめて記録を消す", T, async () => {
+    const s = setup();
+    await doneRun(s, 28, { pendingReady: 28 });
+    // 次の run が state を書き直すと取りやめの結果が分からないので、回答待ちにして着手させない
+    s.tracker.humanLabels("28", "ai:blocked");
+    s.tracker.humanLabels("28", "ai:ready");
+    await restarted(s);
+    assert.equal(attemptsOf(s, 28), 1);
+    assert.deepEqual(s.tracker.readyCalls, []);
+    assert.equal(completionOf(s, 28), undefined);
+    assertNoOldFields(s, 28);
+  });
+
   it("一部が失敗したら、残った用事だけを新しい記録の形で保存し、次の再起動でも続ける", T, async () => {
     const s = setup();
     await doneRun(s, 22, old(22));

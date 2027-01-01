@@ -48,6 +48,17 @@ const RATE_LIMIT_DEFAULT_MS = 60_000;
 /** GitHub の枠は 1 時間ごとに戻る。応答の時刻がおかしくても、これより長くは待たない */
 const RATE_LIMIT_MAX_MS = 60 * 60_000;
 
+/** 要求 1 回の上限（本文を読み終えるまで）。応答が無いと fetch は数分待ち、その間このプロジェクトの処理が止まる */
+const REQUEST_TIMEOUT_MS = 30_000;
+
+/** 本文まで読み終えた応答 */
+interface Reply {
+  ok: boolean;
+  status: number;
+  headers: Headers;
+  text: string;
+}
+
 /** GitHub Issues を Tracker として使うアダプタ（REST API。REST でできないことは GraphQL）。 */
 export class GitHubTracker implements Tracker {
   private readonly base: string;
@@ -65,54 +76,62 @@ export class GitHubTracker implements Tracker {
     this.limit = o.rateLimit ?? { limitedUntil: 0 };
   }
 
-  private async send(method: string, url: string, body?: unknown, accept = "application/vnd.github+json"): Promise<Response> {
+  private async send(method: string, url: string, body?: unknown, accept = "application/vnd.github+json"): Promise<Reply> {
     if (this.now() < this.limit.limitedUntil) {
       throw new Error(`GitHub の rate limit に達したため、${new Date(this.limit.limitedUntil).toISOString()} まで要求を送りません（${method} ${url}）`);
     }
-    const res = await this.f(url, {
-      method,
-      headers: {
-        Authorization: `Bearer ${this.o.token}`,
-        Accept: accept,
-        "X-GitHub-Api-Version": "2022-11-28",
-        ...(body ? { "Content-Type": "application/json" } : {}),
-      },
-      body: body ? JSON.stringify(body) : undefined,
-    });
+    const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+    let res: Reply;
+    try {
+      const raw = await this.f(url, {
+        method,
+        headers: {
+          Authorization: `Bearer ${this.o.token}`,
+          Accept: accept,
+          "X-GitHub-Api-Version": "2022-11-28",
+          ...(body ? { "Content-Type": "application/json" } : {}),
+        },
+        body: body ? JSON.stringify(body) : undefined,
+        signal,
+      });
+      res = { ok: raw.ok, status: raw.status, headers: raw.headers, text: await raw.text() };
+    } catch (e) {
+      if (!signal.aborted) throw e;
+      throw new Error(`GitHub への要求が ${REQUEST_TIMEOUT_MS / 1000} 秒で終わりませんでした（${method} ${url}）`, { cause: e });
+    }
     if (res.status === 403 || res.status === 429) {
-      const wait = rateLimitWait(res.headers, res.status, await res.clone().text(), this.now());
+      const wait = rateLimitWait(res.headers, res.status, res.text, this.now());
       if (wait !== null) this.limit.limitedUntil = this.now() + wait;
     }
     return res;
   }
 
   /** 失敗した応答のエラー。rate limit ではない 403 は、権限の不足として区別する */
-  private async failure(res: Response, what: string): Promise<Error> {
-    const text = await res.text();
-    const denied = res.status === 403 && rateLimitWait(res.headers, res.status, text, this.now()) === null;
-    return new (denied ? TrackerPermissionError : Error)(`GitHub ${what} -> ${res.status} ${text}`);
+  private failure({ status, headers, text }: Reply, what: string): Error {
+    const denied = status === 403 && rateLimitWait(headers, status, text, this.now()) === null;
+    return new (denied ? TrackerPermissionError : Error)(`GitHub ${what} -> ${status} ${text}`);
   }
 
   private async req<T>(method: string, path: string, body?: unknown, okStatuses: number[] = [], accept?: string): Promise<T | null> {
     const res = await this.send(method, `${this.base}${path}`, body, accept);
     if (okStatuses.includes(res.status)) return null;
-    if (!res.ok) throw await this.failure(res, `${method} ${path}`);
-    return res.status === 204 ? null : ((await res.json()) as T);
+    if (!res.ok) throw this.failure(res, `${method} ${path}`);
+    return res.status === 204 ? null : (JSON.parse(res.text) as T);
   }
 
   /**
    * GET の一覧を Link ヘッダー（rel="next"）を辿って全ページ取得する。
    * 途中で打ち切ると古い順の一覧では最新の要素を取りこぼすため、上限を超えたら例外にする（黙って一部を返さない）。
    */
-  private async getAll<T>(path: string, onResponse?: (res: Response) => void, maxPages = 100): Promise<T[]> {
+  private async getAll<T>(path: string, onResponse?: (res: Reply) => void, maxPages = 100): Promise<T[]> {
     const out: T[] = [];
     let url: string | null = `${this.base}${path}`;
     for (let page = 0; url; page++) {
       if (page >= maxPages) throw new Error(`GitHub GET ${path} -> ${maxPages} ページを超えました`);
       const res = await this.send("GET", url);
-      if (!res.ok) throw await this.failure(res, `GET ${url}`);
+      if (!res.ok) throw this.failure(res, `GET ${url}`);
       onResponse?.(res);
-      out.push(...((await res.json()) as T[]));
+      out.push(...(JSON.parse(res.text) as T[]));
       url = nextLink(res.headers.get("link"));
       // トークンを付けて送るため、API と同じオリジン以外には辿らない
       if (url && new URL(url).origin !== new URL(this.base).origin) throw new Error(`GitHub GET ${path} -> 想定外のページURL: ${url}`);
@@ -123,8 +142,8 @@ export class GitHubTracker implements Tracker {
   /** GraphQL は、失敗しても 200 で返し、errors に理由を入れる。権限の不足も 200 で返ることがある */
   private async graphqlData<T>(query: string, variables: Record<string, unknown>): Promise<T> {
     const res = await this.send("POST", this.graphqlUrl, { query, variables });
-    if (!res.ok) throw await this.failure(res, "GraphQL");
-    const json = JSON.parse(await res.text()) as { data?: T | null; errors?: { type?: string; message: string }[] };
+    if (!res.ok) throw this.failure(res, "GraphQL");
+    const json = JSON.parse(res.text) as { data?: T | null; errors?: { type?: string; message: string }[] };
     if (json.errors?.length) {
       const denied = json.errors.some((e) => e.type === "FORBIDDEN" || e.type === "INSUFFICIENT_SCOPES");
       throw new (denied ? TrackerPermissionError : Error)(`GitHub GraphQL -> ${json.errors.map((e) => e.message).join("; ")}`);

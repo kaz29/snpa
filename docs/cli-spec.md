@@ -288,7 +288,7 @@ env:
 ## 契約上の義務
 - 入力は `@snpa/common` の `RunRequest` で検証し、出力は `writeStatusAtomic` / `JsonlEventWriter` で書く。
 - running 中は `heartbeatAt` を約 30 秒ごとに更新する。
-- SIGTERM（と SIGINT）でコンテナを止め、`cancelled` を書いて 130 で終了する。後始末は 8 秒まで待ち、終わらなければ打ち切る（オーケストレーターは既定 10 秒で SIGKILL する）。
+- SIGTERM（と SIGINT、端末を閉じたときの SIGHUP）でコンテナを止め、`cancelled` を書いて 130 で終了する。後始末は 8 秒まで待ち、終わらなければ打ち切る（オーケストレーターは既定 10 秒で SIGKILL する）。
 - 秘密情報をログ・イベントに出さない。名前に `TOKEN` / `SECRET` / `PASSWORD` / `API_KEY` などを含む環境変数の値（8 文字以上）と、GitHub・Anthropic・AWS のキーの形をした文字列、URL に埋め込まれた認証情報、`registries` のトークン、`composerAuth` の `tokenEnv` と `passwordEnv` の値（JSON でエスケープした形を含む）を `***` に置き換える。それ以外の形の秘密情報は検出できない。
 - 引数や request が不正なら、`status.json` を書かずに 30 で終わる（出力先を信用できないため）。理由は stderr に出す。
 - workdir のブランチが `git.branch` と違えば、何もせずに `BRANCH_MISMATCH`（30）で終わる。

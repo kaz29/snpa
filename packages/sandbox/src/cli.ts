@@ -121,11 +121,18 @@ async function withSignals(body: (signal: AbortSignal) => Promise<number>): Prom
   const stop = () => ac.abort();
   process.on("SIGTERM", stop);
   process.on("SIGINT", stop);
+  /** 端末を閉じた。後始末の間の出力は書けないので、そのエラーで落ちないようにする（console が受け止めるのは、最初の 1 回だけ） */
+  const hangup = () => {
+    for (const stream of [process.stdout, process.stderr]) stream.on("error", () => {});
+    stop();
+  };
+  process.on("SIGHUP", hangup);
   try {
     return await body(ac.signal);
   } finally {
     process.off("SIGTERM", stop);
     process.off("SIGINT", stop);
+    process.off("SIGHUP", hangup);
   }
 }
 

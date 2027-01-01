@@ -10,6 +10,7 @@ const code = await main(process.argv.slice(2), {
         setInterval(() => {}, 1_000);
         if (process.env.HANG) return;
         ctx.signal.addEventListener("abort", () => {
+          console.log("コンテナを止めています"); // 本物のフローも、後始末の間に出力する
           setTimeout(() => {
             ctx.emit({ type: "log", level: "info", message: "コンテナを止めた" });
             reject(new Error("container killed"));

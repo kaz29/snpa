@@ -9,6 +9,7 @@ import { authEntries, droppedAliasMessage, githubTokenName, missingAuthMessage, 
 import type { Config } from "./orchestrator/config.js";
 import { GitOps } from "./orchestrator/git.js";
 import { RunsRootError, checkOwner, runningNote } from "./orchestrator/runs-root.js";
+import { REMOVED_COPILOT, usesRemovedCopilot } from "./proposer/removed.js";
 
 /* 起動前の点検（snpa start --check）。sandbox 側の前提は、sandbox.cli の doctor に任せる */
 
@@ -223,6 +224,7 @@ async function checkSandbox({ sandbox, defaultStack, git }: Config, cwd: string,
 async function checkProposer({ proposer }: Config, env: NodeJS.ProcessEnv): Promise<Check> {
   const name = "proposer.command";
   if (!proposer) return ng(name, '未設定です。回答案を作るコマンドを指定してください（例: "command": ["snpa", "propose", "claude"]）');
+  if (usesRemovedCopilot(proposer.command)) return ng(name, REMOVED_COPILOT);
   const r = await exec([...proposer.command, "--check"], { env });
   return r.ok
     ? ok(name, `起動できます（AI の認証は確かめていません）${r.stdout.trim() ? `: ${r.stdout.trim().split("\n")[0]}` : ""}`)

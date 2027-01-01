@@ -110,7 +110,7 @@ const COMMANDS: Record<string, Command> = {
   },
   propose: {
     about: "回答案を作る",
-    args: [{ claude: "Claude", copilot: "GitHub Copilot" }],
+    args: [{ claude: "Claude" }],
     options: { "--check": ["flag", "AI を呼ばずに、起動できるかを確かめる"], "--model": ["any", "モデルの名前"], "--timeout-ms": ["any", "待つ上限（ミリ秒）"] },
   },
   completion: { about: "シェルの補完のスクリプトを出力する", args: [{ zsh: "zsh", bash: "bash" }] },

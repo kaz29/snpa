@@ -19,6 +19,7 @@ import { RunsRootError, claimOwner, lockRunsRoot } from "./orchestrator/runs-roo
 import { Slots } from "./orchestrator/slots.js";
 import { LegacyStateError, assertNoLegacyStates } from "./orchestrator/state.js";
 import { defaultProjectsDir, loadProjects, type Project } from "./projects.js";
+import { REMOVED_COPILOT, usesRemovedCopilot } from "./proposer/removed.js";
 import { readYaml } from "./yaml.js";
 
 /** `--all` の、同時に動かす run の合計の上限の既定 */
@@ -171,6 +172,10 @@ export async function start(argv: string[], { self }: { self?: string[] } = {}):
   }
   if (!config.proposer) {
     console.error("config.proposer が未設定です（ブロッカー解消案を作るコマンド）");
+    return 2;
+  }
+  if (usesRemovedCopilot(config.proposer.command)) {
+    console.error(`${REMOVED_COPILOT}: ${configPath}`);
     return 2;
   }
   return run([target!], { note, herdr, json: args.json });

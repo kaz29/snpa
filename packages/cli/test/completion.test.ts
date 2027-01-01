@@ -42,6 +42,10 @@ describe("補完の候補", () => {
     assert.deepEqual(complete("-"), ["--help", "--version"]);
   });
 
+  it("propose の後は、claude だけが出る", () => {
+    assert.deepEqual(complete("propose", ""), ["claude"]);
+  });
+
   it("オプションは、使い方に載っているものと同じ", () => {
     const flags = (text: string) => new Set(text.match(/--[a-z][a-z-]*/g));
     const offered = new Set(["-", ...complete("")].flatMap((c) => (c === "-" ? complete("-") : complete(c, "-"))));

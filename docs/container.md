@@ -238,7 +238,6 @@ limits: { memory: 8g, pids: 4096 }
 | 漏れたとき | 上限額を付けられず、期限まで長い | 用途専用のキーなら、上限額で被害を抑えられ、そのキーだけを失効できる |
 
 - 両方あれば `CLAUDE_CODE_OAUTH_TOKEN` を使う。両方渡すと Claude CLI は API キーを使うので、選んだものだけを中継に渡す。回答案を作る `snpa propose claude` も同じ順で選ぶ
-- 回答案を Copilot CLI で作る場合（`snpa propose copilot`）の認証はこれとは別で、ホストの Copilot の認証を使う（[orchestrator.md](orchestrator.md)「Copilot CLI の認証とモデル」）。sandbox の中で動かすのは Claude だけなので、上の設定はその場合も要る
 - トークンは本人の契約の範囲で使う。他の人の依頼を肩代わりする使い方や、チームでの使い回しはしない（公式の利用条件を参照）。そのような運用には API キーを使う
 - `--bare` はトークンを読まないので使えない。リポジトリの hooks や設定を効かせないための方法は、下記「Claude の起動」
 - トークンが有効かどうかを、利用枠を使わずに確かめる公開された方法は無い。`snpa doctor` は有無だけを見る

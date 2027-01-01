@@ -12,6 +12,7 @@ import { missingAuth, missingAuthMessage } from "./orchestrator/auth.js";
 import { Config } from "./orchestrator/config.js";
 import { normalizeBase } from "./orchestrator/runs-root.js";
 import { listRunIds } from "./orchestrator/state.js";
+import { REMOVED_COPILOT, usesRemovedCopilot } from "./proposer/removed.js";
 import { readYaml } from "./yaml.js";
 
 export const defaultProjectsDir = () => join(homedir(), ".snpa", "projects");
@@ -48,7 +49,7 @@ export interface Project {
 export interface LoadOptions {
   /** 読んだ設定の、検証の前の変換 */
   transform?: (raw: unknown) => unknown;
-  /** 常駐するなら必須。`--check` では、無いことを点検の NG にする */
+  /** 常駐するなら必須。消した proposer のままでも誤りにする。`--check` では、どちらも点検の NG にする */
   requireProposer: boolean;
   /** 指定すれば、auth の環境変数が無いか空のものを誤りにする。`--check` と、認証情報を使わないコマンドでは指定しない */
   authEnv?: NodeJS.ProcessEnv;
@@ -100,6 +101,7 @@ function loadProject(dir: string, { transform = (raw) => raw, requireProposer, a
   const errors = relativeRuns ? [relativeRuns] : [];
   if (!parsed.success) errors.push(`設定が不正です: ${path}\n${z.prettifyError(parsed.error)}`);
   else if (requireProposer && !parsed.data.proposer) errors.push(`proposer が未設定です（ブロッカー解消案を作るコマンド）: ${path}`);
+  else if (requireProposer && usesRemovedCopilot(parsed.data.proposer!.command)) errors.push(`${REMOVED_COPILOT}: ${path}`);
   if (parsed.success && authEnv) {
     errors.push(...missingAuth(parsed.data.auth, authEnv).map((e) => `${missingAuthMessage(e)}: ${path}`));
   }

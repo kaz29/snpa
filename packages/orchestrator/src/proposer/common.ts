@@ -20,9 +20,6 @@ export type ProposerInput = z.infer<typeof ProposerInput>;
  */
 const keyOf = (index: number): string => `q${index + 1}`;
 
-/** AI が返したキーを質問の ID に戻す。どの質問のキーでもなければ、そのまま返す */
-export const idOfKey = (key: string, blockers: Pick<Blocker, "id">[]): string => blockers.find((_, i) => keyOf(i) === key)?.id ?? key;
-
 /** AI に返させる形の JSON Schema。質問ごとのキーを決めておき、重複、抜け、未知のキーを返せなくする。 */
 export function outputJsonSchema(blockers: Pick<Blocker, "id">[]) {
   const item = closedObject({ answer: { type: "string" }, rationale: { type: "string" } });
@@ -56,12 +53,8 @@ export function inputJson({ issue, specText, blockers }: ProposerInput): string 
   return JSON.stringify({ issue, specText, blockers: blockers.map((b, i) => ({ key: keyOf(i), ...b })) }, null, 2);
 }
 
-/**
- * 子プロセスに渡す環境変数。GitHub の認証情報は、同じ値の別の変数も含めて、信頼できない本文を読ませるプロセスに渡さない。
- * keepCopilot なら、Copilot 専用の認証は残す。
- */
-export const envWithoutGitHubTokens = ({ keepCopilot = false } = {}): NodeJS.ProcessEnv =>
-  keepCopilot ? withoutCredentials(process.env, GITHUB_TOKENS, [COPILOT_TOKEN]) : withoutCredentials(process.env, [...GITHUB_TOKENS, COPILOT_TOKEN]);
+/** 子プロセスに渡す環境変数。GitHub などの認証情報は、同じ値の別の変数も含めて、信頼できない本文を読ませるプロセスに渡さない。 */
+export const envWithoutGitHubTokens = (): NodeJS.ProcessEnv => withoutCredentials(process.env, [...GITHUB_TOKENS, COPILOT_TOKEN]);
 
 export interface ProposeOptions {
   bin: string;
@@ -143,54 +136,28 @@ export interface RunCliOptions {
   cwd: string;
   env: NodeJS.ProcessEnv;
   timeoutMs: number;
-  /**
-   * CLI が作った子プロセスもまとめて止める。CLI を別のプロセスグループで動かすので、
-   * 端末の Ctrl-C などが直接は届かなくなる。代わりにこのプロセスが受け取って止める。
-   */
-  killTree?: boolean;
 }
 
 /** AI の CLI を動かし、stdout を返す。異常終了とタイムアウトは例外。 */
 export function runCli(o: RunCliOptions): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = spawn(o.bin, o.args, { cwd: o.cwd, env: o.env, stdio: ["pipe", "pipe", "pipe"], detached: o.killTree ?? false });
-    const kill = () => {
-      if (!o.killTree) return void child.kill("SIGKILL");
-      if (child.pid === undefined) return;
-      try {
-        process.kill(-child.pid, "SIGKILL");
-      } catch {
-        // グループのプロセスはすべて終了している
-      }
-    };
+    const child = spawn(o.bin, o.args, { cwd: o.cwd, env: o.env, stdio: ["pipe", "pipe", "pipe"] });
     let out = "";
     let err = "";
     child.stdout.setEncoding("utf8").on("data", (s: string) => (out += s));
     child.stderr.setEncoding("utf8").on("data", (s: string) => (err += s));
 
-    const signals = o.killTree ? (["SIGINT", "SIGTERM", "SIGHUP"] as const) : [];
-    const onSignal = (signal: NodeJS.Signals) => {
-      cleanup();
-      kill();
-      reject(new Error(`${signal} を受けたので ${o.name} を止めました`));
-    };
     const timer = setTimeout(() => {
-      cleanup();
-      kill();
+      child.kill("SIGKILL");
       reject(new Error(`${o.name} timeout (${o.timeoutMs}ms)`));
     }, o.timeoutMs);
-    const cleanup = () => {
-      clearTimeout(timer);
-      for (const s of signals) process.off(s, onSignal);
-    };
-    for (const s of signals) process.on(s, onSignal);
 
     child.on("error", (e) => {
-      cleanup();
+      clearTimeout(timer);
       reject(new Error(`${o.name} を起動できません: ${e.message}`));
     });
     child.on("close", (code, signal) => {
-      cleanup();
+      clearTimeout(timer);
       if (code === 0) return resolve(out);
       // エラーの内容は stdout に入ることがある
       reject(new CliExitError(`${o.name} exited ${code ?? signal}: ${(err.trim() || out.trim()).slice(0, 400)}`, out));
@@ -207,29 +174,6 @@ export function parseJson(name: string, stdout: string): unknown {
   } catch {
     throw new InvalidOutputError(`${name} の出力が JSON ではありません: ${stdout.slice(0, 200)}`);
   }
-}
-
-/**
- * 生の JSON で、proposals の中に 2 回以上あるキーを返す。JSON.parse は後の値を黙って使うので、解析の前の文字列を調べる。
- * raw は JSON として正しいこと。
- */
-export function duplicateProposalKey(raw: string): string | undefined {
-  // 文字列は 1 つの区切りとして読むので、値の中の括弧やキーに似た文字は数えない
-  const tokens = raw.match(/"[^"\\]*(?:\\.[^"\\]*)*"|[{}[\]:,]/g) ?? [];
-  const open: (string | undefined)[] = []; // 開いている括弧ごとの、それを値に持つキー
-  const seen = new Set<string>();
-  let key: string | undefined;
-  for (const [i, t] of tokens.entries()) {
-    if (t === "{" || t === "[") open.push(key);
-    else if (t === "}" || t === "]") open.pop();
-    if (t.startsWith('"') && tokens[i + 1] === ":") {
-      key = JSON.parse(t) as string;
-      if (open.length !== 2 || open[1] !== "proposals") continue;
-      if (seen.has(key)) return key;
-      seen.add(key);
-    } else if (t !== ":") key = undefined;
-  }
-  return undefined;
 }
 
 const Output = z.object({ proposals: z.custom<Record<string, unknown>>((v) => typeof v === "object" && v !== null && !Array.isArray(v), "object ではありません") });

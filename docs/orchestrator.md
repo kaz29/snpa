@@ -96,7 +96,7 @@ flowchart LR
 - 置き場が読めない、プロジェクトが無い
 - `config.yaml` が無い・読めない・形が不正、プロジェクトがシンボリックリンク
 - `runsRoot` が相対パス（省略すれば `<プロジェクト>/runs`）
-- `proposer` が無い（`--check` では、点検の NG にする）
+- `proposer` が無いか、消した `snpa propose copilot` のまま（`--check` では、点検の NG にする）
 - `auth` に指定した環境変数が無いか空（`--check` では、点検の NG にする）。共通の `GITHUB_TOKEN` は、`githubTokenEnv` の無いプロジェクトがあるときだけ要る
 - 同じリポジトリ（`apiBase` / `owner` / `name`。大文字と小文字、`apiBase` の末尾の `/` は区別しない）や、同じ `runsRoot`（シンボリックリンクは解決して比べる）のプロジェクトがある
 - `repo.apiBase` が違うプロジェクトがある（大文字と小文字、末尾の `/` は区別しない）。共通の `GITHUB_TOKEN` があるので、混ざると無関係のホストにも送ってしまう。`--check` でも、要求を送る前に止める
@@ -547,7 +547,7 @@ flowchart TD
 | `sandbox.command` / `sandbox.cleanCommand` | — | 廃止。残っていれば起動時にエラー |
 | `sandbox.cleanIntervalMs` | 600000 | 片付けと、保持期間が過ぎた run を調べる間隔 |
 | `sandbox.stallTimeoutMs` / `killGraceMs` / `monitorIntervalMs` | 300000 / 10000 / 1000 | |
-| `proposer.command` / `timeoutMs` | （`snpa start` では必須）/ 300000 | stdin JSON → stdout JSON 配列。同梱のものは `["snpa", "propose", "claude"]` と `["snpa", "propose", "copilot"]`。先頭の `snpa` は `sandbox.cli` と同じ扱い（下記「差し替え可能なポート」） |
+| `proposer.command` / `timeoutMs` | （`snpa start` では必須）/ 300000 | stdin JSON → stdout JSON 配列。同梱のものは `["snpa", "propose", "claude"]`。先頭の `snpa` は `sandbox.cli` と同じ扱い（下記「差し替え可能なポート」） |
 | `auth.githubTokenEnv` / `claudeOauthTokenEnv` / `anthropicApiKeyEnv` | なし | このプロジェクトで使う認証情報の入った環境変数の名前。Claude の 2 つは片方だけ（「認証情報」） |
 | `labels.*` | `ai:ready` 等 | |
 | `concurrency` | 3 | 同時実行数。`--all` では、`--max-runs` の合計の上限も効く |
@@ -564,33 +564,20 @@ flowchart TD
 ## 差し替え可能なポート（`ports.ts`）
 - `Tracker`: `listByLabel` / `getIssue` / `addComment` / `setLabels` / `labeledAt`。実装は `GitHubTracker`（REST。github.com の実 API で確認済み、GHES は未確認）。一覧系（`listByLabel` / `labeledAt` のイベント）は Link ヘッダーの `rel="next"` を辿って全ページ取得する。イベントは古い順なので、1 ページ目だけでは最後に付いた時刻を取れない。100 ページを超えたとき、または API と別オリジンの URL を指されたときは例外にする（トークンを外に送らない）
 - `Proposer`: `propose({ issue, blockers, specText }) → BlockerProposal[]`。実装は `CommandProposer`（外部コマンド）。
-  - 同梱のコマンドは 2 つ。どちらもホストの CLI で回答案を作る。`command` の相対パスは、起動した場所から見る
-
-    | | `snpa propose claude` | `snpa propose copilot` |
-    |---|---|---|
-    | 使う CLI | `claude -p` | Copilot CLI（`copilot`） |
-    | 認証 | ホストの `claude` のログイン状態や環境変数。`CLAUDE_CODE_OAUTH_TOKEN` があれば `ANTHROPIC_API_KEY` は渡さない（D16） | 下記「Copilot CLI の認証とモデル」 |
-    | 出力の形 | JSON Schema で指定する（質問ごとのキーを必須にし、ほかのキーは禁止） | 指示で伝える（指定する機能が見当たらない）。守られる保証は無い |
-    | CLI の場所 | `--claude-bin <パス>`（既定 `claude`） | `--copilot-bin <パス>`（既定 `copilot`） |
-
+  - 同梱のコマンドは `snpa propose claude`。ホストの `claude -p` で回答案を作る。`command` の相対パスは、起動した場所から見る
+    - 認証は、ホストの `claude` のログイン状態や環境変数。`CLAUDE_CODE_OAUTH_TOKEN` があれば `ANTHROPIC_API_KEY` は渡さない（D16）
+    - 出力の形は JSON Schema で指定する（質問ごとのキーを必須にし、ほかのキーは禁止）
+    - CLI の場所は `--claude-bin <パス>`（既定 `claude`）
+  - Copilot CLI で作る `snpa propose copilot` は削除した（D250）。呼ぶと、替え方を示して失敗する。`proposer.command` に残っていると、`snpa start` は起動せずに 2 で終わり、`--check` は NG にする。`claude` に替えるか、自作のコマンドを指定する
   - `command` は、`--check` を付けて呼ばれたら、AI を呼ばずに動かせるかだけを確かめ、動かせるなら 0 で終わる（起動前の点検で使う。stdin は空）。同梱のコマンドは、CLI の `--version` を実行する
   - 共通の引数: `--model <名前>`（任意）、`--timeout-ms <ms>`（既定 240000。`proposer.timeoutMs` より短くする。先に外側で止めると CLI のプロセスが残る）
-  - issue と仕様の本文は信頼できない入力なので、ツール・MCP・ユーザー設定を使わせず、空の一時ディレクトリで動かし、オーケストレーター用の GitHub のトークンと、同じ値（8 文字以上）の別の変数を環境変数から除く。Claude では `COPILOT_GITHUB_TOKEN` も除き、Copilot では、同じ値でもこの変数だけは残す。Copilot では `COPILOT_HOME` も空の一時ディレクトリにし、ツールを自動で許可する `COPILOT_ALLOW_ALL` も除く
+  - issue と仕様の本文は信頼できない入力なので、ツール・MCP・ユーザー設定を使わせず、空の一時ディレクトリで動かし、オーケストレーター用の GitHub のトークンと、同じ値（8 文字以上）の別の変数を環境変数から除く。`COPILOT_GITHUB_TOKEN` も除く
   - AI には、質問の順に振ったキー（`q1`、`q2`…）を入力の `key` で渡し、`{"proposals": {"q1": {"answer", "rationale"}}}` の形で返させる。質問の ID には長さの上限が無いので、キーに使わない（D202）。コマンドの stdout は、キーを ID に戻した `{blockerId, answer, rationale}` の配列。妥当な案を出せないブロッカーは `answer` を空にし、人が埋める
-  - 次の出力は不正とする: JSON でない、形が違う、回答案の抜け、未知のキー、同じキーが 2 回以上ある。最後の重複は生の出力から調べる（Copilot のみ。Claude は解析済みの値を返すので、スキーマで防ぐ）
+  - 次の出力は不正とする: JSON でない、形が違う、回答案の抜け、未知のキー。同じキーの重複は、Claude が解析済みの値を返すので調べられず、スキーマで防ぐ
   - 不正なら、AI を 1 回だけ呼び直す。Claude CLI が `subtype: error_max_structured_output_retries` を返した場合も、終了コードによらず同じ。起動の失敗、そのほかの CLI のエラー、時間切れでは呼び直さない。2 回を合わせて `--timeout-ms` に収める
   - 呼び直したことと理由は `snpa propose` の stderr に出す。2 回目も駄目なら、stderr の内容が `snpa start` の `failed to draft answers` のログに入る。呼び直して成功した場合は、`snpa start` のログには残らない
   - 未確認: 質問ごとのキーを決めたスキーマを本物の Claude CLI がどこまで守るか、`error_max_structured_output_retries` の実際の名前と終了コード
 - `SandboxRunner`: `start(req) → RunHandle`、`stopOrphan(outputDir)`、`clean(outputDir)`。実装は `ProcessRunner`。
-
-### Copilot CLI の認証とモデル
-2026-12-27 に Copilot CLI 1.0.130-12（macOS）で確認した内容と、その版の `copilot help` による。
-
-- `GH_TOKEN` / `GITHUB_TOKEN` は Copilot CLI の認証にも使われる。オーケストレーター用のトークンを使わせないよう除くので、Copilot 用のトークンは `COPILOT_GITHUB_TOKEN` で渡す。使えるのは、「Copilot Requests」の権限を付けた fine-grained PAT など。classic PAT（`ghp_`）は使えない
-- `COPILOT_GITHUB_TOKEN` が無ければ、`copilot login` で保存した認証を使う。`COPILOT_HOME` を空にしても認証は通った。ただし、OS の資格情報ストアを使えず `~/.copilot/` に平文で保存した環境では、読めなくなるはず（未確認）。その場合は `COPILOT_GITHUB_TOKEN` を使う
-- 指定したトークンを確認できないと、`gh` のログインも試す。`COPILOT_GITHUB_TOKEN` を設定しても、期限切れなどのときは `gh` のアカウントで動くことがある
-- 既定のモデルは Claude Sonnet 5.5 だった。別のモデルを使うなら `--model` で指定する。環境変数 `COPILOT_MODEL` でも変わる
-- 質問 2 件の回答案で、約 6 秒、約 1.2 AI クレジットだった
 
 ## テスト
 - `test/unit.test.ts`: 仕様への追記、`approvers` のエラー、旧 state の検出、issue 本文の解釈、spec パスの検証、GitHubTracker（モック fetch、ページング含む）
@@ -605,4 +592,4 @@ flowchart TD
 - `test/replies.test.ts`（回答の検証）、`test/git.test.ts`（反映コミットの検索と後始末、応答しないリモートの打ち切り）、`test/reply-script.test.ts`（`snpa reply`。制御文字を端末に出さないことも）
 - `test/real/e2e.test.ts`: `e2e.test.ts` と同じ本体を、本物の sandbox CLI で動かす（`pnpm test:real`。Docker が必要。[contract-test.md](contract-test.md)）
 - 偽 CLI は issue タイトルの `[ok|loop|blocked|blocked_empty|cancelled|slow_stop|flaky|crash|fatal|fatal10|stall|hang|loop_blocked|loop_crash|gate|blocked_gate]` で挙動を切り替える
-- `test/proposer.test.ts`: 回答案を作るコマンド（偽の `claude` と `copilot`。出力の検証と作り直し、異常終了、タイムアウト、トークンを渡さないこと。`copilot` は、子プロセスと一時ディレクトリが残らないことも）
+- `test/proposer.test.ts`: 回答案を作るコマンド（偽の `claude`。出力の検証と作り直し、異常終了、タイムアウト、トークンを渡さないこと、一時ディレクトリが残らないこと）。`test/copilot-removed.test.ts`: 消した `snpa propose copilot` の案内

@@ -23,7 +23,7 @@ const OTHER_CLAUDE = [
   ...["BEDROCK", "VERTEX", "FOUNDRY", "ANTHROPIC_AWS", "ANTHROPIC_GOOGLE_CLOUD", "MANTLE"].map((provider) => `CLAUDE_CODE_USE_${provider}`),
 ];
 
-/** Copilot の proposer だけが使う認証情報。取り除いたトークンと同じ値でも残すが、ほかの別名を残す理由にはしない */
+/** Copilot の認証情報。自作のコマンドが使えるように、取り除いたトークンと同じ値でも残すが、ほかの別名を残す理由にはしない */
 export const COPILOT_TOKEN = "COPILOT_GITHUB_TOKEN";
 
 /** GitHub の認証情報が入る、決まった名前の変数 */

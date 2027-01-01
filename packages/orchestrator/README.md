@@ -57,7 +57,7 @@ snpa report ./runs
 - `src/init.ts` `snpa init` の処理、`src/default-config.ts` 既定の設定の場所と、追跡の確認
 - `src/check.ts` 起動前の点検
 - `src/adapters/` GitHub Issues（REST）、外部コマンド型の提案 AI
-- `src/proposer/` 回答案を作るコマンド（`claude-cli.ts` / `copilot-cli.ts`）。`snpa propose` で呼ぶ
+- `src/proposer/` 回答案を作るコマンド（`claude-cli.ts`）。`snpa propose` で呼ぶ
 - `src/reply.ts` `snpa reply` の処理（停止の表示と回答の書き込み）
 - `src/report.ts` `snpa report` の処理（記録の集計）
 - `src/watch.ts` `snpa watch` の処理（記録の見張り。読むだけで、何も書かない）

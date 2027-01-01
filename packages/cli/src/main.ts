@@ -23,7 +23,7 @@ const USAGE = `${SANDBOX_USAGE}
                                       run の記録を見張り、停止や完了を 1 行ずつ出す。読むだけで、何も書かない
   snpa watch --all [--projects-dir <dir>] [--since <ISO 時刻>]
                                       start --all の全プロジェクトを、まとめて見張る
-  snpa propose <claude|copilot>       回答案を作る。設定の proposer.command に書く
+  snpa propose claude                 回答案を作る。設定の proposer.command に書く
 
   snpa skill install [--user] [--force]
                                       Claude Code のスキル /snpa-watch を書き出す。--user は ~/.claude の下に書く

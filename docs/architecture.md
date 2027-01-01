@@ -44,7 +44,7 @@ flowchart LR
 | common | `packages/common` | 契約スキーマ（zod）、JSON Schema、I/O ヘルパ、フィクスチャ | 実装済み |
 | orchestrator | `packages/orchestrator` | Issue のポーリング、workspace/ブランチ準備、sandbox 起動・監視、結果に応じたラベル遷移、停止の記録と回答による再開 | 実装済み |
 | sandbox CLI | `packages/sandbox` | 1 issue 分の開発フロー実行（コンテナ内 Claude）、push・PR 作成 | 実装済み（[cli-spec.md](cli-spec.md)） |
-| proposer | `packages/orchestrator/src/proposer/`（外部コマンド） | ブロッカーへの回答案生成（`claude -p` か Copilot CLI） | 実装済み |
+| proposer | `packages/orchestrator/src/proposer/`（外部コマンド） | ブロッカーへの回答案生成（`claude -p` か自作のコマンド） | 実装済み |
 
 orchestrator は、1 つのリポジトリを扱う単位（`Orchestrator`）を、設定ごとに 1 つ作る。`snpa start --all` は、`~/.snpa/projects` のプロジェクトをまとめて 1 つのプロセスで動かし、同時に動く sandbox の合計を抑える（[orchestrator.md](orchestrator.md)「複数のプロジェクト」）。
 
@@ -115,7 +115,7 @@ packages/
     src/propose.ts           `snpa propose`（下の proposer/ を選ぶ）
     src/orchestrator/        本体（orchestrator / runner / git / state / replies / proposal / config / ports / events）
     src/adapters/            GitHubTracker（REST）、CommandProposer
-    src/proposer/            回答案を作るコマンド（claude / copilot）と共通部分
+    src/proposer/            回答案を作るコマンド（claude）と共通部分
     scripts/fake-sandbox.ts  契約だけ実装した偽 CLI（e2e 用）
     test/                    unit / e2e（実 git・実プロセス）
   sandbox/

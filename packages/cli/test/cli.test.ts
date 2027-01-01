@@ -123,8 +123,13 @@ describe("snpa コマンドの振り分け", () => {
     for (const args of [["propose"], ["propose", "codex"]]) {
       const bad = snpa(args);
       assert.equal(bad.code, 1);
-      assert.match(bad.err, /snpa propose <claude\|copilot>/);
+      assert.match(bad.err, /usage: snpa propose .*claude/);
+      assert.doesNotMatch(bad.err, /copilot/);
     }
+  });
+
+  it("使い方に、消した propose copilot は載せない", () => {
+    assert.doesNotMatch(snpa(["--help"]).out, /copilot/i);
   });
 
   it("reply: 停止が無ければその旨を表示する", () => {

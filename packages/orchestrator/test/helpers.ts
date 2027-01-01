@@ -38,13 +38,13 @@ export class FlakyGit extends GitOps {
   }
   /** push を残りの回数だけ失敗させる */
   failPush = 0;
-  override async push(workdir: string, branch: string) {
+  override async push(workdir: string, branch: string, timeoutMs?: number) {
     if (this.failPush > 0) {
       this.failPush--;
       throw new Error("push failed");
     }
     if (this.hangPush === "before") return this.hang();
-    await super.push(workdir, branch);
+    await super.push(workdir, branch, timeoutMs);
     if (this.hangPush === "after") return this.hang();
   }
   override async syncBranch(workdir: string, branch: string) {

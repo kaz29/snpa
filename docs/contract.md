@@ -31,7 +31,7 @@
 | `stack` | string | 技術スタック名（例 `node-nestjs`）。イメージ・フローの切替キー |
 | `maxLoops` | int 1〜50 | 実装→レビューのループ上限 |
 | `loopStart` | int 0〜`maxLoops`（既定 0） | 開始するループ番号。0 は最初から。1 以上なら、中断したそのループをやり直すところから続ける（下記） |
-| `outputDir` | string | status / events 等の出力先 |
+| `outputDir` | string | status / events 等の出力先。`setup` 済みの記録 `setup-hash` も置く。オーケストレーターは、作業ツリーの書きかけを捨てる前にこれを消し、`setup` をやり直させる |
 | `workdir` | string | リポジトリのチェックアウト先 |
 | `git.baseBranch` | string（既定 `main`） | |
 | `git.branch` | string | 作業ブランチ（例 `ai/issue-123`）。オーケストレーターが作成済み |
@@ -68,7 +68,7 @@ CLI が書く現在状態。**常に原子的に上書き**（tmp に書いて r
 | `startedAt` / `updatedAt` / `finishedAt` | |
 | `heartbeatAt` | running 中は定期更新（約 30 秒ごと） |
 | `exitCode` | 終了時の終了コード |
-| `error` | `{ code, message, retryable }` \| null |
+| `error` | `{ code, message, retryable }` \| null。`code` が `TOKEN_IN_COMMIT`（コミットする内容に認証情報があった）なら、オーケストレーターも作業ブランチを push しない |
 | `artifacts` | `{ eventsLog: "events.jsonl", reportMd? }`（outputDir 相対） |
 
 ### Blocker

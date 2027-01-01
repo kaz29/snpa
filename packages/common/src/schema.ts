@@ -136,6 +136,9 @@ export type RunRequest = z.infer<typeof RunRequest>;
 /* 出力1: 現在状態  (status.json — 原子的に上書き)                      */
 /* ------------------------------------------------------------------ */
 
+/** コミットする内容に、ホストの認証情報（registries と composerAuth）があったときの error.code。この失敗では、オーケストレーターも push しない */
+export const TOKEN_IN_COMMIT = "TOKEN_IN_COMMIT";
+
 export const RunError = z.object({
   code: z.string(), // 例: "SANDBOX_START_FAILED", "TEST_RUNNER_CRASH"
   message: z.string(),

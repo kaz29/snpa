@@ -1,7 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import { lstatSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import type { RunRequest } from "@snpa/common";
+import { TOKEN_IN_COMMIT, type RunRequest } from "@snpa/common";
 import { RunFailure } from "./flow.js";
 
 /* ホスト側で行う git の操作（docs/impl-loop.md「ホスト側のコミット」）。作業ツリーの中身は、コンテナ内の AI が書き換えられる。 */
@@ -98,9 +98,6 @@ export interface Diff {
 
 /** 差分の表示に、リポジトリの設定にあるコマンドを使わせない */
 const DIFF_ARGS = ["--no-ext-diff", "--no-textconv", "--no-color", "--no-renames"];
-
-/** コミットする内容に、ホストの秘密情報（registries と composerAuth の認証情報）があったときの失敗のコード */
-export const TOKEN_IN_COMMIT = "TOKEN_IN_COMMIT";
 
 export const NOT_ERASED = "git の中に残った認証情報を消せませんでした。この clone で git gc --prune=now を実行してください";
 

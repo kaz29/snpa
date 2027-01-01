@@ -21,6 +21,8 @@ const SAFE_CONFIG = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=fal
 export const GIT_TIMEOUT_MS = 10 * 60_000;
 /** 点検（--check）は、人が結果を待っているので短くする */
 const PROBE_TIMEOUT_MS = 30_000;
+/** 停止を記録する前の push。できなくても停止の文で案内できるので、ほかの run を長く待たせない */
+export const STOP_PUSH_TIMEOUT_MS = 60_000;
 /** 打ち切るとき、git が後始末（作りかけの clone の削除など）をするのを待つ時間。過ぎたら SIGKILL */
 const KILL_GRACE_MS = 2_000;
 const MAX_OUTPUT = 16 * 1024 * 1024;
@@ -95,6 +97,8 @@ function runGit(args: string[], opts: { cwd?: string; timeoutMs: number; raw?: b
   });
 }
 
+type OnLeft = (what: "files" | "objects", error: string) => void;
+
 /** git CLI の薄いラッパ。作業ブランチの作成・同期・コミット・push だけを担う。 */
 export class GitOps {
   private readonly timeoutMs: number;
@@ -153,10 +157,12 @@ export class GitOps {
   /**
    * 作業ディレクトリを用意し、作業ブランチへチェックアウトする。
    * 既にリモートにブランチがあればそれを使い、無ければ base から作って push する。
+   * 前の実行の書きかけ（未コミットの変更と、追跡していないファイル）は捨てる。捨てきれなければ onLeft で知らせて続ける（files は作業ツリーのファイル、objects は git の中に残った内容）。
    * 戻り値は作成時点の base の SHA。
    */
-  async prepareWorkspace(opts: { cloneUrl: string; workdir: string; baseBranch: string; branch: string }): Promise<string> {
-    if (!existsSync(join(opts.workdir, ".git"))) {
+  async prepareWorkspace(opts: { cloneUrl: string; workdir: string; baseBranch: string; branch: string; onLeft?: OnLeft }): Promise<string> {
+    const cloned = existsSync(join(opts.workdir, ".git"));
+    if (!cloned) {
       mkdirSync(dirname(opts.workdir), { recursive: true });
       const fresh = !existsSync(opts.workdir);
       try {
@@ -168,6 +174,7 @@ export class GitOps {
       }
     }
     await this.git(opts.workdir, ["fetch", "origin"]);
+    if (cloned) await this.discardLeftovers(opts.workdir, opts.onLeft);
     const baseSha = await this.git(opts.workdir, ["rev-parse", `origin/${opts.baseBranch}`]);
     if (await this.remoteBranchExists(opts.workdir, opts.branch)) {
       await this.git(opts.workdir, ["checkout", "-B", opts.branch, `origin/${opts.branch}`]);
@@ -176,6 +183,27 @@ export class GitOps {
       await this.git(opts.workdir, ["push", "-u", "origin", opts.branch]);
     }
     return baseSha;
+  }
+
+  /** 書きかけが残っていると checkout が失敗する。秘密情報を含みうるので、stash にも git の中にも残さない。 */
+  private async discardLeftovers(workdir: string, onLeft: OnLeft = () => {}): Promise<void> {
+    const attempt = (args: string[]) =>
+      this.git(workdir, args).then(() => null, (e: Error) => {
+        if (e instanceof GitTimeoutError) throw e;
+        return e.message;
+      });
+    let failed: string | null = null;
+    // .gitignore を捨てると、無視されていたファイルが現れることがあるので、2 回まで行う
+    for (let i = 0; i < 2; i++) {
+      await this.git(workdir, ["reset", "-q", "--hard"]);
+      // -ff は、中に作られた別のリポジトリも消す。権限などで消せないものがあっても、切り替えられるかは checkout が決める
+      failed = await attempt(["clean", "-qffd"]);
+      if (!(await this.git(workdir, ["status", "--porcelain", "--untracked-files=normal"]))) break;
+    }
+    if (failed) onLeft("files", failed);
+    // sandbox は、テストの前に変更をステージする。その内容は、reset しても git の中に残る
+    const unpruned = await attempt(["prune", "--expire=now"]);
+    if (unpruned) onLeft("objects", unpruned);
   }
 
   /** 人が push した変更を取り込む（fast-forward のみ。force は使わない）。 */
@@ -200,8 +228,8 @@ export class GitOps {
     return this.git(workdir, ["cat-file", "blob", `HEAD:${path}`], undefined, true);
   }
 
-  async push(workdir: string, branch: string): Promise<void> {
-    await this.git(workdir, ["push", "origin", branch]);
+  async push(workdir: string, branch: string, timeoutMs?: number): Promise<void> {
+    await this.git(workdir, ["push", "origin", branch], timeoutMs);
   }
 
   async headSha(workdir: string): Promise<string> {

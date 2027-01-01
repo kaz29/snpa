@@ -1,6 +1,6 @@
 /**
  * テスト用の偽 sandbox CLI。契約（request.json → status.json / events.jsonl / 終了コード）だけを実装する。
- * issue タイトルの [scenario] で挙動を切り替える: ok | loop | blocked | blocked_empty | cancelled | flaky | crash | fatal | fatal10 | stall | hang | slow_stop | stop | stop_ok | stop_blocked | stop_fail | loop_blocked | loop_crash | gate | blocked_gate | no_pr | other_pr
+ * issue タイトルの [scenario] で挙動を切り替える: ok | loop | blocked | blocked_empty | cancelled | flaky | crash | fatal | fatal10 | stall | hang | slow_stop | stop | stop_ok | stop_blocked | stop_fail | partial_fatal | partial_cancelled | partial_token | loop_blocked | loop_crash | gate | blocked_gate | no_pr | other_pr
  */
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -93,12 +93,25 @@ switch (scenario) {
       writeStatus({ state: "cancelled", exitCode: EXIT_CODES.cancelled });
       process.exit(EXIT_CODES.cancelled);
     });
-    writeFileSync(join(req.workdir, "partial.txt"), "途中\n");
-    git("add", "partial.txt");
-    git("commit", "-m", "test: 途中までの作業");
+    commitPartial();
     appendFileSync(join(out, "lifecycle.log"), `start ${attempt}\n`);
     setTimeout(() => process.exit(1), 30_000); // 取り残し防止
     break;
+
+  case "partial_fatal": // 1 回目はコミットを push せずに終わる（再試行しない失敗か、中断）
+  case "partial_cancelled":
+  case "partial_token": {
+    if (attempt > 1) finishOk();
+    commitPartial();
+    if (scenario === "partial_cancelled") {
+      writeStatus({ state: "cancelled", exitCode: EXIT_CODES.cancelled });
+      process.exit(EXIT_CODES.cancelled);
+    }
+    const error = scenario === "partial_token" ? { code: "TOKEN_IN_COMMIT", message: "トークンがあります" } : { code: "BAD_CONFIG", message: "設定が不正" };
+    writeStatus({ state: "failed", exitCode: EXIT_CODES.failed_fatal, error: { ...error, retryable: false } });
+    process.exit(EXIT_CODES.failed_fatal);
+    break;
+  }
 
   case "flaky":
     if (attempt === 1) {
@@ -167,6 +180,12 @@ switch (scenario) {
 
   default:
     finishOk();
+}
+
+function commitPartial(): void {
+  writeFileSync(join(req.workdir, "partial.txt"), "途中\n");
+  git("add", "partial.txt");
+  git("commit", "-m", "test: 途中までの作業");
 }
 
 function finishOnRelease(): void {

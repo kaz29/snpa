@@ -277,6 +277,23 @@ stateDiagram-v2
 3. 状態ラベルを更新する
 4. 停止の種類とファイルの場所だけを issue にコメントする（失敗してもログだけ）
 
+### 停止の前の push
+`resume` で続けられる停止のうち、`failed`、中断（`cancelled`）、起動の失敗、人がラベルで止めたとき（[stop-run.md](stop-run.md)）は、記録する前にオーケストレーターが作業ブランチを push する。中断や失敗で終わった sandbox は push していないことがあるため。force はしない。ほかの run を長く待たせないよう、この push は 1 分で打ち切る（`STOP_PUSH_TIMEOUT_MS`）。
+
+次のときは push しない。
+
+- 認証情報が見つかって止まったとき（`TOKEN_IN_COMMIT`）。sandbox も push しない（[registries.md](registries.md)）
+- 起動の失敗が、git の時間切れだったとき。続けて試しても、待つ時間が延びるだけのため
+
+push できなくても、しなくても、停止は記録し、`message` に案内を足す。その後の続け方で、手元のコミットと書きかけの扱いが変わる。
+
+| 続け方 | `work/` の push していないコミット | 書きかけの変更 |
+|---|---|---|
+| `resume` で回答する | 残る（人の push と分かれていれば、取り込みに失敗して起動できない） | 残る |
+| `ai:ready` を付け直す | 作業ブランチから外れる。リモートの作業ブランチの内容から始める | 捨てる |
+
+例: 無応答で再試行を使い切った run は、途中のコミットを push してから `ai:failed` になる。`ai:ready` を付け直しても、そのコミットから続く。
+
 ## run の内部状態（`state.json` / `RunStateFile`）
 
 | 項目 | 説明 |
@@ -326,7 +343,7 @@ JSON の破損・スキーマ不一致・読み取り失敗は「state なし」
 ## 着手（dispatchReady）
 1. `running` / 再試行待ちにある run、`ai:blocked` 併記の issue は除外。GitHub の一覧は反映が数秒遅れるので（実測で 3〜6 秒）、`getIssue` で取り直し、閉じているか `ai:ready` がもう無ければ着手しない。取得に失敗した issue は次の tick でやり直す
 2. 事前点検（規則だけ。下記「事前点検の範囲」）: stack が無い、`spec:` の行かパスが不正（上記）、`spec:` の行が無く本文も空、のどれかなら `needs_human` の停止。`blocked by #N` が open か、取得できなければスキップ（ラベルは ready のまま。ほかの issue の着手は続ける）。本文を指示書にするなら、続けて `ai:ready` の後に編集されていないかを確かめる
-3. `GitOps.prepareWorkspace`: clone → fetch → 作業ブランチをリモートから再利用 or base から作って push
+3. `GitOps.prepareWorkspace`: clone → fetch → 書きかけを捨てる → 作業ブランチをリモートから再利用 or base から作って push。`work/` が残っていれば、未コミットの変更と追跡していないファイルを捨てる（stash にも git の中にも残さない。`.gitignore` の対象は残る）。権限などで消せないものがあれば、warn のログに出して続け、切り替えられるかは checkout に任せる。`setup` が作ったファイルも消えうるので、`out/setup-hash` を消して、次の起動で `setup` をやり直させる。手元のブランチはリモートの位置に合わせるので、push していないコミットは作業ブランチから外れる
 4. 既存 state があれば（= 人が付け直した。読めない場合は 3 の前に needs-human）`syncBranch` で人の push を取り込み、`retries`・`round`・`loopStart` を 0 に戻して **resume**。無ければ `branch_created` を記録して **new**。本文を指示書にするなら、ここでコミットして push する。未解決の停止があれば `restarted` で閉じる
 5. `prepareRun` で state を用意し、1 回で保存する。続けて `launch` がラベルを `ai:running` にし、`RunRequest` を組み立てて `ProcessRunner.start`。ラベルの更新に失敗しても起動する。ただし、権限の不足で断られたら起動せず、`snpa start` を終える（「状態ラベルを変える権限が無いとき」）
 
@@ -360,8 +377,8 @@ flowchart LR
 | succeeded | state `done`、`ai:review`、PR の Draft を外す、PR URL をコメント（失敗したらやり直す。下記） |
 | loop_exceeded | `loop_exceeded` の停止（`lastReview` の要約とブランチ） |
 | blocked | `blocked` の停止と回答案（下記） |
-| cancelled | `needs_human` の停止 |
-| failed | 再試行可能なら `retry_wait`（バックオフ `retryBackoffMs × 2^(retries-1)`、上限 `maxRetries`）。不可なら `failed` の停止（理由と `cli.log` の場所） |
+| cancelled | 作業ブランチを push して `needs_human` の停止（「停止の前の push」） |
+| failed | 再試行可能なら `retry_wait`（バックオフ `retryBackoffMs × 2^(retries-1)`、上限 `maxRetries`）。不可なら、作業ブランチを push して `failed` の停止（理由と `cli.log` の場所） |
 
 再試行可否: 無応答なら常に可。それ以外は common の `isRetryable`（終了コードが 30 でなく、`status.error.retryable` が `false` でなければ可。不明なら可）。
 
@@ -392,7 +409,7 @@ flowchart LR
 ### 再試行の起動に失敗したとき（startDueRetries）
 issue の取得（`getIssue`）に失敗したら、何も決めずに `retryBackoffMs` 後にやり直す。`retries` に数えず（間隔も伸びない）、`state.json` も変えないので、GitHub につながらない間が長くても停止にはならない。
 
-`syncBranch`、起動（`launch`）のどちらかに失敗したら、これも 1 回の再試行として `retries` に数え、同じバックオフで `retry_wait` に戻す。`retries` が `maxRetries` に達していれば `needs_human` の停止にする。`recover()` で拾った run と、着手時・回答の適用後の起動も同じ。1 件の失敗で他の run の処理は止めない。
+`syncBranch`、起動（`launch`）のどちらかに失敗したら、これも 1 回の再試行として `retries` に数え、同じバックオフで `retry_wait` に戻す。`retries` が `maxRetries` に達していれば、作業ブランチを push して `needs_human` の停止にする。`recover()` で拾った run と、着手時・回答の適用後の起動も同じ。1 件の失敗で他の run の処理は止めない。
 
 着手時のワークスペースの準備（clone、fetch、作業ブランチの push など）に失敗したら、`ai:ready` のまま、同じ回数と間隔（`maxRetries`、`retryBackoffMs`）でやり直す。使い切ったら `needs_human` の停止にする。回数はメモリにだけ持ち、再起動するか `ai:ready` を外すと 0 に戻る。
 
@@ -417,7 +434,7 @@ GitHub の rate limit に達したら、応答が示す時刻（`retry-after` �
 - **閉じた issue**: `resume` の適用前に確認し、閉じていれば停止を `issue_closed` で閉じる（`closeForIssue`）
 
 ## git の時間の上限
-オーケストレーターが動かす git（clone / fetch / push など）は、1 回 10 分で打ち切る（`GIT_TIMEOUT_MS`）。パスワードなどの入力も求めず、聞かれたらその場で失敗させる。`tick` は run を順に処理するので、1 つの git が止まると、ほかの run の終了の処理・再試行・回答の反映・着手もすべて止まる。
+オーケストレーターが動かす git（clone / fetch / push など）は、1 回 10 分で打ち切る（`GIT_TIMEOUT_MS`）。停止の前の push だけは 1 分。パスワードなどの入力も求めず、聞かれたらその場で失敗させる。`tick` は run を順に処理するので、1 つの git が止まると、ほかの run の終了の処理・再試行・回答の反映・着手もすべて止まる。
 
 ```mermaid
 sequenceDiagram

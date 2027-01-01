@@ -101,7 +101,7 @@ describe("オーケストレーターの終了と再起動", { concurrency: true
     assert.deepEqual(s.tracker.labelsOf("1"), ["ai:review"]);
   });
 
-  for (const sig of ["SIGTERM", "SIGKILL"] as const) {
+  for (const sig of ["SIGINT", "SIGTERM", "SIGHUP", "SIGKILL"] as const) {
     it(`snpa start を ${sig} で止めてすぐ再起動しても、sandbox は同時に 2 つ動かない`, T, async () => {
       const s = setup();
       s.tracker.add({ number: 1, title: "[slow_stop]", body, labels: ["ai:ready"] });
@@ -110,7 +110,7 @@ describe("オーケストレーターの終了と再起動", { concurrency: true
       await until(() => lifecycle(s, 1).length === 1, "start");
       first.child.kill(sig);
       const code = await first.exited;
-      if (sig === "SIGTERM") {
+      if (sig !== "SIGKILL") {
         assert.equal(code, 0);
         assert.deepEqual(lifecycle(s, 1), ["start 1", "end 1"], "sandbox の後に終わる");
       }
@@ -121,6 +121,18 @@ describe("オーケストレーターの終了と再起動", { concurrency: true
       assert.equal(await second.exited, 0);
     });
   }
+
+  it("端末が閉じて出力先が無くなっても、SIGHUP で sandbox の後始末を待ってから 0 で終わる", T, async () => {
+    const s = setup();
+    s.tracker.add({ number: 1, title: "[slow_stop]", body, labels: ["ai:ready"] });
+    const first = (await serve(s))();
+    await until(() => lifecycle(s, 1).length === 1, "start");
+    first.child.stdout!.destroy(); // 閉じた端末には書けない
+    first.child.kill("SIGHUP");
+    first.child.kill("SIGHUP"); // 2 回届いても、後始末は打ち切らない
+    assert.equal(await first.exited, 0);
+    assert.deepEqual(lifecycle(s, 1), ["start 1", "end 1"]);
+  });
 
   it("sandbox は、リポジトリの中ではなく、出力先で起動する", T, async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "launch-")));

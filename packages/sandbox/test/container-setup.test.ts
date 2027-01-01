@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { after, describe, it, mock } from "node:test";
 import { readStatus, writeStatusAtomic } from "@snpa/common";
 import { cleanRun, RunActiveError } from "../src/clean.js";
@@ -140,5 +142,31 @@ describe("Sandbox（実際の Docker）", { skip: noDocker }, () => {
     assert.equal(await done, 130);
     assert.ok(Date.now() - at < 8_000);
     assert.deepEqual(ids(p.key, "ps"), []);
+  });
+
+  it("実プロセス: setup の途中で端末を閉じる（SIGHUP）と、コンテナを消して 130 で終わる", { timeout: 120_000 }, async () => {
+    const p = prepare({ setup: ["touch started; sleep 300"] });
+    writeFileSync(join(p.workdir, "spec.md"), "仕様");
+    commitAll(p.workdir);
+    const requestPath = join(p.root, "request.json");
+    writeFileSync(requestPath, JSON.stringify(p.req));
+    const cli = fileURLToPath(new URL("container-cli.ts", import.meta.url));
+    const child = spawn(process.execPath, ["--import", "tsx", cli, "run", "--request", requestPath, "--stacks-dir", join(p.root, "stacks")], {
+      cwd: fileURLToPath(new URL(".", import.meta.url)), detached: true, stdio: ["ignore", "pipe", "pipe"],
+    });
+    let output = "";
+    for (const stream of [child.stdout, child.stderr]) stream.on("data", (d) => (output += d));
+    const closed = new Promise<number | null>((done) => child.on("close", done));
+    try {
+      const deadline = Date.now() + 60_000;
+      while (!existsSync(join(p.workdir, "started")) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
+      assert.ok(existsSync(join(p.workdir, "started")), output);
+      process.kill(-child.pid!, "SIGHUP"); // docker のコマンドを含む全体に届く
+      assert.equal(await closed, 130, output);
+      assert.equal(readStatus(p.req.outputDir)!.state, "cancelled");
+      assert.deepEqual(ids(p.key, "ps"), []);
+    } finally {
+      child.kill("SIGKILL");
+    }
   });
 });

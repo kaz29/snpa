@@ -25,7 +25,7 @@ export interface E2eTarget {
 
 // 無応答は起動した時点から数える。短いと、CI が混んで起動が遅れたとき、最初の status.json を書く前に止めてしまう
 export const fakeSandbox: E2eTarget = {
-  name: "偽sandbox", setup, teardown: () => {}, readsSpec: false, stallTimeoutMs: 6_000, timeoutMs: T.timeout, concurrency: 1, secrets: [],
+  name: "偽sandbox", setup, teardown: () => {}, readsSpec: false, stallTimeoutMs: 6_000, timeoutMs: T.timeout, concurrency: 4, secrets: [],
 };
 
 /** sandbox の出力が契約どおりか確かめる。どの相手でも、テストの終わりに呼ぶ */

@@ -50,7 +50,8 @@ const snapshot = (root: string) =>
     return [path, s.isFile() ? `${s.mtimeMs} ${readFileSync(join(root, path), "utf8")}` : "dir"];
   });
 
-describe("snpa watch", () => {
+// ほとんどが見回りを待つ時間なので、並列に流す
+describe("snpa watch", { concurrency: true }, () => {
   it("起動時に、未解決の停止だけを知らせる", async (t) => {
     const root = newRoot();
     stop(root, "issue-1");
@@ -206,7 +207,7 @@ const FAILED_STOP = /停止 001（blocked、質問 1 件、回答案は作れな
 const FAILED_LINE = /停止 001 の回答案を作れなかった/;
 const NONE = /停止 001（blocked、質問 1 件、回答案なし）/;
 
-describe("snpa watch: 回答案を作れなかった、作らなかった", () => {
+describe("snpa watch: 回答案を作れなかった、作らなかった", { concurrency: true }, () => {
   it("停止を知らせた後に作成が失敗したら 1 回だけ知らせ、作り直せたら「回答案ができた」を出す", async (t) => {
     const root = newRoot();
     const w = watch(t, root);

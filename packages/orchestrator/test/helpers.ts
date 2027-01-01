@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,8 +17,17 @@ import { FakeProposer, FakeTracker } from "./fakes.js";
 const here = dirname(fileURLToPath(import.meta.url));
 /** snpa の入口。SNPA_CLI に絶対パスを指定すると、配布物などに替えられる */
 export const SNPA = process.env.SNPA_CLI ?? resolve(here, "../../cli/bin/snpa.mjs");
+/** 起動のたびに TS を変換すると遅いので、偽 sandbox は先に 1 ファイルにまとめる。esbuild は packages/cli のものを使う */
+function bundleFakeSandbox(): string {
+  const { buildSync } = createRequire(resolve(here, "../../cli/package.json"))("esbuild") as { buildSync(options: object): unknown };
+  const dir = mkdtempSync(join(tmpdir(), "fake-sandbox-"));
+  process.on("exit", () => rmSync(dir, { recursive: true, force: true }));
+  const outfile = join(dir, "fake-sandbox.mjs");
+  buildSync({ entryPoints: [resolve(here, "../scripts/fake-sandbox.ts")], outfile, bundle: true, platform: "node", format: "esm", target: "node22", logLevel: "warning" });
+  return outfile;
+}
 /** 偽 sandbox の起動コマンド。tsx コマンドは、混んでいて SIGTERM への応答が遅れた子を SIGKILL するので、本物の CLI と同じく間に挟まない */
-export const FAKE_CLI = [process.execPath, "--import", import.meta.resolve("tsx"), resolve(here, "../scripts/fake-sandbox.ts")];
+export const FAKE_CLI = [process.execPath, bundleFakeSandbox()];
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export const sh = (cwd: string, ...a: string[]) => execFileSync("git", a, { cwd, encoding: "utf8" }).trim();
 

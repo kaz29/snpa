@@ -20,7 +20,7 @@
 | K7 (#24) ✅ | `preflight_blocked` イベントが未使用 | `schema.ts` | AI による事前点検は作らないと決め（D35）、イベントを削除 |
 | K8 ✅ | `GitHubTracker.listByLabel` / `getLabelActor` がページングしない（100 件まで）。**セキュリティ上の問題あり**: イベントは古い順に返るため、101 件以上の issue では `getLabelActor` が最新ではなく古い `ai:approved` の付与者を返す。承認者でない人が付けた approved が、過去の承認者の名前で通り、`Approved-by:` も偽られる | `adapters/github.ts` | Link ヘッダーを辿って最終ページまで取得し、最新の付与者を使う。101 件以上のケースのテストを追加 |
 | K9 ✅ | **セキュリティ**: issue 本文の `spec:` パスを検証せずに workDir と結合している。`../` で workDir の外を指せるため、ホスト上のファイルが提案 AI のプロンプトと公開の提案コメントに載り、承認時には `appendFileSync` でそのファイルに追記される | `orchestrator.ts`（spec 読み込み / 承認時の追記） | パスを解決して workDir 配下でなければ needs-human にする。[orchestrator.md](orchestrator.md) に制約を明記し、e2e を追加 |
-| K10 (#33) ✅ | run 終了時（succeeded / loop_exceeded / failed）のラベル・コメント更新に失敗すると、伝え直されず `ai:running` のまま残る | `orchestrator.ts` handleExit | needs-human の `pendingEscalation` と同様に、未送信の結果を state に残して伝え直す。停止理由の記録は `stops/` が担う（[human-loop.md](human-loop.md)）。ラベルの再送は `pendingLabel` で対応済み。完了コメント（PR リンク）は `pendingComment` で再送する |
+| K10 (#33) ✅ | run 終了時（succeeded / loop_exceeded / failed）のラベル・コメント更新に失敗すると、伝え直されず `ai:running` のまま残る | `orchestrator.ts` handleExit | needs-human の `pendingEscalation` と同様に、未送信の結果を state に残して伝え直す。停止理由の記録は `stops/` が担う（[human-loop.md](human-loop.md)）。ラベルの再送は `pendingLabel` で対応済み。完了コメント（PR リンク）は `completion.comment` で再送する |
 | K11 (#34) ✅ | JSON として壊れた `state.json` が 1 つあると `recover()` が例外になり起動できない。スキーマ不一致は黙って「state なし」扱いになる | `state.ts` loadState / listStates | 対象の run だけを止めて人に引き渡し、他の run は復旧する |
 
 ## マイルストーン

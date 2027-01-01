@@ -110,6 +110,15 @@ describe("proposer.command に snpa propose copilot が残っている設定", (
     assert.doesNotMatch(r.out, /waiting for issues/);
   });
 
+  for (const pkg of ["@snpa/cli", "@snpa/cli@0.11.1", "@snpa/cli@latest"]) {
+    it(`npx ${pkg} で呼ぶ設定でも、snpa start は常駐せずに止まり、替え方を示す`, () => {
+      const r = snpa(["start", writeConfig(["npx", pkg, "propose", "copilot"])]);
+      assert.equal(r.code, 2, r.out + r.err);
+      assertGuides(r.err);
+      assert.doesNotMatch(r.out, /waiting for issues/);
+    });
+  }
+
   it("自作のコマンドは、引数に propose copilot があっても止めない", () => {
     const own = [process.execPath, "-e", "process.exit(0)", "--", "propose", "copilot"];
     const r = snpa(["start", "--check", writeConfig(own)]);

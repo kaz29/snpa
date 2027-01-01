@@ -164,6 +164,17 @@ describe("snpa watch --all", () => {
     assert.doesNotMatch(w.out(), /無くなりました|再開しました/);
   });
 
+  it("見張れるプロジェクトが 1 つも無ければ、見張りを始めずに、理由と直し方を示して止める", () => {
+    const projects = tmp();
+    broken(projects, "broken-one");
+    broken(projects, "broken-two");
+    const r = snpa(["watch", "--all", "--projects-dir", projects]);
+    assert.equal(r.status, 1, `${r.stdout}${r.stderr}`);
+    assert.match(r.stderr, /broken-one[^\n]*設定を読めません[^\n]*snpa start --all --check/);
+    assert.match(r.stderr, /broken-two/);
+    assert.doesNotMatch(r.stdout, /監視開始/);
+  });
+
   it("動作中に足したプロジェクトは反映しない", async (t) => {
     const projects = tmp();
     const api = project(projects, "order-api");
@@ -176,6 +187,8 @@ describe("snpa watch --all", () => {
     assert.doesNotMatch(w.out(), /late-one/);
   });
 });
+
+const asRoot = process.getuid?.() === 0 ? "root は、権限が無くても読めます" : false;
 
 /** <project>: runsRoot ... の行 */
 const GONE = /^order-api: runsRoot が無くなりました（残りの見張りは続けます）$/m;
@@ -232,7 +245,6 @@ describe("snpa watch --all: 途中で runsRoot が無くなる、読めなくな
     for (const limit = Date.now() + 20_000; w.count(lines(GONE)) < 2; await sleep(50)) assert.ok(Date.now() < limit, w.out());
   });
 
-  const asRoot = process.getuid?.() === 0 ? "root は、権限が無くても読めます" : false;
   it("読めなくなったら 1 回だけ知らせて残りを見張り、読めるようになったら再開する", { skip: asRoot }, async (t) => {
     const { api, user, w } = await setup(t);
     stop(api.runs, "issue-3");
@@ -338,6 +350,25 @@ describe("snpa reply --all", () => {
     assert.doesNotMatch(out, /no-runs-yet/);
     block(out, "order-api/issue-12");
   });
+
+  for (const [name, path, mode, expected] of [
+    ["中に入れない runsRoot", "", 0o644, /^⚠️ order-api  runsRoot を読めません（EACCES）$/m],
+    ["一覧を読めない runsRoot", "", 0o000, /^⚠️ order-api  runsRoot を読めません（EACCES）$/m],
+    ["中に入れない run", "issue-12", 0o000, /^⚠️ order-api\/issue-12  記録を読めません（EACCES）$/m],
+  ] as const) {
+    it(`${name}は、停止が無いことにせず、読めないと示して、残りを表示する`, { skip: asRoot }, (t) => {
+      const projects = tmp();
+      const api = project(projects, "order-api");
+      stop(api.runs);
+      stop(project(projects, "user-api").runs);
+      const target = join(api.runs, path);
+      t.after(() => chmodSync(target, 0o755));
+      chmodSync(target, mode);
+      const out = replyAll(projects);
+      assert.match(out, expected);
+      block(out, "user-api/issue-12");
+    });
+  }
 
   it("未解決の停止が無ければ、そう表示して 0", () => {
     const projects = tmp();
@@ -449,6 +480,23 @@ describe("watch / reply: --all 無しで、プロジェクトの置き場を渡�
       }
     });
   }
+
+  it("run のある runsRoot は、隣に config.yaml を持つディレクトリがあっても、見張れて、回答できる", async (t) => {
+    const runs = tmp();
+    stop(runs);
+    mkdirSync(join(runs, "settings"));
+    writeFileSync(join(runs, "settings", "config.yaml"), "");
+    await watch(t, [runs]).until(/^issue-12: 停止 001/m);
+    const r = snpa(["reply", runs, "issue-12", "abort"]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(readReplies(join(runs, "issue-12")).length, 1);
+  });
+
+  it("issue-<N> という名前のプロジェクトの置き場も、誤りにして --all を案内する", () => {
+    const projects = tmp();
+    project(projects, "issue-1");
+    for (const command of ["watch", "reply"]) assert.match(refused([command, projects]), /--all/);
+  });
 
   it("まだ run の無い、正しい runsRoot は誤りにしない", async (t) => {
     const projects = tmp();

@@ -2,6 +2,7 @@
  * 停止の一覧表示と回答の書き込み（`factory` コマンドができるまでの代わり）。
  * stops/ と receipts/ を読み、replies/ に書くだけで、オーケストレーターや GitHub には触れない。仕様: docs/human-loop.md
  */
+import { accessSync, constants } from "node:fs";
 import { userInfo } from "node:os";
 import { parseArgs } from "node:util";
 import { Reply, SCHEMA_VERSION, isTty, plainText, readReceipts, readReplies, readStops, useColor, writeReply, type StopEntry } from "@snpa/common";
@@ -72,6 +73,15 @@ function show(runsRoot: string): void {
   printStops(listRunIds(runsRoot).flatMap((runId) => stopView(runsRoot, runId) ?? []));
 }
 
+/** 中に入れなければ例外。入れないと、中のファイルが無いように見え、停止が無いことになるため。無いだけなら何もしない */
+function assertEnterable(dir: string): void {
+  try {
+    accessSync(dir, constants.X_OK);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+  }
+}
+
 /** 全プロジェクトの一覧。1 つのプロジェクトや run を読めなくても、残りは表示する */
 function showAll(roots: { name: string; dir: string }[], notes: string[]): void {
   const views: StopView[] = [];
@@ -79,8 +89,10 @@ function showAll(roots: { name: string; dir: string }[], notes: string[]): void 
   const reason = (e: unknown) => (e as NodeJS.ErrnoException).code ?? (e as Error).name;
   for (const { name, dir } of roots) {
     try {
+      assertEnterable(dir);
       for (const runId of listRunIds(dir)) {
         try {
+          assertEnterable(runDir(dir, runId));
           const view = stopView(dir, runId);
           if (view) views.push({ ...view, project: name });
         } catch (e) {

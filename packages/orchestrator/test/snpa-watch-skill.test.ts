@@ -160,6 +160,13 @@ describe("snpa-watch のスキル: snpa のコマンドで動かす", () => {
   });
 });
 
+describe("snpa-watch のスキル: Claude Code の sandbox", () => {
+  it("読むだけのコマンドは sandbox の中で動かし、書く resume と abort は、書けない場所なら初めから外で動かす許可を求める", () => {
+    assertLine(section("渡す\n"), /watch/, /reply/, /sandbox の中/);
+    assertLine(section("渡す\n"), /resume/, /abort/, /書けない/, /初めから/, /sandbox の外/, /許可/);
+  });
+});
+
 describe("snpa-watch のスキル: 文書", () => {
   it("packages/cli/README.md に、書き出し方、使い方、版を上げたときの書き出し直しがある", () => {
     const readme = read("packages/cli/README.md");
@@ -245,6 +252,15 @@ describe("snpa-watch のスキル: --all（docs/specs/issue-236.md）", () => {
     assertLine(notify, /runsRoot/, /無くなりました|無くなった/, /プロジェクト/, /続け/);
     assert.match(notify, /読めません|読めない/);
     assert.match(notify, /再開/);
+  });
+
+  it("PushNotification の決まりにも --all の形を書き、プロジェクト名は通知に入れてよいとする", () => {
+    assertLine(section("2. 知らせる"), /PushNotification/, /<プロジェクト>\/issue-<N>/, /種類/);
+    assertLine(section("守ること"), /通知に書かない/, /プロジェクト名/, /よい/);
+  });
+
+  it("runsRoot が見えない間に動かし直すときは、戻ったと確かめるまで --since を進めない", () => {
+    assertLine(section("1. 見張る"), /無くなりました/, /読めません/, /戻った/, /--since/, /進めない/);
   });
 
   it("使い方を書いた文書に watch --all と reply --all があり、決定が docs/decisions/ にある", () => {

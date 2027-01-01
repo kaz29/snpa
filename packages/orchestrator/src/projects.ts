@@ -11,6 +11,7 @@ import { printable } from "./default-config.js";
 import { missingAuth, missingAuthMessage } from "./orchestrator/auth.js";
 import { Config } from "./orchestrator/config.js";
 import { normalizeBase } from "./orchestrator/runs-root.js";
+import { listRunIds } from "./orchestrator/state.js";
 import { readYaml } from "./yaml.js";
 
 export const defaultProjectsDir = () => join(homedir(), ".snpa", "projects");
@@ -20,11 +21,15 @@ export type ProjectRoots = (projectsDir: string | undefined) => { roots: { name:
 
 /**
  * `<runsRoot>` の代わりに、プロジェクトの置き場を渡していないか。run の無い置き場は、見張っても何も出ず、気づけないため。
- * runsRoot の直下（run のディレクトリ）には、config.yaml は無い。読めなければ false（もとの処理に任せる）
+ * run があれば runsRoot とみなす。利用者が隣に置いたものに config.yaml があっても、停止への回答を妨げないため。
+ * run のディレクトリの直下に config.yaml は無いので、issue-<N> という名前のプロジェクトとは見分けられる。
+ * 読めなければ false（もとの処理に任せる）
  */
 export function isProjectsDir(dir: string): boolean {
   try {
-    return readdirSync(dir).some((name) => !name.startsWith(".") && existsSync(join(dir, name, "config.yaml")));
+    const hasConfig = (name: string) => existsSync(join(dir, name, "config.yaml"));
+    if (listRunIds(dir).some((id) => !hasConfig(id))) return false;
+    return readdirSync(dir).some((name) => !name.startsWith(".") && hasConfig(name));
   } catch {
     return false;
   }

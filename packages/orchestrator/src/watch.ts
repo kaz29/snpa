@@ -176,6 +176,8 @@ export async function watch(argv: string[], { projectRoots }: { projectRoots?: P
     const read = projectRoots(values["projects-dir"]);
     if ("error" in read) return fail(read.error);
     ({ roots, notes } = read);
+    // 設定は読み直さないので、動かし続けても何も知らせられない
+    if (!roots.length) return fail(`${notes.join("\n")}\n見張れるプロジェクトがありません。設定を直してから、動かし直してください`);
   }
   const targets: Target[] = roots.map((root) => ({ ...root, scanned: false, existed: false, lost: null }));
 

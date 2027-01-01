@@ -87,11 +87,22 @@ const COMMANDS: Record<string, Command> = {
       "--answer": ["any", "質問ごとの回答（<blockerId>=<回答>）"],
       "--instructions": ["any", "進め方の指示"],
       "--by": ["any", "回答者"],
+      "--all": ["flag", "全プロジェクトの停止を表示する"],
+      "--projects-dir": ["dirs", "プロジェクトの置き場"],
       "--help": help,
     },
   },
   report: { about: "run の結果や時間などを数える", args: ["dirs"], options: { "--json": ["flag", "JSON で出力する"], "--help": help } },
-  watch: { about: "run の記録を見張る", args: ["dirs"], options: { "--since": ["any", "この時刻より後の出来事も知らせる"], "--help": help } },
+  watch: {
+    about: "run の記録を見張る",
+    args: ["dirs"],
+    options: {
+      "--since": ["any", "この時刻より後の出来事も知らせる"],
+      "--all": ["flag", "全プロジェクトをまとめて見張る"],
+      "--projects-dir": ["dirs", "プロジェクトの置き場"],
+      "--help": help,
+    },
+  },
   skill: {
     about: "Claude Code のスキルを書き出す",
     args: [{ install: "/snpa-watch を書き出す" }],
@@ -150,15 +161,19 @@ function candidates(words: string[]): Candidate[] {
   if (pending) return values(command.options?.[pending]?.[0] ?? "any");
 
   // stacks list は名前を取らない。start は、--file か --all があれば設定を位置引数で取らない
-  const none = (name === "stacks" && args[0] === "list") || (name === "start" && (given.has("--file") || given.has("--all"))) || (name === "status" && given.has("--all"));
+  const none = (name === "stacks" && args[0] === "list") || (name === "start" && (given.has("--file") || given.has("--all"))) || (["status", "watch", "reply"].includes(name ?? "") && given.has("--all"));
   // status は、<dir> をいくつでも取る
   const arg = none ? undefined : command.args?.[name === "status" ? 0 : args.length];
   if (arg && !current.startsWith("-")) return values(arg);
+  // watch と reply の --all は <runsRoot> と、reply の --all は回答のオプションと一緒に使えない
+  const perProject = name === "watch" || name === "reply";
   // --all は --file や status の <dir> と、start の --json は --check と、init の --project は --file と一緒に使えない
   const excluded = (option: string) =>
     (option === "--file" && name === "start" && given.has("--all")) ||
     (name === "init" && ((option === "--file" && (given.has("--project") || given.has("--projects-dir"))) || ((option === "--project" || option === "--projects-dir") && given.has("--file")))) ||
-    (name === "start" && ((option === "--json" && given.has("--check")) || (option === "--check" && given.has("--json")))) || (option === "--all" && (given.has("--file") || (name === "status" && args.length > 0)));
+    (name === "start" && ((option === "--json" && given.has("--check")) || (option === "--check" && given.has("--json")))) || (option === "--all" && (given.has("--file") || (name === "status" && args.length > 0))) ||
+    (perProject && args.length > 0 && (option === "--all" || option === "--projects-dir")) ||
+    (name === "reply" && given.has("--all") && ["--use-draft", "--answer", "--instructions", "--by"].includes(option));
   return Object.entries(command.options ?? {}).flatMap(([option, [, about]]): Candidate[] =>
     (given.has(option) && !REPEATABLE.includes(option)) || excluded(option) ? [] : [[option, about]],
   );

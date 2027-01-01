@@ -6,6 +6,7 @@ import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { z } from "zod";
+import { shellQuote } from "@snpa/common";
 import { printable } from "./default-config.js";
 import { missingAuth, missingAuthMessage } from "./orchestrator/auth.js";
 import { Config } from "./orchestrator/config.js";
@@ -13,6 +14,25 @@ import { normalizeBase } from "./orchestrator/runs-root.js";
 import { readYaml } from "./yaml.js";
 
 export const defaultProjectsDir = () => join(homedir(), ".snpa", "projects");
+
+/** `watch --all` / `reply --all` が見る、プロジェクトごとの runsRoot と、読めなかったプロジェクトの注意書き */
+export type ProjectRoots = (projectsDir: string | undefined) => { roots: { name: string; dir: string }[]; notes: string[] } | { error: string };
+
+/**
+ * `<runsRoot>` の代わりに、プロジェクトの置き場を渡していないか。run の無い置き場は、見張っても何も出ず、気づけないため。
+ * runsRoot の直下（run のディレクトリ）には、config.yaml は無い。読めなければ false（もとの処理に任せる）
+ */
+export function isProjectsDir(dir: string): boolean {
+  try {
+    return readdirSync(dir).some((name) => !name.startsWith(".") && existsSync(join(dir, name, "config.yaml")));
+  } catch {
+    return false;
+  }
+}
+
+/** 置き場を渡されたときの、直し方 */
+export const projectsDirMessage = (command: "watch" | "reply", dir: string): string =>
+  `runsRoot ではなく、プロジェクトの置き場です: ${dir}\n全プロジェクトをまとめて扱うには、snpa ${command} --all --projects-dir ${shellQuote(dir)} を使ってください`;
 
 export interface Project {
   /** 置き場のディレクトリ名 */

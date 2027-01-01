@@ -1,13 +1,17 @@
 ---
 name: snpa-watch
 description: snpa の run を見張り、停止や完了を人に知らせ、人の返事を snpa reply で渡す。回答は人が決める
-argument-hint: "<runsRoot>"
+argument-hint: "<runsRoot> | --all [--projects-dir <dir>]"
 disable-model-invocation: true
 ---
 
 # snpa を見張り、人の返事を取り次ぐ
 
-対象の `runsRoot`: $ARGUMENTS（無ければ、場所をユーザーに聞く）
+対象: $ARGUMENTS（無ければ、場所をユーザーに聞く）
+
+- `<runsRoot>`: その 1 つを見張る
+- `--all`（と `--projects-dir <dir>`）: `snpa start --all` の全プロジェクトを見張る
+- プロジェクトの置き場（下の各ディレクトリに `config.yaml` があるもの。`~/.snpa/projects` など）を渡されたら、`--all --projects-dir <dir>` として扱う
 
 `snpa start` は人が動かしている。あなたは、止まった run の質問を人に伝え、人が決めた回答を渡す。
 
@@ -22,7 +26,7 @@ disable-model-invocation: true
 - 案件の情報を、公開の場所、検索の言葉、通知に書かない
 
 ## 手順
-コマンドは、書かれた形のまま動かす。`node` で始まる形は、作業中のプロジェクトの直下で動かす。`<runsRoot>` は絶対パスにする。
+コマンドは、書かれた形のまま動かす。`node` で始まる形は、作業中のプロジェクトの直下で動かす。`<runsRoot>` と `<dir>` は絶対パスにする。
 
 ### 1. 見張る
 Monitor で、`timeout_ms` を 1800000 にして動かす。
@@ -30,6 +34,14 @@ Monitor で、`timeout_ms` を 1800000 にして動かす。
 ```bash
 node packages/cli/bin/snpa.mjs watch '<runsRoot>' 2>&1
 ```
+
+`--all` なら、代わりに次を動かす。`--projects-dir` は、指定されたときだけ付ける。
+
+```bash
+node packages/cli/bin/snpa.mjs watch --all --projects-dir '<dir>' 2>&1
+```
+
+`--all` の run は `<プロジェクト>/issue-<N>` で出る。番号はプロジェクトの間で重なるので、報告、質問ダイアログ、確認、通知のすべてで、run を `<プロジェクト>/issue-<N>` と書く（以下の `issue-<N>` も読み替える）。プロジェクトの追加と削除は、見張りを動かし直すと反映する。
 
 最初の行に `監視開始 <時刻>` が出る。時間切れで終わったら、その時刻を `--since <時刻>` に付けて動かし直す。同じ出来事がもう一度出ることがあるので、伝え済みのものは繰り返さない。時間切れのほかで終わったら、理由を人に伝える。
 
@@ -48,6 +60,9 @@ node packages/cli/bin/snpa.mjs watch '<runsRoot>' 2>&1
 | 解決済み（`restarted` など） | もう回答は要らないと伝える |
 | 応答なし、処理されていない | `snpa start` が動いているかを、人に確かめてもらう |
 | 読めない | どの run かと、`snpa reply` の表示を伝える。ファイルは直さない |
+| `runsRoot が無くなりました`、`runsRoot を読めません`（`--all`） | プロジェクト名を付けて人に伝え、見張りを続ける（残りのプロジェクトは見張っている） |
+| `runsRoot の見張りを再開しました`（`--all`） | プロジェクト名を付けて人に伝え、見張りを続ける |
+| `設定を読めません`（`--all`） | そのプロジェクトは見張れていないことと、理由を確かめるコマンドを伝える |
 
 停止と完了は PushNotification でも知らせる。中身は「issue-12 が質問で停止」のように、番号と種類だけにする。
 
@@ -56,6 +71,12 @@ node packages/cli/bin/snpa.mjs watch '<runsRoot>' 2>&1
 ### 3. 質問を伝える
 ```bash
 node packages/cli/bin/snpa.mjs reply '<runsRoot>'
+```
+
+`--all` なら、代わりに次を動かす。
+
+```bash
+node packages/cli/bin/snpa.mjs reply --all --projects-dir '<dir>'
 ```
 
 質問、選択肢、影響、回答案、使える回答（「答えるには」に出るコマンド）は、この表示から取る（制御文字が除いてある）。`runs/` の JSON を直接読まない。
@@ -114,6 +135,7 @@ node packages/cli/bin/snpa.mjs reply '<runsRoot>'
 - ダイアログを使わず文章で返事があり、すべての質問で返事がそのまま最終の文面になるとき（「回答案のままで」「b1 は 50 件」など）に限り、確認を重ねなくてよい。文を補ったり直したりしたときは、確認する
 
 #### 渡す
+`--all` のときは、`reply --all` の「答えるには」に出た、その run の `runsRoot` と `issue-<N>` を、下の形に入れて渡す。`reply --all` では回答を書けない。
 
 ```bash
 node packages/cli/bin/snpa.mjs reply '<runsRoot>' issue-12 resume --answer 'b1=最大 50 件' --instructions '変更は小さく'
@@ -123,7 +145,7 @@ node packages/cli/bin/snpa.mjs reply '<runsRoot>' issue-12 abort
 
 - 文は必ず単一引用符で囲む。中の `'` は `'\''` にする。二重引用符だと、`$` や `` ` `` がシェルに解釈される
 - `blocked` の `resume` には、すべての質問への回答が要る。足りなければ、残りを人に聞く
-- 渡す直前に手順 3 のコマンドをもう一度動かし、人が答えた停止と番号が同じかを確かめる。違えば渡さずに伝える
+- 渡す直前に、渡す先と同じ `<runsRoot>` の `snpa reply`（手順 3 の 1 つ目の形。`--all` でも同じ）をもう一度動かし、人が答えた停止と番号が同じかを確かめる。違えば渡さずに伝える
 - `runsRoot` に書けずに失敗したら、理由を伝え、sandbox の外で動かす許可を求める
 
 書けたら「渡した」とだけ伝える。再開したと言うのは、適用の通知が来てから。

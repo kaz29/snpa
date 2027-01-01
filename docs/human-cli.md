@@ -274,7 +274,7 @@ $ snpa status ./runs
 - 端末の別画面に、1 秒ごとに書き換えて表示する。新しい run も加わる。run がすべて無くなっても待つ
 - 端末の幅を超える行は切り、高さを超える分は下から件数にまとめる
 - Ctrl+C で終わる（終了コード 0）。元の画面に戻るので、一覧は残らない
-- 端末でなければ 30。出力を受け取るときは `snpa watch` を使う
+- 端末でなければ 30。出力を受け取るときは `snpa watch`（`start --all` の run は `watch --all`）を使う
 
 **`--all`**（`status --all [--follow] [--projects-dir <dir>]`）
 - `snpa start --all` と同じプロジェクト（[orchestrator.md](orchestrator.md)「複数のプロジェクト」）の `runsRoot` を見て、`order-api/issue-12` の名前で 1 つの一覧にする

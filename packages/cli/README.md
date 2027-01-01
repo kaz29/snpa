@@ -216,6 +216,7 @@ snpa start --all --check
 - `GITHUB_TOKEN` は、すべてのリポジトリに権限を付ける。リポジトリごとに分けるなら「プロジェクトごとの認証情報」
 - `repo.apiBase` が違うプロジェクトは、まとめて動かせない（トークンを別のホストに送らないため）。github.com と GitHub Enterprise Server を併用するなら、置き場を分け、それぞれの `GITHUB_TOKEN` で `snpa start --all --projects-dir <dir>` を起動する
 - プロジェクトの追加や削除、設定の変更は、起動し直すと反映する
+- 見張りと停止の一覧は、`--all` で全プロジェクトをまとめる（下の「全プロジェクトをまとめて見張る」）
 - 回答と集計は、プロジェクトの `runs` を指定する（例: `snpa reply ~/.snpa/projects/order-api/runs`）
 
 #### プロジェクトごとの認証情報
@@ -305,7 +306,7 @@ snpa skill install           # 今のディレクトリの .claude/skills/snpa-w
 snpa skill install --user    # ~/.claude/skills/snpa-watch/ に書き出す（どのディレクトリでも使える）
 ```
 
-書き出した場所で Claude Code を開き、`/snpa-watch ./runs` を実行する。
+書き出した場所で Claude Code を開き、`/snpa-watch ./runs` を実行する。`snpa start --all` の run は、`/snpa-watch --all`（置き場を変えたなら `/snpa-watch --all --projects-dir <dir>`）でまとめて見張る。
 
 `snpa` の版を上げたら、`--force` を付けて書き出し直す（`--user` で書き出したなら `--user --force`）。違う内容の `SKILL.md` があると、`--force` を付けない限り上書きしない。
 
@@ -315,6 +316,27 @@ snpa skill install --user    # ~/.claude/skills/snpa-watch/ に書き出す（�
 snpa watch ./runs                                # Ctrl+C で終わる
 snpa watch ./runs --since 2026-01-01T00:00:00Z   # この時刻より後に済んだ出来事も出す
 ```
+
+#### 全プロジェクトをまとめて見張る
+`snpa start --all` の run は、`--all` でまとめて扱える。置き場は `--projects-dir <dir>` で変えられる。
+
+```bash
+snpa watch --all --since 2026-01-01T00:00:00Z
+snpa reply --all                                # 全プロジェクトの未解決の停止を表示する
+```
+
+```
+監視開始 2026-12-31T01:05:29.368Z
+order-api/issue-12: 停止 001（blocked、質問 2 件、回答案あり）
+user-api/issue-12: 完了 https://github.com/...
+```
+
+- 各プロジェクトの設定の `runsRoot` を見る。run は `<プロジェクト>/issue-<N>` で示す
+- `reply --all` は表示だけ。回答は、「答えるには」に出るコマンド（そのプロジェクトの `runsRoot` を指定する形）で書く
+- 設定を読めないプロジェクトは、名前を示して残りを続ける。理由は `snpa start --all --check` で確かめる
+- `runsRoot` がまだ無いプロジェクトは、できたら見張る。見張りの途中で無くなる、読めなくなると、そのプロジェクトを 1 行知らせて残りを続け、戻ったら再開する
+- `runsRoot` の重なりは誤り。プロジェクトの追加と削除は、起動し直すと反映する
+- `--all` を付けずに置き場を渡すと、誤りになる
 
 ### herdr で回答待ちに気づく
 `snpa start` を [herdr](https://herdr.dev/) のペインの中で動かすと、回答待ち（`blocked`）、実行中（`working`）、何も無い（`idle`）を herdr に伝える。件数と runId も添える。`--all` では、全プロジェクトを合わせた 1 つの状態にして、`order-api/issue-12` のように出す。設定は要らない。

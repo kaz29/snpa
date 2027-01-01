@@ -16,9 +16,13 @@ const USAGE = `${SANDBOX_USAGE}
   snpa status --all [--follow] [--projects-dir <dir>]
                                       start --all と同じプロジェクトの run を、1 つの一覧にする
   snpa reply <runsRoot> [...]         止まった run の質問を表示し、回答する（詳しくは snpa reply --help）
+  snpa reply --all [--projects-dir <dir>]
+                                      start --all の全プロジェクトの、止まった run を表示する
   snpa report [--json] <runsRoot>     run の結果、時間、止まった理由などを数える。指示書や質問などの文章は出さない
   snpa watch <runsRoot> [--since <ISO 時刻>]
                                       run の記録を見張り、停止や完了を 1 行ずつ出す。読むだけで、何も書かない
+  snpa watch --all [--projects-dir <dir>] [--since <ISO 時刻>]
+                                      start --all の全プロジェクトを、まとめて見張る
   snpa propose <claude|copilot>       回答案を作る。設定の proposer.command に書く
 
   snpa skill install [--user] [--force]
@@ -38,17 +42,18 @@ export async function main(argv: string[], entry: string): Promise<number> {
   if (command === "status" && args.some((a) => a === "--all" || /^--projects-dir(=|$)/.test(a))) {
     return (await import("./status-all.js")).statusAll(args, { self: [process.execPath, entry], usage: USAGE });
   }
+  const projects = async () => ({ projectRoots: (await import("./project-roots.js")).projectRoots([process.execPath, entry]) });
   switch (command) {
     case "init":
       return (await import("@snpa/orchestrator/init")).init(args);
     case "start":
       return (await import("@snpa/orchestrator/start")).start(args, { self: [process.execPath, entry] });
     case "reply":
-      return (await import("@snpa/orchestrator/reply")).reply(args);
+      return (await import("@snpa/orchestrator/reply")).reply(args, await projects());
     case "report":
       return (await import("@snpa/orchestrator/report")).report(args);
     case "watch":
-      return (await import("@snpa/orchestrator/watch")).watch(args);
+      return (await import("@snpa/orchestrator/watch")).watch(args, await projects());
     case "skill":
       return (await import("./skill.js")).skill(args);
     case "propose":

@@ -34,7 +34,7 @@ flowchart LR
 When something in the spec is unclear, snpa stops and asks instead of guessing. Once you answer, it picks up where it left off.
 
 ## Safety
-- The container that runs Claude and your tests never receives your real Claude or GitHub credentials
+- The container that runs Claude and your tests never receives your real Claude or GitHub credentials. The only exceptions are read-only credentials you explicitly configure for private npm registries ([details](docs/registries.md)) or Composer sources ([details](docs/decisions/D105-composer-auth.md)). The AI in the container can read those, so use dedicated, read-only tokens
 - That container can only reach a relay to the Claude API and the hosts allowed by the stack (the definition of the runtime environment for a language)
 - Commits, pushes, and PR creation happen outside the container. snpa never merges
 - If the AI changes the target repository's CI definitions (`workflows` and `actions` under `.github`), the changes are reverted

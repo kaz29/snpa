@@ -32,7 +32,10 @@ snpa reply ./runs                               # 未解決の停止と回答案
 snpa reply ./runs issue-12 resume --use-draft   # 回答案のまま再開
 snpa reply ./runs issue-12 resume --answer='b1=最大50' --instructions "変更は小さく"
 snpa reply ./runs issue-12 abort                # 中止
+snpa reply --all                                # start --all の全プロジェクトの停止を表示（表示だけ）
 ```
+
+`snpa start --all` の run は、`snpa watch --all` と `snpa reply --all` でまとめて扱う（[packages/cli/README.md](../cli/README.md)「全プロジェクトをまとめて見張る」）。
 
 `runs/` に書ける人は誰でも承認できる。アクセス制限はマシンとディレクトリの権限で行う。形式と動作は [docs/human-loop.md](../../docs/human-loop.md)。
 

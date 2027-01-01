@@ -2,16 +2,20 @@
  * run の記録を見張り、人に伝える変化を 1 行ずつ出す（snpa watch）。読むだけで、何も書かない。
  * AI の書いた文（質問や理由）は出さない。この出力は見張る Claude への通知になるので、指示のように読める文を混ぜないため。
  */
-import { existsSync } from "node:fs";
+import { accessSync, constants, existsSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { isAlive, plainText, readOrchestratorEvents, readReceipts, readReplies, readStatus, readStops } from "@snpa/common";
+import { isProjectsDir, projectsDirMessage, type ProjectRoots } from "./projects.js";
 import { listRunIds, runDir } from "./orchestrator/state.js";
 
 const USAGE = `usage: snpa watch <runsRoot> [--since <ISO 時刻>]
+       snpa watch --all [--projects-dir <dir>] [--since <ISO 時刻>]
   run の記録を見張り、停止や完了などの変化を 1 行ずつ出す。読むだけで、何も書かない。Ctrl+C で終わる
-  --since <ISO 時刻>  起動時に、この時刻より後に済んだ出来事も知らせる（既定: 起動した時刻）`;
+  --since <ISO 時刻>  起動時に、この時刻より後に済んだ出来事も知らせる（既定: 起動した時刻）
+  --all               snpa start --all の全プロジェクトを見張り、run を <プロジェクト>/issue-<N> で示す
+  --projects-dir <dir>  --all のプロジェクトの置き場（既定: ~/.snpa/projects）`;
 
 const INTERVAL_MS = 2_000;
 const REPLY_WAIT_MS = 2 * 60_000;
@@ -91,15 +95,61 @@ function* facts(dir: string, seen: Set<string>): Generator<Fact> {
   }
 }
 
+/** 見張る runsRoot。name があるのは --all のプロジェクト */
+interface Target {
+  name?: string;
+  dir: string;
+  /** 一度、最後まで読めた。まだなら、--since より前の出来事は知らせない */
+  scanned: boolean;
+  /** 一度、あった（読めないものを含む）。まだ無いだけの runsRoot を、無くなったと扱わないため */
+  existed: boolean;
+  lost: Lost | null;
+}
+
+type Lost = "gone" | "unreadable";
+
+const LOST = { gone: "runsRoot が無くなりました", unreadable: "runsRoot を読めません" };
+
+/** runsRoot の run の一覧。読めなければ、その理由 */
+function scan(runsRoot: string): string[] | Lost {
+  try {
+    // 一覧だけ読めて中に入れないと、run が無いように見える
+    accessSync(runsRoot, constants.R_OK | constants.X_OK);
+    return listRunIds(runsRoot);
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "ENOENT" ? "gone" : "unreadable";
+  }
+}
+
+/** 今読める run の一覧。無くなった、読めない、戻ったは、変わったときに 1 回だけ知らせる */
+function follow(target: Target, name: string): string[] | null {
+  const say = (text: string) => console.log(plainText(`${name}: ${text}`).replaceAll("\n", " "));
+  const found = scan(target.dir);
+  if (found === "gone" && !target.existed) return null;
+  target.existed = true;
+  if (typeof found === "string") {
+    if (target.lost !== found) say(`${LOST[found]}（残りの見張りは続けます）`);
+    target.lost = found;
+    return null;
+  }
+  if (target.lost) say("runsRoot の見張りを再開しました");
+  target.lost = null;
+  return found;
+}
+
 /** 見張れなくなったら終了コードを返す。使い方と場所の誤りは 1 */
-export async function watch(argv: string[]): Promise<number> {
+export async function watch(argv: string[], { projectRoots }: { projectRoots?: ProjectRoots } = {}): Promise<number> {
   const fail = (message: string) => {
     console.error(plainText(message));
     return 1;
   };
   let args;
   try {
-    args = parseArgs({ args: argv, allowPositionals: true, options: { since: { type: "string" }, help: { type: "boolean", short: "h", default: false } } });
+    args = parseArgs({
+      args: argv,
+      allowPositionals: true,
+      options: { since: { type: "string" }, all: { type: "boolean", default: false }, "projects-dir": { type: "string" }, help: { type: "boolean", short: "h", default: false } },
+    });
   } catch (e) {
     return fail(`${(e as Error).message}\n\n${USAGE}`);
   }
@@ -108,29 +158,65 @@ export async function watch(argv: string[]): Promise<number> {
     console.log(USAGE);
     return 0;
   }
-  if (!runsRoot || extra.length) return fail(USAGE);
-  if (!existsSync(runsRoot)) return fail(`runsRoot がありません: ${runsRoot}`);
+  if (values.all && runsRoot !== undefined) return fail(`--all は <runsRoot> と一緒に使えません\n\n${USAGE}`);
+  if (!values.all && values["projects-dir"] !== undefined) return fail(`--projects-dir は、--all と一緒に指定してください\n\n${USAGE}`);
+  if (!values.all) {
+    if (!runsRoot || extra.length) return fail(USAGE);
+    if (!existsSync(runsRoot)) return fail(`runsRoot がありません: ${runsRoot}`);
+    if (isProjectsDir(runsRoot)) return fail(projectsDirMessage("watch", runsRoot));
+  }
   const startedAt = new Date().toISOString();
   const since = Date.parse(values.since ?? startedAt);
   if (Number.isNaN(since)) return fail(`--since は ISO 形式の時刻で指定してください: ${values.since}`);
 
+  let roots: { name?: string; dir: string }[] = [{ dir: runsRoot! }];
+  let notes: string[] = [];
+  if (values.all) {
+    if (!projectRoots) return fail(USAGE);
+    const read = projectRoots(values["projects-dir"]);
+    if ("error" in read) return fail(read.error);
+    ({ roots, notes } = read);
+    // 設定は読み直さないので、動かし続けても何も知らせられない
+    if (!roots.length) return fail(`${notes.join("\n")}\n見張れるプロジェクトがありません。設定を直してから、動かし直してください`);
+  }
+  const targets: Target[] = roots.map((root) => ({ ...root, scanned: false, existed: false, lost: null }));
+
   const seen = new Set<string>();
   console.log(`監視開始 ${startedAt}`);
-  for (let first = true; ; first = false) {
-    if (!existsSync(runsRoot)) return fail(`runsRoot が無くなりました: ${runsRoot}`);
-    for (const runId of listRunIds(runsRoot)) {
-      const dir = runDir(runsRoot, runId);
-      const tell = (...[key, text, at]: Fact) => {
-        if (seen.has(`${dir} ${key}`)) return;
-        seen.add(`${dir} ${key}`);
-        if (text && !(first && at && Date.parse(at) < since)) console.log(`${runId}: ${plainText(text).replaceAll("\n", " ")}`);
-      };
-      try {
-        for (const fact of facts(dir, seen)) tell(...fact);
-      } catch (e) {
-        const { code, name } = e as NodeJS.ErrnoException;
-        tell(`error ${code}`, `記録を読めない（${code ?? name}）`);
+  for (const note of notes) console.log(plainText(note));
+  for (;;) {
+    for (const target of targets) {
+      const { name, dir: root } = target;
+      let runIds: string[] | null;
+      if (name === undefined) {
+        if (!existsSync(root)) return fail(`runsRoot が無くなりました: ${root}`);
+        runIds = listRunIds(root);
+      } else {
+        runIds = follow(target, name);
       }
+      if (!runIds) continue;
+      let completed = true;
+      for (const runId of runIds) {
+        const dir = runDir(root, runId);
+        const label = name === undefined ? runId : `${name}/${runId}`;
+        const tell = (...[key, text, at]: Fact) => {
+          if (seen.has(`${dir} ${key}`)) return;
+          seen.add(`${dir} ${key}`);
+          if (text && !(!target.scanned && at && Date.parse(at) < since)) console.log(plainText(`${label}: ${text}`).replaceAll("\n", " "));
+        };
+        try {
+          for (const fact of facts(dir, seen)) tell(...fact);
+        } catch (e) {
+          // 途中で runsRoot ごと読めなくなったら、run ごとには知らせず、次の見回りでまとめて知らせる
+          if (name !== undefined && typeof scan(root) === "string") {
+            completed = false;
+            break;
+          }
+          const { code, name: error } = e as NodeJS.ErrnoException;
+          tell(`error ${code}`, `記録を読めない（${code ?? error}）`);
+        }
+      }
+      if (completed) target.scanned = true;
     }
     await sleep(INTERVAL_MS);
   }

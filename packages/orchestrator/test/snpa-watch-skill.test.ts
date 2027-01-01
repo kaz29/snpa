@@ -25,7 +25,7 @@ function section(heading: string): string {
   return found;
 }
 
-const RUN = /run（`issue-\d+`/;
+const RUN = /run（`(?:[^`\/]+\/)?issue-\d+`/;
 const TEXT_MODE = /文章/;
 const DEFER = /あとで決める/;
 
@@ -160,6 +160,13 @@ describe("snpa-watch のスキル: snpa のコマンドで動かす", () => {
   });
 });
 
+describe("snpa-watch のスキル: Claude Code の sandbox", () => {
+  it("読むだけのコマンドは sandbox の中で動かし、書く resume と abort は、書けない場所なら初めから外で動かす許可を求める", () => {
+    assertLine(section("渡す\n"), /watch/, /reply/, /sandbox の中/);
+    assertLine(section("渡す\n"), /resume/, /abort/, /書けない/, /初めから/, /sandbox の外/, /許可/);
+  });
+});
+
 describe("snpa-watch のスキル: 文書", () => {
   it("packages/cli/README.md に、書き出し方、使い方、版を上げたときの書き出し直しがある", () => {
     const readme = read("packages/cli/README.md");
@@ -215,6 +222,53 @@ describe("snpa-watch のスキル: 回答案が作られないとき（docs/spec
   it("docs/human-loop.md の見張りの説明にも書く", () => {
     const doc = read("docs/human-loop.md");
     assertLine(doc, /作れなかった/, /待たず/);
+  });
+});
+
+describe("snpa-watch のスキル: --all（docs/specs/issue-236.md）", () => {
+  it("引数で --all と --projects-dir を受け付け、watch --all と reply --all を使う。<runsRoot> の使い方も残す", () => {
+    assertLine(skill(), /^argument-hint:/, /<runsRoot>/, /--all/, /--projects-dir/);
+    assert.match(skill(), /^node packages\/cli\/bin\/snpa\.mjs watch --all\b.*2>&1$/m);
+    assert.match(skill(), /^node packages\/cli\/bin\/snpa\.mjs reply --all\b/m);
+    assert.match(skill(), /^node packages\/cli\/bin\/snpa\.mjs watch '<runsRoot>' 2>&1$/m);
+    assert.match(skill(), /^node packages\/cli\/bin\/snpa\.mjs reply '<runsRoot>'$/m);
+  });
+
+  it("引数にプロジェクトの置き場を渡されたら、--all --projects-dir として扱う", () => {
+    assertLine(skill(), /置き場/, /--all --projects-dir/);
+  });
+
+  it("報告、ダイアログ、確認、通知のすべてで、run を <プロジェクト>/issue-<N> と書く", () => {
+    assertLine(skill(), /<プロジェクト>\/issue-<N>/, /報告/, /ダイアログ/, /確認/, /通知/);
+  });
+
+  it("回答は「答えるには」の runsRoot に渡し、直前の確認も同じ runsRoot の snpa reply で行う", () => {
+    assertLine(skill(), /答えるには/, /runsRoot/, /渡す/);
+    assertLine(skill(), /渡す直前/, /同じ `?<?runsRoot>?`?/, /番号/);
+  });
+
+  it("runsRoot が無くなった、読めない、再開した行は、プロジェクト名を付けて人に伝え、見張りを続ける", () => {
+    const notify = section("2. 知らせる");
+    assertLine(notify, /runsRoot/, /無くなりました|無くなった/, /プロジェクト/, /続け/);
+    assert.match(notify, /読めません|読めない/);
+    assert.match(notify, /再開/);
+  });
+
+  it("PushNotification の決まりにも --all の形を書き、プロジェクト名は通知に入れてよいとする", () => {
+    assertLine(section("2. 知らせる"), /PushNotification/, /<プロジェクト>\/issue-<N>/, /種類/);
+    assertLine(section("守ること"), /通知に書かない/, /プロジェクト名/, /よい/);
+  });
+
+  it("runsRoot が見えない間に動かし直すときは、戻ったと確かめるまで --since を進めない", () => {
+    assertLine(section("1. 見張る"), /無くなりました/, /読めません/, /戻った/, /--since/, /進めない/);
+  });
+
+  it("使い方を書いた文書に watch --all と reply --all があり、決定が docs/decisions/ にある", () => {
+    for (const path of ["packages/cli/README.md", "docs/human-loop.md"]) {
+      assert.match(read(path), /watch --all/, path);
+      assert.match(read(path), /reply --all/, path);
+    }
+    assert.ok(readdirSync(join(ROOT, "docs/decisions")).some((n) => /^D236-[a-z0-9-]+\.md$/.test(n)), "docs/decisions/D236-*.md がありません");
   });
 });
 

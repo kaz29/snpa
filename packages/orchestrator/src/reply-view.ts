@@ -25,6 +25,10 @@ export interface ViewOptions {
 
 /** 1 件の停止。stop が読めなければ error */
 export interface StopView {
+  /** 回答を書く先。利用者が渡したままの値か、--all ならプロジェクトの設定の値 */
+  runsRoot: string;
+  /** --all のプロジェクトの名前。見出しにだけ付ける */
+  project?: string;
   runId: string;
   stopId: string;
   stop: { ok: true; value: Stop } | { ok: false; error: string };
@@ -150,7 +154,7 @@ function addBlocker(page: Page, b: Stop["blockers"][number], proposal: StopDraft
 }
 
 /** 「答えるには」。そのまま実行できるものだけを出す */
-function addCommands(page: Page, runsRoot: string, { runId, stop: read, draft }: StopView): void {
+function addCommands(page: Page, { runsRoot, runId, stop: read, draft }: StopView): void {
   if (!read.ok) return;
   const stop = read.value;
   const can = (action: ReplyAction) => stop.allowedActions.includes(action);
@@ -186,13 +190,13 @@ function addCommands(page: Page, runsRoot: string, { runId, stop: read, draft }:
   if (can("abort")) guide("中止する", "abort");
 }
 
-/** 一覧の全体。runsRoot は、利用者が渡したままの値 */
-export function formatStops(runsRoot: string, views: StopView[], options: ViewOptions): string {
+/** 一覧の全体 */
+export function formatStops(views: StopView[], options: ViewOptions): string {
   const page = createPage(options);
   for (const view of views) {
-    const { runId, stopId, stop: read, draft, latest } = view;
+    const { project, runId, stopId, stop: read, draft, latest } = view;
     const count = read.ok ? `（質問 ${read.value.blockers.length} 件）` : "";
-    page.add(`🙋 ${runId}  停止 ${stopId}${count}`, { indent: 0, color: BOLD });
+    page.add(`🙋 ${project === undefined ? "" : `${project}/`}${runId}  停止 ${stopId}${count}`, { indent: 0, color: BOLD });
     if (!read.ok) {
       page.add(read.error, { indent: 2, label: "停止の記録を読めません: ", color: RED });
       page.blank();
@@ -216,7 +220,7 @@ export function formatStops(runsRoot: string, views: StopView[], options: ViewOp
       page.blank();
       page.add(latest.state, { indent: 2, label: `回答 ${latest.replyId}: `, color: latest.rejected ? RED : undefined });
     }
-    addCommands(page, runsRoot, view);
+    addCommands(page, view);
     page.blank();
   }
   return page.lines.join("\n");

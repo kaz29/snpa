@@ -36,9 +36,14 @@ function fakeCli(script: string, extra: string[] = []) {
 const alive = (pid: number) => {
   try {
     process.kill(pid, 0);
-    return true;
   } catch {
     return false;
+  }
+  // 親を失って終了したプロセスは、片付けられるまでゾンビとして残ることがある
+  try {
+    return !/^\d+ \(.*\) Z/s.test(readFileSync(`/proc/${pid}/stat`, "utf8"));
+  } catch {
+    return !existsSync("/proc/self/stat");
   }
 };
 const until = async (cond: () => boolean, message: string) => {
@@ -405,4 +410,44 @@ describe("CommandProposer", () => {
     const proposer = new CommandProposer({ command: [process.execPath, "-e", "process.exit(4)"], timeoutMs: 10_000 });
     await assert.rejects(proposer.propose({ ...input, specText: "x".repeat(5_000_000) }), /proposer exited 4/);
   });
+
+  // 子は SIGTERM を無視し、出力のパイプを持ち続ける。準備ができたら、自分の PID を書く
+  const CHILD = 'process.on("SIGTERM", () => {}); require("node:fs").writeFileSync(process.argv[1], String(process.pid)); setInterval(() => {}, 1000)';
+  const PARENT = `
+const { existsSync } = require("node:fs");
+const [, child, pidFile, exits] = process.argv;
+require("node:child_process").spawn(process.execPath, ["-e", child, pidFile], { stdio: "inherit" });
+setInterval(() => { if (exits === "true" && existsSync(pidFile)) process.exit(0); }, 20);
+`;
+  for (const exits of [false, true]) {
+    const title = exits ? "コマンドが先に終わり、子プロセスが出力を持ち続けていても" : "子プロセスが SIGTERM を無視しても";
+    it(`${title}、時間切れで失敗し、子プロセスが残らない`, { timeout: 30_000 }, async (t) => {
+      const dir = mkdtempSync(join(tmpdir(), "proposer-timeout-"));
+      const [parentFile, childFile] = [join(dir, "parent"), join(dir, "child")];
+      const pidOf = (file: string) => (existsSync(file) ? Number(readFileSync(file, "utf8")) : 0);
+      const script = `require("node:fs").writeFileSync(${JSON.stringify(parentFile)}, String(process.pid));${PARENT}`;
+      // 子の準備ができてから時間切れにする。待つほうは、模擬しない setInterval を使う
+      t.mock.timers.enable({ apis: ["setTimeout"] });
+      const waitFor = (cond: () => boolean) =>
+        new Promise<void>((resolve) => {
+          const timer = setInterval(() => {
+            if (!cond()) return;
+            clearInterval(timer);
+            resolve();
+          }, 20);
+          t.signal.addEventListener("abort", () => clearInterval(timer));
+        });
+      t.after(() => {
+        for (const pid of [pidOf(parentFile), pidOf(childFile)]) if (pid && alive(pid)) process.kill(pid, "SIGKILL");
+      });
+
+      const proposer = new CommandProposer({ command: [process.execPath, "-e", script, CHILD, childFile, String(exits)], timeoutMs: 60_000 });
+      const rejected = assert.rejects(proposer.propose(input), /proposer timeout \(60000ms\)/);
+      await waitFor(() => pidOf(childFile) > 0 && (!exits || !alive(pidOf(parentFile))));
+      assert.ok(alive(pidOf(childFile)));
+      t.mock.timers.tick(60_000);
+      await rejected;
+      await waitFor(() => !alive(pidOf(childFile)) && !alive(pidOf(parentFile)));
+    });
+  }
 });

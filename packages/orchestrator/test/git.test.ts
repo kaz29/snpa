@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
@@ -188,5 +188,69 @@ describe("GitOps: 応答しないリモート", () => {
     const lines = seen();
     assert.ok(lines.length >= 2);
     for (const [, prompt, tty] of lines) assert.deepEqual([prompt, tty], ["prompt=0", "notty"]);
+  });
+});
+
+/** 作業ブランチを準備し直す（ai:ready の付け直し） */
+describe("GitOps: 付け直しの準備は、書きかけの変更を捨てる", () => {
+  /** main も用意し、追跡しているファイルの変更、ステージ済みの追加、追跡していないファイルを残す */
+  function withLeftovers() {
+    const s = setup();
+    sh(s.wd, "push", "-q", "origin", `${B}:main`);
+    writeFileSync(join(s.wd, "spec.md"), "書きかけ\n");
+    writeFileSync(join(s.wd, "staged.txt"), "ステージ済み\n");
+    sh(s.wd, "add", "staged.txt");
+    mkdirSync(join(s.wd, "new-dir"));
+    writeFileSync(join(s.wd, "new-dir", "untracked.txt"), "追跡していない\n");
+    const remote = join(s.wd, "..", "remote.git");
+    const prepare = () => s.git.prepareWorkspace({ cloneUrl: remote, workdir: s.wd, baseBranch: "main", branch: B });
+    /** 人が別の clone から、作業ブランチにコミットを push する */
+    const humanPush = (path: string, content: string) => {
+      const other = join(s.wd, "..", "human");
+      sh(join(s.wd, ".."), "clone", "-q", "-b", B, remote, other);
+      writeFileSync(join(other, path), content);
+      sh(other, "add", path);
+      sh(other, "commit", "-q", "-m", "human");
+      sh(other, "push", "-q");
+      return sh(other, "rev-parse", "HEAD");
+    };
+    const assertClean = () => {
+      assert.equal(sh(s.wd, "status", "--porcelain", "--untracked-files=all"), "");
+      assert.equal(existsSync(join(s.wd, "staged.txt")), false);
+      assert.equal(existsSync(join(s.wd, "new-dir", "untracked.txt")), false);
+      assert.equal(sh(s.wd, "stash", "list"), "", "stash には残さない");
+    };
+    return { ...s, prepare, humanPush, assertClean };
+  }
+
+  it("リモートが進んでいなくても捨てる", async () => {
+    const s = withLeftovers();
+    await s.prepare();
+    s.assertClean();
+    assert.equal(s.read("spec.md"), "v1\n");
+  });
+
+  it("書きかけと同じファイルがリモートで変わっていても、準備できる", async () => {
+    const s = withLeftovers();
+    const sha = s.humanPush("spec.md", "人の変更\n");
+    await s.prepare();
+    s.assertClean();
+    assert.deepEqual([s.head(), s.read("spec.md")], [sha, "人の変更\n"]);
+  });
+
+  it("追跡していないファイルと同じ名前のファイルがリモートにあっても、準備できる", async () => {
+    const s = withLeftovers();
+    s.humanPush("staged.txt", "人の追加\n");
+    await s.prepare();
+    assert.equal(s.read("staged.txt"), "人の追加\n");
+    assert.equal(sh(s.wd, "status", "--porcelain", "--untracked-files=all"), "");
+  });
+
+  it("リモートの作業ブランチが消されていても、捨てて base から作り直す", async () => {
+    const s = withLeftovers();
+    sh(s.wd, "push", "-q", "origin", "--delete", B);
+    await s.prepare();
+    s.assertClean();
+    assert.equal(s.read("spec.md"), "v1\n");
   });
 });

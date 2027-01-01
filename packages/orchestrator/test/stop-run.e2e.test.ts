@@ -147,6 +147,8 @@ describe("実行中の run を 1 件だけ止める", { concurrency: 3 }, () => 
     s.tracker.humanUnlabels(id, "ai:running");
     await confirm();
     assert.match(lastStop(s, 1).message, /push できませんでした.*push failed/);
+    assert.match(lastStop(s, 1).message, /ai:ready/, "付け直すとどうなるかも書く");
+    assert.match(lastStop(s, 1).message, /外れ/);
     assert.deepEqual(s.tracker.labelsOf(id), ["ai:needs-human"]);
   });
 

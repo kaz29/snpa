@@ -223,6 +223,10 @@ export class Orchestrator {
   get runningCount(): number {
     return this.running.size;
   }
+  /** 作成中と順番待ちの回答案の件数（issue #242。件数を数えるのは未実装） */
+  get pendingDrafts(): number {
+    return 0;
+  }
   get pendingRetries(): number {
     return this.retryQueue.size + this.prepareRetries.size + this.htmlRetries.size;
   }

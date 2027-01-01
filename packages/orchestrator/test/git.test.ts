@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
@@ -178,6 +178,13 @@ describe("GitOps: 応答しないリモート", () => {
     assert.deepEqual(await remaining(pids), []);
   });
 
+  it("push の上限は、呼び出しごとに短くできる", { timeout: 20_000 }, async () => {
+    const s = setup();
+    sh(s.wd, "remote", "set-url", "origin", SSH_URL);
+    fakeSsh(join(s.wd, ".."), "exec sleep 60");
+    await assert.rejects(s.git.push(s.wd, B, 1_000), /git push が 1 秒以内に終わりませんでした/);
+  });
+
   it("パスワードなどを聞かずに失敗させる（clone でも、その後の操作でも）", async () => {
     const s = setup();
     const root = join(s.wd, "..");
@@ -203,7 +210,8 @@ describe("GitOps: 付け直しの準備は、書きかけの変更を捨てる",
     mkdirSync(join(s.wd, "new-dir"));
     writeFileSync(join(s.wd, "new-dir", "untracked.txt"), "追跡していない\n");
     const remote = join(s.wd, "..", "remote.git");
-    const prepare = () => s.git.prepareWorkspace({ cloneUrl: remote, workdir: s.wd, baseBranch: "main", branch: B });
+    const warnings: string[] = [];
+    const prepare = () => s.git.prepareWorkspace({ cloneUrl: remote, workdir: s.wd, baseBranch: "main", branch: B, warn: (m: string) => warnings.push(m) });
     /** 人が別の clone から、作業ブランチにコミットを push する */
     const humanPush = (path: string, content: string) => {
       const other = join(s.wd, "..", "human");
@@ -220,7 +228,7 @@ describe("GitOps: 付け直しの準備は、書きかけの変更を捨てる",
       assert.equal(existsSync(join(s.wd, "new-dir", "untracked.txt")), false);
       assert.equal(sh(s.wd, "stash", "list"), "", "stash には残さない");
     };
-    return { ...s, prepare, humanPush, assertClean };
+    return { ...s, prepare, humanPush, assertClean, warnings };
   }
 
   it("リモートが進んでいなくても捨てる", async () => {
@@ -244,6 +252,51 @@ describe("GitOps: 付け直しの準備は、書きかけの変更を捨てる",
     await s.prepare();
     assert.equal(s.read("staged.txt"), "人の追加\n");
     assert.equal(sh(s.wd, "status", "--porcelain", "--untracked-files=all"), "");
+  });
+
+  it("中に作られた別のリポジトリも捨て、無視されるファイルは残す", async () => {
+    const s = withLeftovers();
+    writeFileSync(join(s.wd, ".git", "info", "exclude"), "ignored.txt\n");
+    writeFileSync(join(s.wd, "ignored.txt"), "無視される\n");
+    sh(s.wd, "init", "-q", "nested");
+    writeFileSync(join(s.wd, "nested", "a.txt"), "a\n");
+    await s.prepare();
+    s.assertClean();
+    assert.deepEqual([existsSync(join(s.wd, "nested")), s.read("ignored.txt")], [false, "無視される\n"]);
+  });
+
+  it("追跡していない .gitignore が隠していたファイルも捨てる", async () => {
+    const s = withLeftovers();
+    mkdirSync(join(s.wd, "sub"));
+    writeFileSync(join(s.wd, "sub", ".gitignore"), "hidden.txt\n");
+    writeFileSync(join(s.wd, "sub", "hidden.txt"), "隠れている\n");
+    await s.prepare();
+    s.assertClean();
+    assert.equal(existsSync(join(s.wd, "sub", "hidden.txt")), false);
+  });
+
+  it("ステージ済みだった内容を、git の中にも残さない", async () => {
+    const s = withLeftovers();
+    const blob = sh(s.wd, "rev-parse", ":staged.txt");
+    await s.prepare();
+    assert.throws(() => sh(s.wd, "cat-file", "-e", blob));
+    assert.deepEqual(s.warnings, []);
+  });
+
+  it("消せないディレクトリがあっても、知らせて準備を続ける", { skip: process.getuid?.() === 0 && "root は権限に関係なく消せる" }, async () => {
+    const s = withLeftovers();
+    const stuck = join(s.wd, "stuck");
+    mkdirSync(stuck);
+    writeFileSync(join(stuck, "a.txt"), "a\n");
+    chmodSync(stuck, 0o555);
+    try {
+      const sha = s.humanPush("spec.md", "人の変更\n");
+      await s.prepare();
+      assert.deepEqual([s.head(), s.read("spec.md"), existsSync(join(s.wd, "staged.txt"))], [sha, "人の変更\n", false]);
+      assert.match(s.warnings.join("\n"), /stuck/);
+    } finally {
+      chmodSync(stuck, 0o755);
+    }
   });
 
   it("リモートの作業ブランチが消されていても、捨てて base から作り直す", async () => {

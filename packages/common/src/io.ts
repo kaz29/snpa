@@ -1,7 +1,13 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { z } from "zod";
 import { SCHEMA_VERSION, Status } from "./schema.js";
+
+/** setup が成功したときのハッシュ。コンテナから書き換えられないよう、マウントしない outputDir に置く */
+export const SETUP_HASH_FILE = "setup-hash";
+
+/** 次の起動で setup をやり直させる。作業ツリーの変更を捨てたら呼ぶ（setup が作ったファイルも消えたかもしれない） */
+export const forgetSetup = (outputDir: string) => rmSync(join(outputDir, SETUP_HASH_FILE), { force: true });
 
 /** status.json を読む。無い・壊れている・契約違反の場合は null。 */
 export function readStatus(outputDir: string): Status | null {

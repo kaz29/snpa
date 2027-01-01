@@ -1,10 +1,9 @@
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
-import { CREDENTIAL_URL, RunId, RunRequest, readStatus, SCHEMA_VERSION, type Status } from "@snpa/common";
+import { CREDENTIAL_URL, forgetSetup, RunId, RunRequest, readStatus, SCHEMA_VERSION, type Status } from "@snpa/common";
 import { AUTH_ENV, selectAuth } from "./auth.js";
 import { composerCredentials } from "./composer-auth.js";
-import { forgetSetup } from "./container.js";
 import { RunFailure } from "./flow.js";
 import { readIssueSpec } from "./issue.js";
 import { registryTokens } from "./registries.js";

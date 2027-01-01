@@ -3,6 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { readStops } from "@snpa/common";
+import { GitTimeoutError } from "../src/orchestrator/git.js";
 import { T, attemptsOf, body, dirOf, lastStop, reply, settle, setup, sh, stateOf, type Setup } from "./helpers.js";
 
 /* push していないコミットや書きかけが残った run の停止と、ai:ready の付け直し（docs/orchestrator.md） */
@@ -28,9 +29,10 @@ function humanPush(s: Setup) {
 function watchPush(s: Setup) {
   const stopsAtPush: number[] = [];
   const push = s.git.push.bind(s.git);
-  s.git.push = async (wd, branch) => {
+  s.git.push = async (wd, branch, timeoutMs) => {
     stopsAtPush.push(readStops(dirOf(s, 1)).length);
-    await push(wd, branch);
+    assert.ok(timeoutMs !== undefined && timeoutMs <= 60_000, "ほかの run を長く待たせない");
+    await push(wd, branch, timeoutMs);
   };
   return stopsAtPush;
 }
@@ -91,6 +93,30 @@ describe("resume で続けられる停止の前に、作業ブランチを push 
     assert.doesNotMatch(lastStop(s, 1).message, NOT_PUSHED);
   });
 
+  it("取り込みが時間切れで止まるときは、push を試さずに案内を書く", T, async () => {
+    const s = await stalled({ maxRetries: 1 });
+    await s.orch.tick();
+    const stopsAtPush = watchPush(s);
+    s.git.syncBranch = async () => {
+      throw new GitTimeoutError("git fetch が 600 秒以内に終わりませんでした");
+    };
+    await settle(s.orch);
+    assert.match(lastStop(s, 1).message, /起動できませんでした.*git fetch が 600 秒以内/);
+    assert.deepEqual(stopsAtPush, []);
+    assert.match(lastStop(s, 1).message, /push していません[^]*issue-1\/work[^]*ai:ready/);
+  });
+
+  it("コミットする内容に認証情報があって止まるときは、push せずに案内を書く", T, async () => {
+    const s = setup();
+    add(s, "[partial_token]");
+    const stopsAtPush = watchPush(s);
+    await settle(s.orch);
+    assert.equal(lastStop(s, 1).kind, "failed");
+    assert.deepEqual(stopsAtPush, []);
+    assert.throws(() => s.remoteFile(BRANCH, "partial.txt"));
+    assert.match(lastStop(s, 1).message, /push していません[^]*issue-1\/work[^]*ai:ready/);
+  });
+
   it("push に失敗しても停止を記録して案内を書き、付け直すとリモートの内容から始める", T, async () => {
     for (const [title, label] of [
       ["[partial_fatal]", "ai:failed"],
@@ -102,7 +128,7 @@ describe("resume で続けられる停止の前に、作業ブランチを push 
       await settle(s.orch);
       const { message, allowedActions } = lastStop(s, 1);
       assert.deepEqual([s.tracker.labelsOf("1"), allowedActions, stateOf(s, 1).status], [[label], ["resume", "abort"], "waiting_human"], title);
-      assert.match(message, /作業ブランチを push できませんでした[^]*issue-1\/work[^]*push failed/);
+      assert.match(message, /作業ブランチを push できませんでした: push failed\n[^]*issue-1\/work/);
       assert.match(message, /ai:ready/, "付け直すとどうなるかも書く");
       assert.match(message, /外れ/);
 
@@ -144,6 +170,8 @@ describe("書きかけの変更が残った run", { concurrency: 2 }, () => {
     add(s, "[partial_fatal]");
     await settle(s.orch);
     leave(s);
+    const setupHash = join(dirOf(s, 1), "out", "setup-hash");
+    writeFileSync(setupHash, "x");
     humanPush(s); // 書きかけのままでは切り替えられない状態にする
 
     await restart(s);
@@ -151,6 +179,7 @@ describe("書きかけの変更が残った run", { concurrency: 2 }, () => {
     assert.equal(existsSync(join(workOf(s), "leftover.txt")), false);
     assert.equal(readFileSync(join(workOf(s), "docs/spec/x.md"), "utf8"), "# 直した仕様\n");
     assert.equal(sh(workOf(s), "stash", "list"), "");
+    assert.equal(existsSync(setupHash), false, "setup が作ったファイルも捨てたかもしれないので、やり直させる");
   });
 
   it("resume で続けるときは、書きかけを残す", T, async () => {

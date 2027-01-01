@@ -1,10 +1,11 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { forgetSetup, TOKEN_IN_COMMIT } from "@snpa/common";
 import { AUTH_ENV, selectAuth } from "./auth.js";
 import { askClaude } from "./claude.js";
 import { composerCredentials } from "./composer-auth.js";
-import { forgetSetup, Sandbox } from "./container.js";
+import { Sandbox } from "./container.js";
 import { clearApproval, loadApproval, saveApproval, toReview, type Approval } from "./findings.js";
 import { RunFailure, type Flow, type Outcome } from "./flow.js";
 import type { PrepareImage } from "./image.js";
@@ -14,7 +15,7 @@ import { createRedactor } from "./redact.js";
 import { registryTokens } from "./registries.js";
 import { checkResolutions, phaseInput, readSpec, renameAnswered, SpecAnalysis, specAnalysisPrompt } from "./spec-analysis.js";
 import { loadStackForRun, originLabel } from "./stack.js";
-import { NOT_ERASED, resolveIdent, TOKEN_IN_COMMIT, WorkTree, type Ident } from "./work-tree.js";
+import { NOT_ERASED, resolveIdent, WorkTree, type Ident } from "./work-tree.js";
 
 export interface ContainerFlowOptions {
   /** 利用者のスタックの置き場。省略時は ~/.snpa/stacks */

@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
-import { readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import type { RunRequest } from "@snpa/common";
+import { forgetSetup, SETUP_HASH_FILE, type RunRequest } from "@snpa/common";
 import type { AuthEnv } from "./auth.js";
 import { COMPOSER_AUTH_DIR, COMPOSER_AUTH_FILE, composerAuthHint, composerCredentials, withComposerAuth } from "./composer-auth.js";
 import { docker, dockerOk, isSupportedDocker, MIN_DOCKER, seconds, type DockerResult } from "./docker.js";
@@ -22,8 +22,6 @@ const CACHE = "/cache";
 const LABEL = "snpa";
 /** run のコンテナと専用 volume に付けるラベル。値は runKey */
 export const RUN_LABEL = `${LABEL}.run`;
-/** setup が成功したときのハッシュ。コンテナから書き換えられないよう、マウントしない outputDir に置く */
-const SETUP_HASH_FILE = "setup-hash";
 /** 絶対パスで起動する。名前だけだと PATH で探され、AI が HOME に置いた偽物が動いて、テストの合否や再起動を偽れる（docs/container.md「CLI が起動するコマンド」） */
 export const SHELL = "/bin/sh";
 const SLEEP = "/bin/sleep";
@@ -40,9 +38,6 @@ const short = (s: string) => createHash("sha256").update(s).digest("hex").slice(
 export const runKey = (outputDir: string) => short(realpathSync(outputDir));
 /** 共通キャッシュの volume 名。リポジトリとスタックの組ごとに 1 つ（D17） */
 export const cacheVolume = (repo: string, stack: string) => `snpa-cache-${stack.slice(0, 40)}-${short(JSON.stringify([repo, stack]))}`;
-
-/** 次の起動で setup をやり直させる */
-export const forgetSetup = (outputDir: string) => rmSync(join(outputDir, SETUP_HASH_FILE), { force: true });
 
 /** run のコンテナとネットワークをすべて消す。中のプロセスも止まる。サービスのデータ（匿名 volume）も消える。 */
 export async function removeRunContainers(key: string): Promise<void> {

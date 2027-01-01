@@ -3,6 +3,8 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
   RunRequest,
   SCHEMA_VERSION,
+  TOKEN_IN_COMMIT,
+  forgetSetup,
   isRetryable,
   findUnseen,
   issueSpecPath,
@@ -28,7 +30,7 @@ import {
 import { PROPOSER_TIMEOUT_MS, type Config } from "./config.js";
 import type { SlotQueue } from "./slots.js";
 import { OrchestratorEvents } from "./events.js";
-import { GitTimeoutError, type GitOps } from "./git.js";
+import { GitTimeoutError, STOP_PUSH_TIMEOUT_MS, type GitOps } from "./git.js";
 import { TrackerPermissionError, type Issue, type Logger, type Proposer, type Tracker } from "./ports.js";
 import { mergeIssueSpec, renderSpecAddendum } from "./proposal.js";
 import { judgeReplies, type AcceptableReply, type RejectedReply } from "./replies.js";
@@ -569,11 +571,13 @@ export class Orchestrator {
         let state: RunStateFile;
         try {
           const branch = branchFor(issue);
+          forgetSetup(outDir(this.cfg.runsRoot, runId)); // 書きかけを捨てるので、setup が作ったファイルも消えるかもしれない
           const baseSha = await this.d.git.prepareWorkspace({
             cloneUrl: this.cfg.repo.cloneUrl,
             workdir: workDir(this.cfg.runsRoot, runId),
             baseBranch: this.cfg.repo.baseBranch,
             branch,
+            warn: (message) => this.log("warn", message, { runId }),
           });
           if (existing) await this.d.git.syncBranch(workDir(this.cfg.runsRoot, runId), branch);
           if (issueSpec !== undefined) await this.commitIssueSpec(issue.number, branch, issueSpec, existing?.issueSpec);
@@ -818,7 +822,7 @@ export class Orchestrator {
     }
     const L = this.cfg.labels;
     const why = signal === "needsHuman" ? `\`${L.needsHuman}\` が付けられた` : `\`${L.running}\` が外された`;
-    const unpushed = await this.pushWork(state);
+    const unpushed = await this.pushWork(state, seen.error);
     await this.recordStop(issue, runId, {
       kind: "needs_human",
       resumable: true,
@@ -830,15 +834,24 @@ export class Orchestrator {
   /**
    * `resume` で続けられる停止を記録する前に、作業ブランチを push する。
    * 中断された sandbox は push しない。残したままだと、`ai:ready` の付け直しで作業ブランチから外れ、人が push すると履歴が分かれて取り込めなくなる。
+   * cause は停止の原因。push してはいけない、または試しても待つだけの原因なら、push しない。
    * 戻り値は停止の文に足す案内（push できれば空）。
    */
-  private async pushWork({ runId, branch }: RunStateFile): Promise<string> {
-    try {
-      await this.d.git.push(workDir(this.cfg.runsRoot, runId), branch);
-      return "";
-    } catch (e) {
-      return `\n作業ブランチを push できませんでした。\`${runId}/work\` に、push できていないコミットが残っていることがあります。\`${this.cfg.labels.ready}\` を付け直すとリモートの作業ブランチの内容から始めるので、そのコミットは作業ブランチから外れ、書きかけの変更は捨てます: ${(e as Error).message}`;
+  private async pushWork({ runId, branch }: RunStateFile, cause?: Error | { code: string } | null): Promise<string> {
+    let why: string;
+    if (cause instanceof GitTimeoutError) {
+      why = "直前の git が時間切れになったので、作業ブランチを push していません。";
+    } else if (cause && "code" in cause && cause.code === TOKEN_IN_COMMIT) {
+      why = "認証情報が見つかったので、作業ブランチを push していません。";
+    } else {
+      try {
+        await this.d.git.push(workDir(this.cfg.runsRoot, runId), branch, STOP_PUSH_TIMEOUT_MS);
+        return "";
+      } catch (e) {
+        why = `作業ブランチを push できませんでした: ${(e as Error).message}`;
+      }
     }
+    return `\n${why}\n\`${runId}/work\` に、push していないコミットが残っていることがあります。\`${this.cfg.labels.ready}\` を付け直すとリモートの作業ブランチの内容から始めるので、そのコミットは作業ブランチから外れ、書きかけの変更は捨てます。`;
   }
 
   private async handleExit(issue: Issue, exit: RunExit, stop?: StopSignal): Promise<void> {
@@ -905,7 +918,7 @@ export class Orchestrator {
         break;
       }
       case "cancelled": {
-        const unpushed = await this.pushWork(state);
+        const unpushed = await this.pushWork(state, seen.error);
         await this.recordStop(issue, runId, { kind: "needs_human", resumable: true, message: `実行が中断されました。${unpushed}`, ...seen });
         break;
       }
@@ -914,7 +927,7 @@ export class Orchestrator {
         const retryable = exit.stalled || isRetryable(code, status);
         if (retryable && this.scheduleRetry(state, "run failed")) break;
         const why = exit.stalled ? "無応答のため停止しました" : (status?.error?.message ?? `終了コード ${code}`);
-        const unpushed = await this.pushWork(state);
+        const unpushed = await this.pushWork(state, seen.error);
         await this.recordStop(issue, runId, {
           kind: "failed",
           resumable: true,
@@ -997,7 +1010,7 @@ export class Orchestrator {
     const { runId } = state;
     this.log("error", "run failed to start", { runId, error: e.message });
     if (this.scheduleRetry(state, "run failed to start")) return;
-    const unpushed = await this.pushWork(state);
+    const unpushed = await this.pushWork(state, e);
     await this.recordStop(issue, runId, {
       kind: "needs_human",
       resumable: true,

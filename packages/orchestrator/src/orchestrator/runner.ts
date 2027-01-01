@@ -1,8 +1,8 @@
-import { execFile, execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { promisify } from "node:util";
 import type { RunRequest } from "@snpa/common";
+import { runGroup } from "./process-group.js";
 
 export interface RunExit {
   runId: string;
@@ -105,7 +105,15 @@ export class ProcessRunner implements SandboxRunner {
     mkdirSync(outputDir, { recursive: true }); // 消されていると、起動できない
     const [cmd, ...rest] = this.opts.cli;
     // start と同じく、リポジトリの中身に左右されない場所で動かす
-    await promisify(execFile)(cmd!, [...rest, "clean", "--output-dir", outputDir], { cwd: outputDir, timeout: CLEAN_TIMEOUT_MS, env: this.opts.env });
+    const args = [...rest, "clean", "--output-dir", outputDir];
+    const { code, signal, stderr } = await runGroup(cmd!, args, {
+      cwd: outputDir,
+      env: this.opts.env,
+      timeoutMs: CLEAN_TIMEOUT_MS,
+      timeoutError: () => new Error(`clean が ${CLEAN_TIMEOUT_MS / 1000} 秒以内に終わりませんでした`),
+      maxOutput: 1024 * 1024,
+    });
+    if (code !== 0) throw new Error(`Command failed: ${[cmd, ...args].join(" ")}（${signal ?? `終了コード ${code}`}）\n${stderr}`);
   }
 
   start(req: RunRequest): RunHandle {

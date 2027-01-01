@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { T, body, clock, dirOf, settle, setup, stateOf } from "./helpers.js";
+import { ProcessRunner } from "../src/orchestrator/runner.js";
+import { T, body, clock, dirOf, settle, setup, sleep, stateOf } from "./helpers.js";
 
 const INTERVAL = 60_000;
 
@@ -66,5 +68,47 @@ describe("閉じた issue の片付け", () => {
     await later();
     assert.equal(count(1), 2);
     assert.equal(stateOf(s, 1).needsClean, false);
+  });
+});
+
+describe("片付けのコマンドの上限", () => {
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+    } catch {
+      return false;
+    }
+    // 親を失って終了したプロセスは、片付けられるまでゾンビとして残ることがある
+    try {
+      return !/^\d+ \(.*\) Z/s.test(readFileSync(`/proc/${pid}/stat`, "utf8"));
+    } catch {
+      return !existsSync("/proc/self/stat");
+    }
+  };
+
+  // 上限（60 秒）は設定できないので、実際に待つ
+  it("SIGTERM を無視する clean も、上限で子プロセスごと止める", { timeout: 120_000 }, async () => {
+    const work = mkdtempSync(join(tmpdir(), "clean-"));
+    const pidFile = join(work, "pids");
+    const script = join(work, "clean.cjs");
+    const ignore = `process.on("SIGTERM", () => {}); require("node:fs").appendFileSync(${JSON.stringify(pidFile)}, process.pid + "\\n"); setInterval(() => {}, 1000);`;
+    // 止まらなかった場合も、テストの後に残り続けないように、時間で終わる
+    const limit = "setTimeout(() => process.exit(0), 100_000);";
+    writeFileSync(script, `${ignore}\n${limit}\nrequire("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(ignore + limit)}], { stdio: "inherit" });\n`);
+    const runner = new ProcessRunner({ cli: [process.execPath, script], git: { userName: "o", userEmail: "o@o" }, stallTimeoutMs: 1_000, killGraceMs: 300, monitorIntervalMs: 50 });
+    const pids = () => (existsSync(pidFile) ? readFileSync(pidFile, "utf8").split("\n").filter(Boolean).map(Number) : []);
+
+    const started = Date.now();
+    try {
+      await assert.rejects(runner.clean(join(work, "out")));
+      const took = Date.now() - started;
+      assert.ok(took < 80_000, `上限で止まっていない（${took} ms）`);
+      assert.equal(pids().length, 2);
+      const deadline = Date.now() + 5_000;
+      while (pids().some(alive) && Date.now() < deadline) await sleep(30);
+      assert.deepEqual(pids().filter(alive), [], "clean の子プロセスが残っている");
+    } finally {
+      for (const pid of pids()) if (alive(pid)) process.kill(pid, "SIGKILL");
+    }
   });
 });

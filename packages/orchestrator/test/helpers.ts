@@ -98,12 +98,12 @@ export function setup({ sandbox, ...over }: Record<string, unknown> & { sandbox?
   return { root, config, tracker, proposer, git, runner, orch: make(), make, remoteFile, remoteLog };
 }
 
-/** 静かになるまで tick を回す */
+/** 静かになるまで tick を回す。回答案は tick の外で作るので、作り終わるのも待つ */
 export async function settle(orch: Orchestrator, timeoutMs = 80_000) {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     const n = await orch.tick();
-    if (n === 0 && orch.runningCount === 0 && orch.pendingRetries === 0) return;
+    if (n === 0 && orch.runningCount === 0 && orch.pendingRetries === 0 && orch.pendingDrafts === 0) return;
     if (Date.now() > deadline) throw new Error("settle timeout");
     if (n === 0) await sleep(40);
   }

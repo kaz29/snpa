@@ -1,7 +1,7 @@
-import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { runGroup } from "./process-group.js";
 
 /** 1 行 1 コミットで「SHA Reply-Key の値…」を出す git log の書式 */
 const REPLY_KEY_FORMAT = "--format=%H %(trailers:key=Reply-Key,valueonly,separator=%x20)";
@@ -23,8 +23,6 @@ export const GIT_TIMEOUT_MS = 10 * 60_000;
 const PROBE_TIMEOUT_MS = 30_000;
 /** 停止を記録する前の push。できなくても停止の文で案内できるので、ほかの run を長く待たせない */
 export const STOP_PUSH_TIMEOUT_MS = 60_000;
-/** 打ち切るとき、git が後始末（作りかけの clone の削除など）をするのを待つ時間。過ぎたら SIGKILL */
-const KILL_GRACE_MS = 2_000;
 const MAX_OUTPUT = 16 * 1024 * 1024;
 
 /** パスワードなどを聞かれても答える人がいないので、待たずに失敗させる */
@@ -35,66 +33,25 @@ const seconds = (ms: number) => String(Math.round(ms / 100) / 10);
 /** 上限までに終わらなかった git */
 export class GitTimeoutError extends Error {}
 
-const killGroup = (pid: number | undefined, signal: NodeJS.Signals) => {
-  try {
-    if (pid !== undefined) process.kill(-pid, signal);
-  } catch {
-    // グループのプロセスはすべて終了している
-  }
-};
-
-/** 動いている git。別のプロセスグループなので、端末の Ctrl-C は届かない。このプロセスが終わるときに止める */
-const running = new Set<number>();
-process.on("exit", () => {
-  for (const pid of running) killGroup(pid, "SIGTERM");
-});
-
 /**
  * git を動かし、標準出力を返す（raw でなければ、前後の空白を除く）。失敗と時間切れは例外。
  * 別のプロセスグループで動かし、時間切れなら git が起動した ssh や credential helper ごと止める。
  * 端末から切り離されるので、ssh が端末でパスフレーズを聞くこともない。
  */
-function runGit(args: string[], opts: { cwd?: string; timeoutMs: number; raw?: boolean; env?: NodeJS.ProcessEnv }): Promise<string> {
+async function runGit(args: string[], opts: { cwd?: string; timeoutMs: number; raw?: boolean; env?: NodeJS.ProcessEnv }): Promise<string> {
   const name = `git ${args.find((a) => /^[a-z][a-z-]*$/.test(a)) ?? ""}`.trim();
-  return new Promise((resolve, reject) => {
-    const child = spawn("git", args, { cwd: opts.cwd, env: noPromptEnv(opts.env ?? process.env), stdio: ["ignore", "pipe", "pipe"], detached: true });
-    const { pid } = child;
-    if (pid !== undefined) running.add(pid);
-    let out = "";
-    let err = "";
-    let failure: Error | undefined;
-    let killTimer: NodeJS.Timeout | undefined;
-    const abort = (e: Error) => {
-      if (failure) return;
-      failure = e;
-      killGroup(pid, "SIGTERM");
-      killTimer = setTimeout(() => killGroup(pid, "SIGKILL"), KILL_GRACE_MS);
-    };
-    const timer = setTimeout(() => abort(new GitTimeoutError(`${name} が ${seconds(opts.timeoutMs)} 秒以内に終わりませんでした`)), opts.timeoutMs);
-    const collect = (add: (s: string) => number) => (s: string) => {
-      if (add(s) > MAX_OUTPUT) abort(new Error(`${name} の出力が大きすぎます`));
-    };
-    child.stdout.setEncoding("utf8").on("data", collect((s) => (out += s).length));
-    child.stderr.setEncoding("utf8").on("data", collect((s) => (err += s).length));
-    child.on("error", (e) => {
-      clearTimeout(timer);
-      reject(e);
-    });
-    // 打ち切ったときは、git の終了だけを待つ。出力のパイプは、止めそこねた孫プロセスが持ち続けることがある
-    child.on("exit", () => {
-      clearTimeout(timer);
-      if (pid !== undefined) running.delete(pid);
-      if (!failure) return;
-      clearTimeout(killTimer);
-      killGroup(pid, "SIGKILL");
-      reject(failure);
-    });
-    child.on("close", (code, signal) => {
-      if (failure) return;
-      if (code === 0) return resolve(opts.raw ? out : out.trim());
-      reject(new Error(`${name} に失敗しました（${signal ?? `終了コード ${code}`}）: ${err.trim()}`));
-    });
+  const { code, signal, stdout, stderr } = await runGroup("git", args, {
+    cwd: opts.cwd,
+    env: noPromptEnv(opts.env ?? process.env),
+    timeoutMs: opts.timeoutMs,
+    timeoutError: () => new GitTimeoutError(`${name} が ${seconds(opts.timeoutMs)} 秒以内に終わりませんでした`),
+    maxOutput: MAX_OUTPUT,
+    tooLarge: () => new Error(`${name} の出力が大きすぎます`),
+    // git には、作りかけのものを消す機会を与える
+    exitSignal: "SIGTERM",
   });
+  if (code === 0) return opts.raw ? stdout : stdout.trim();
+  throw new Error(`${name} に失敗しました（${signal ?? `終了コード ${code}`}）: ${stderr.trim()}`);
 }
 
 type OnLeft = (what: "files" | "objects", error: string) => void;

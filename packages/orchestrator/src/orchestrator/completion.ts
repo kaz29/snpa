@@ -29,7 +29,8 @@ function removeTask(state: RunStateFile, task: Task): void {
   if (!state.completion) return;
   const rest: Completion = { ...state.completion };
   delete rest[task];
-  state.completion = Object.keys(rest).some((k) => k !== "id") ? rest : undefined;
+  // 以前の版の state を読み替えた記録には、値が undefined の用事があるので、キーの有無ではなく値で見る
+  state.completion = Object.entries(rest).some(([k, v]) => k !== "id" && v !== undefined) ? rest : undefined;
 }
 
 export class Completions {

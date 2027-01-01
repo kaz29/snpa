@@ -165,7 +165,7 @@ test_impl と prod_impl は、`--allow-all-tools --allow-all-paths --allow-all-u
 システムプロンプトを別に渡す引数は見当たらない。指示を先頭に、材料を後ろに分けて、標準入力で渡す。指示と材料の区別は Claude より弱くなるが、合否は CLI が決め、読むだけのフェーズは道具で止める。
 
 ## 結果の形
-出力の形を指定する機能は見当たらない（[orchestrator.md](orchestrator.md) の proposer と同じ）。指示で JSON の形を伝え、**CLI が必ず検証する**。
+出力の形を指定する機能は見当たらない。指示で JSON の形を伝え、**CLI が必ず検証する**。
 
 ```mermaid
 flowchart TD
@@ -265,7 +265,7 @@ flowchart TD
 | 内容 | 根拠 |
 |---|---|
 | installation access token では、Copilot の seat とつながらない | #77 で試した結果 |
-| `--available-tools=` で道具がすべて無効になる。`COPILOT_GITHUB_TOKEN` が使えないと `gh` のログインも試す | [orchestrator.md](orchestrator.md)「Copilot CLI の認証とモデル」（1.0.130-12、macOS） |
+| `--available-tools=` で道具がすべて無効になる。`COPILOT_GITHUB_TOKEN` が使えないと `gh` のログインも試す | 2026-12-27 に 1.0.130-12（macOS）で確認 |
 
 次は、配布物を**読んだだけ**で、動かしていない。読んだのは npm の `@github/copilot` 1.0.30（`app.js`）と `@github/copilot-sdk` 1.0.34。新しい版の本体は 1 つの実行ファイルにまとまっていて、同じ方法では読めなかった（`@github/copilot-linux-x64` 1.0.129）。今の版でも同じかは未確認。
 

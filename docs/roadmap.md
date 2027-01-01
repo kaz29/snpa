@@ -54,7 +54,7 @@
 ### M3: オーケストレーターの実運用化
 - [x] 人とのやり取りを `stops/` / `replies/` / `receipts/` に移す。スキーマ、停止の記録、回答の取り込み、状態ラベルの再送（`pendingLabel`）、再起動時の復旧、旧 `state.json` が残っていれば起動時にエラーにする確認、コメント承認の廃止、e2e（停止の記録と回答の適用それぞれの途中で落ちた場合を含む）（[human-loop.md](human-loop.md)） (#37)
 - [x] `proposer` の実体（`claude -p` を呼ぶ `snpa propose claude`。`src/proposer/claude-cli.ts`。入出力は `src/adapters/command-proposer.ts`）。結果は `stops/<stopId>.draft.json` に保存する。`blocked` 以外の停止への回答案の形式は未決 (#21)
-- [x] `proposer` の Copilot CLI 版（`snpa propose copilot`。`src/proposer/copilot-cli.ts`）。CLI によらない部分は `src/proposer/common.ts` に分けた。Codex CLI は対象外（D33） (#76)
+- [x] `proposer` の Copilot CLI 版（#76）は、使っていないので削除した（[D250](decisions/D250-remove-copilot-proposer.md)） (#250)
 - [x] GitHub アダプタを実 API（github.com）で検証。必要なトークン権限は [orchestrator.md](orchestrator.md)「GitHub のトークン」 (#22)
 - [x] 早期 Draft PR。ブランチの作成時は差分が無いので、実装がテストを通ったときに開く。詳細は [finalize.md](finalize.md) (#23)
 - [x] 事前点検の AI 化は、`spec_analysis` と役割が重なるので作らない（D35）。未使用の `preflight_blocked` は削除。K7 (#24)

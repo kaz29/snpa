@@ -140,6 +140,27 @@ describe("オーケストレーターの終了と再起動", { concurrency: true
     assert.deepEqual(lifecycle(s, 1), ["start 1", "end 1"]);
   });
 
+  it("SIGHUP が何回届いても、出力の error のリスナーは 1 回だけ足す", T, async () => {
+    const s = setup();
+    s.tracker.add({ number: 1, title: "[slow_stop]", body, labels: ["ai:ready"] });
+    const log = join(s.root, "listeners");
+    const counter = join(s.root, "count-listeners.mjs");
+    // SIGHUP が届くたびに、ほかの受け取り手がすべて動いた後の、リスナーの数を書き足す
+    writeFileSync(counter, `import { appendFileSync } from "node:fs";
+process.on("SIGHUP", () => setImmediate(() => appendFileSync(${JSON.stringify(log)}, [process.stdout, process.stderr].map((o) => o.listenerCount("error")).join(",") + "\\n")));
+`);
+    const first = (await serve(s))((argv) => [argv[0]!, "--import", counter, ...argv.slice(1)]);
+    await until(() => lifecycle(s, 1).length === 1, "start");
+    const lines = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : []);
+    // sandbox の後始末（1.5 秒）の間に送り終える
+    for (let n = 1; n <= 5; n++) {
+      first.child.kill("SIGHUP");
+      await until(() => lines().length === n, `SIGHUP の ${n} 回目`);
+    }
+    assert.equal(await first.exited, 0);
+    assert.deepEqual(lines(), Array(5).fill(lines()[0]));
+  });
+
   it("snpa start を直接動かしている端末を閉じても、固まらずに、後始末をしてから終わる", T, async () => {
     const s = setup();
     s.tracker.add({ number: 1, title: "[slow_stop]", body, labels: ["ai:ready"] });

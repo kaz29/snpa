@@ -27,6 +27,7 @@ import {
   type Stop,
   type StopKind,
 } from "@snpa/common";
+import { Completions, newCompletion } from "./completion.js";
 import { PROPOSER_TIMEOUT_MS, type Config } from "./config.js";
 import { KILL_GRACE_MS } from "./process-group.js";
 import type { SlotQueue } from "./slots.js";
@@ -193,10 +194,8 @@ export class Orchestrator {
   private readonly retryQueue = new Map<string, number>();
   /** runId → issue にまだ反映できていない状態ラベル（次の tick でやり直す） */
   private readonly pendingLabels = new Map<string, PendingLabel>();
-  /** runId → issue にまだ投稿できていない完了のコメント（次の tick でやり直す） */
-  private readonly pendingComments = new Map<string, { issueId: string; body: string }>();
-  /** runId → まだ Draft を外していない、完了した run の PR（次の tick でやり直す） */
-  private readonly pendingReadies = new Map<string, { issueId: string; prNumber: number }>();
+  /** 完了した run の、残っている Draft の解除とコメント */
+  private readonly completions: Completions;
   /** ワークスペースの準備に失敗し、次に試す時刻を待っている issue。ラベルは ready のままなので、再起動で忘れてもよい */
   private readonly prepareRetries = new Map<string, { failures: number; at: number }>();
   /** 本文の表示結果を続けて取れず、次に読み直す時刻を待っている issue。再起動で忘れてもよい */
@@ -237,6 +236,15 @@ export class Orchestrator {
     this.now = d.now ?? (() => new Date());
     this.log = d.log ?? (() => {});
     this.events = new OrchestratorEvents(this.cfg.runsRoot, this.now);
+    this.completions = new Completions({
+      config: this.cfg,
+      tracker: d.tracker,
+      log: this.log,
+      updateState: (runId, update) => this.updateState(runId, update),
+      labelPending: (runId) => this.pendingLabels.has(runId),
+      denied: () => this.denied,
+      acted: () => this.actions++,
+    });
   }
 
   get runningCount(): number {
@@ -289,9 +297,10 @@ export class Orchestrator {
   /** 1 件の run を復旧する。順序は docs/human-loop.md「再起動時の復旧」 */
   private recoverRun(runId: string, state: RunStateFile | null, unreadable: boolean): void {
     if (state?.pendingLabel) this.pendingLabels.set(runId, { issueId: state.issueId, ...state.pendingLabel });
-    if (state?.pendingComment) this.pendingComments.set(runId, { issueId: state.issueId, body: state.pendingComment });
-    if (state?.pendingReady !== undefined) this.pendingReadies.set(runId, { issueId: state.issueId, prNumber: state.pendingReady });
-    if (state) this.settleClosed(state);
+    if (state) {
+      this.completions.load(state);
+      this.settleClosed(state);
+    }
     this.closeAccepted(runId);
 
     const last = readStops(this.dir(runId)).at(-1);
@@ -369,8 +378,7 @@ export class Orchestrator {
     for (const runId of [...this.orphans]) if (!this.orphanAlive(runId)) this.orphans.delete(runId);
     for (const step of [
       this.flushLabels,
-      this.flushReadies,
-      this.flushComments,
+      this.flushCompletions,
       this.stopUnreadableRuns,
       this.checkRecoveredStops,
       this.drainFinished,
@@ -462,7 +470,7 @@ export class Orchestrator {
 
     const last = readStops(this.dir(runId)).at(-1);
     if (last && !last.closed) await this.closeForIssue(issueId, runId, last.stopId, state);
-    if (this.pendingLabels.has(runId) || this.pendingComments.has(runId)) return; // 消すと、やり直せなくなる
+    if (this.pendingLabels.has(runId) || this.completions.hasComment(runId)) return; // 消すと、やり直せなくなる
     const out = outDir(this.cfg.runsRoot, runId);
     // state.json が無いと、片付けたかどうか分からない
     if (!state && existsSync(out)) await this.d.runner.clean(out);
@@ -480,7 +488,7 @@ export class Orchestrator {
   private forgetRun(runId: string): void {
     this.keepUntil.delete(runId);
     this.replyRetries.delete(runId);
-    this.pendingReadies.delete(runId); // 保持期間を過ぎても外せていなければ、あきらめる
+    this.completions.forget(runId); // 保持期間を過ぎても Draft を外せていなければ、あきらめる
     this.recoveredStops.delete(runId);
     this.unreadableRuns.delete(runId);
     this.events.forget(runId);
@@ -715,9 +723,8 @@ export class Orchestrator {
     state.issueTitle ??= issue.title;
     state.status = "running";
     state.needsClean = true;
-    // 前の完了の分は取りやめる。次に完了したときに外す
-    state.pendingReady = undefined;
-    this.pendingReadies.delete(state.runId);
+    // 前の完了の Draft の解除は取りやめる。次に完了したときに外す
+    this.completions.cancelReady(state.runId, state);
     state.pendingLabel = { label: this.cfg.labels.running, since: this.now().toISOString() };
   }
 
@@ -925,8 +932,7 @@ export class Orchestrator {
         );
         this.log("info", "run succeeded", { runId, pr: status?.pr?.url ?? null });
         await this.applyLabel(runId);
-        await this.markReady(runId);
-        await this.postComment(runId);
+        await this.completions.run(runId);
         break;
       }
       case "loop_exceeded": {
@@ -1065,7 +1071,7 @@ export class Orchestrator {
     this.replyRetries.delete(runId);
     this.prepareRetries.delete(runId);
     this.htmlRetries.delete(runId);
-    this.pendingReadies.delete(runId);
+    this.completions.cancelReady(runId);
 
     let stop: Stop | null = null;
     let created = false;
@@ -1096,7 +1102,7 @@ export class Orchestrator {
       state.status = stop ? "waiting_human" : "done"; // 記録できなければ回答を受け取れない。ai:ready の付け直しだけを待つ
       if (stop) state.currentStopId = stop.stopId;
       state.pendingLabel = pending;
-      state.pendingReady = undefined; // 着手の保存に失敗すると、前の完了の分が state にだけ残っている
+      this.completions.cancelReady(runId, state); // 着手の保存に失敗すると、前の完了の分が state にだけ残っている
       state.instructions = undefined;
     });
     if (created) {
@@ -1109,7 +1115,12 @@ export class Orchestrator {
     if (created) {
       const body = `処理が止まり、人の対応を待っています（種類: \`${s.kind}\`）。\n内容: \`${runId}/stops/${stop!.stopId}.json\`（オーケストレーターの \`runsRoot\` からの相対パス）`;
       // 権限が無ければコメントもできないので、起動し直した後に投稿する
-      if (this.denied) this.updateState(runId, (state) => { state.pendingComment = body; });
+      if (this.denied) {
+        this.updateState(runId, (state) => {
+          state.completion = newCompletion(this.now(), { comment: body });
+          this.completions.load(state);
+        });
+      }
       else await this.comment(issue.id, body);
     }
     return stop;
@@ -1502,17 +1513,15 @@ export class Orchestrator {
     return runDir(this.cfg.runsRoot, runId);
   }
 
-  /** run を終える state を保存する。ラベルは続けて applyLabel で、Draft は markReady で、コメントは postComment で反映する。 */
+  /** run を終える state を保存する。ラベルは続けて applyLabel で、Draft の解除とコメントは completions.run で反映する。 */
   private finishRun(state: RunStateFile, label: string | null, comment?: string, prNumber?: number): void {
     state.status = "done";
     state.instructions = undefined;
     state.pendingLabel = { label, since: this.now().toISOString() };
-    if (comment) state.pendingComment = comment;
-    if (prNumber !== undefined) state.pendingReady = prNumber;
+    if (comment) state.completion = newCompletion(this.now(), { comment, ready: prNumber });
     saveState(this.cfg.runsRoot, state);
     this.pendingLabels.set(state.runId, { issueId: state.issueId, ...state.pendingLabel });
-    if (comment) this.pendingComments.set(state.runId, { issueId: state.issueId, body: comment });
-    if (prNumber !== undefined) this.pendingReadies.set(state.runId, { issueId: state.issueId, prNumber });
+    if (comment) this.completions.load(state);
   }
 
   /** 解決した停止の記録（receipts/ と closed.json）を、無ければ書く。 */
@@ -1603,7 +1612,7 @@ export class Orchestrator {
           // ラベルを決めた後に付いた ready は、人の仕切り直し。それ以前のものは実行中などに付いたものなので、一緒に外す
           if (Date.parse(at) > Date.parse(p.since)) {
             await this.moveTo(p.issueId, L.ready); // 他の状態ラベルだけを外し、dispatchReady に任せる
-            this.cancelReady(runId);
+            this.completions.cancelReady(runId);
             this.clearPendingLabel(runId);
             continue;
           }
@@ -1625,84 +1634,8 @@ export class Orchestrator {
     });
   }
 
-  /**
-   * 完了した run の PR の Draft を外す。`ai:review` を付けられるまでは外さない。
-   * 失敗したら次の tick（再起動後も含む）でやり直す。権限の不足は直らないのでやめる（人が手で外せるので、終了はしない）。
-   */
-  private async markReady(runId: string): Promise<void> {
-    const p = this.pendingReadies.get(runId);
-    if (!p || this.denied || this.pendingLabels.has(runId)) return;
-    try {
-      await this.d.tracker.markReadyForReview(p.prNumber);
-    } catch (e) {
-      const error = (e as Error).message;
-      if (!(e instanceof TrackerPermissionError)) {
-        this.log("error", "failed to mark pull request ready for review; will try again", { runId, pr: p.prNumber, error });
-        return;
-      }
-      const { owner, name } = this.cfg.repo;
-      this.log(
-        "error",
-        `権限がないため、PR ${owner}/${name}#${p.prNumber} の Draft を外せません。手で「Ready for review」を押してください。自動で外すには、トークンの Pull requests と Contents の両方に Read and write の権限が必要です。`,
-        { runId, error },
-      );
-    }
-    this.actions++;
-    this.cancelReady(runId);
-  }
-
-  /** 前回までに外せなかった Draft をやり直す */
-  private async flushReadies(): Promise<void> {
-    for (const [runId, p] of [...this.pendingReadies]) {
-      if (this.denied) return;
-      if (this.pendingLabels.has(runId)) continue;
-      try {
-        // 完了のラベルを付けるときに ai:ready は外すので、付いていれば人が付け直したもの
-        if ((await this.d.tracker.getIssue(p.issueId)).labels.includes(this.cfg.labels.ready)) {
-          this.cancelReady(runId);
-          continue;
-        }
-      } catch (e) {
-        this.log("error", "failed to get issue; will try again", { runId, error: (e as Error).message });
-        continue;
-      }
-      await this.markReady(runId);
-    }
-  }
-
-  /** Draft を外す予定を消す（外し終えた、または取りやめた） */
-  private cancelReady(runId: string): void {
-    if (!this.pendingReadies.delete(runId)) return;
-    this.updateState(runId, (s) => {
-      s.pendingReady = undefined;
-    });
-  }
-
-  /**
-   * 投稿できていない完了のコメントを投稿する。失敗したら、次の tick（再起動後も含む）でやり直す。
-   * 投稿してから state に記録するまでに落ちると 2 回投稿するが、伝わらないよりよい。
-   */
-  private async postComment(runId: string): Promise<void> {
-    const p = this.pendingComments.get(runId);
-    if (!p || this.denied) return; // 権限が無ければ、起動し直した後に投稿する
-    try {
-      await this.d.tracker.addComment(p.issueId, p.body);
-    } catch (e) {
-      this.log("error", "failed to comment; will try again", { runId, error: (e as Error).message });
-      return;
-    }
-    this.pendingComments.delete(runId);
-    this.updateState(runId, (s) => {
-      s.pendingComment = undefined;
-    });
-  }
-
-  /** 前回までに投稿できなかった完了のコメントをやり直す */
-  private async flushComments(): Promise<void> {
-    for (const runId of [...this.pendingComments.keys()]) {
-      this.actions++;
-      await this.postComment(runId);
-    }
+  private async flushCompletions(): Promise<void> {
+    await this.completions.flush();
   }
 
   /** 停止を issue にコメントする。失敗してもログに残すだけにする（内容は stops/ と state.json にある）。 */

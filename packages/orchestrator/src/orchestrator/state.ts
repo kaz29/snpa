@@ -3,9 +3,10 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { IsoDateTime, Resolution, SeqId, StopClosed } from "@snpa/common";
+import { Completion } from "./completion.js";
 
-/** オーケストレーターが run ごとに持つ最小の状態（DBなし。トラッカーのラベルとこのファイルで復旧する）。 */
-export const RunStateFile = z.object({
+/** state.json の項目。入れ子のオブジェクトも、知らない項目を残すために loose にする */
+const Fields = z.object({
   runId: z.string(),
   issueId: z.string(),
   issueNumber: z.number().int(),
@@ -26,21 +27,37 @@ export const RunStateFile = z.object({
   /** 最後の停止（stops/<stopId>.json） */
   currentStopId: SeqId.optional(),
   /** 最後に解決した停止。closed.json / receipts/ を書く前に落ちたとき、ここから補う。 */
-  lastClosed: z.object({ stopId: SeqId, reason: StopClosed.shape.reason, replyId: SeqId.optional() }).optional(),
+  lastClosed: z.looseObject({ stopId: SeqId, reason: StopClosed.shape.reason, replyId: SeqId.optional() }).optional(),
   /** issue にまだ反映できていない状態ラベル。label が null なら「すべて外す」。反映できたら消す。 */
-  pendingLabel: z.object({ label: z.string().nullable(), since: IsoDateTime }).optional(),
-  /** issue にまだ投稿できていない完了のコメント。投稿できたら消す。 */
-  pendingComment: z.string().min(1).optional(),
-  /** 完了した run の、まだ Draft を外していない PR の番号。ラベルを反映できた後に外し、外せたら消す。 */
-  pendingReady: z.number().int().optional(),
+  pendingLabel: z.looseObject({ label: z.string().nullable(), since: IsoDateTime }).optional(),
+  /** 完了したときの、残っている用事（completion.ts）。用事が無くなれば消す。 */
+  completion: Completion.optional(),
   /** 承認済みの解消内容。再開のたびに sandbox へ渡す。 */
-  resolutions: z.array(Resolution).default([]),
+  resolutions: z.array(Resolution.loose()).default([]),
   /** 起動した後、まだ片付けていない（sandbox の volume が残っていることがある）。issue が閉じたら片付けて false に戻す。 */
   needsClean: z.boolean().default(false),
   /** 適用した回答の instructions。次の停止・仕切り直し・終了まで、起動のたびに sandbox へ渡す。 */
   instructions: z.string().min(1).optional(),
 });
-export type RunStateFile = z.infer<typeof RunStateFile>;
+
+/** オーケストレーターが run ごとに持つ最小の状態（DBなし。トラッカーのラベルとこのファイルで復旧する）。 */
+// 知らない項目は、新しい版に戻したときに失わないよう、保存しても残す
+export const RunStateFile = Fields.loose();
+export type RunStateFile = z.infer<typeof Fields>;
+
+/** 読み込むときの形。以前の版が書いた pendingComment / pendingReady は、読むだけで書かない */
+const StoredState = Fields.extend({
+  pendingComment: z.string().min(1).optional(),
+  pendingReady: z.number().int().optional(),
+}).loose();
+
+function fromStored({ pendingComment, pendingReady, ...state }: z.infer<typeof StoredState>): RunStateFile {
+  if (!state.completion && (pendingComment !== undefined || pendingReady !== undefined)) {
+    // 保存する前に読み直しても同じ記録とみなせるよう、id は固定する
+    state.completion = { id: "legacy", ready: pendingReady, comment: pendingComment };
+  }
+  return state;
+}
 
 export const runDir = (runsRoot: string, runId: string) => join(runsRoot, runId);
 export const workDir = (runsRoot: string, runId: string) => join(runDir(runsRoot, runId), "work");
@@ -75,8 +92,8 @@ export function loadState(runsRoot: string, runId: string): RunStateFile | null 
   } catch (e) {
     throw new StateUnreadableError(p, "JSON として壊れています", e);
   }
-  const r = RunStateFile.safeParse(json);
-  if (r.success) return r.data;
+  const r = StoredState.safeParse(json);
+  if (r.success) return fromStored(r.data);
   const fields = [...new Set(r.error.issues.map((i) => i.path.join(".") || "全体"))].join(", ");
   throw new StateUnreadableError(p, `形式が合いません（${fields}）`, r.error);
 }

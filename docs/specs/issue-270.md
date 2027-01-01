@@ -31,3 +31,19 @@ main の CI では、stdout と stderr に `MaxListenersExceededWarning` も出�
 
 ## 対象外
 - SIGKILL や電源断で残ったコンテナ（次の起動で消す）
+
+
+## 確定事項（Issue #270 / 承認: kaz）
+
+### sandbox-cleanup-git: sandbox の後始末で動く git（中断後の書きかけの退避・破棄）は、`detached` になっておらず、端末の SIGHUP をそのまま受けます。この git も今回直しますか（別のグループで動かし、起動の途中で落ちたらやり直す）？
+
+sandbox の後始末の git も直す。対象は、書きかけの退避（`stashLeftovers`）と破棄（`discardAll`）で使う git とする。端末を閉じても止めず、終わるまで待つ方針とし、`detached` で別のグループに分けて動かす。別のグループに分かれる前にシグナルで落ちた場合に備え、`docker` と同じ規則でやり直す。やり直しても安全か（二重の退避、`index.lock` の残りなど）は、実装時に確かめる。時間切れなどで自分が止めたものはやり直さない。中断（`signal`）で止めるべき git と、後始末以外の git の動きは変えない。時機に頼らないテストで確かめる。
+
+### orchestrator-scope: 今回の修正に orchestrator も含めますか？ 対象になりうるのは、`detached` で git などを起動する `runGroup` のやり直しと、`snpa start` が SIGHUP のたびに `error` のリスナーを足している箇所の 2 つです。
+
+orchestrator も、今回の対象に含める。
+
+- `runGroup` で `detached` にして起動する git が、起動の途中に SIGHUP などのシグナルで落ちたら、やり直す。時間切れや中断で自分が止めたものはやり直さない。
+- `runGroup` を使う git 以外のコマンド（proposer、`clean` など）は、同じ問題があり、やり直しても安全だと確かめられたものだけ、同じ規則でやり直す。確かめられないものは今の動きのままにする。
+- `snpa start` の `error` のリスナーは、SIGHUP が何回届いても 1 回だけ足す。
+- それぞれを、時機に頼らないテストで確かめる。

@@ -12,3 +12,10 @@
 ## 完了の条件
 - `snpa propose claude` の動きが変わらない
 - 決定と理由を `docs/decisions/` に書く
+
+
+## 確定事項（Issue #250 / 承認: kaz）
+
+### start-with-copilot-config: `proposer.command` が `["snpa", "propose", "copilot", …]` のままのとき、`--check` を付けない `snpa start` は起動を止めますか。それとも起動は続け、回答案の作成時と `snpa start --check` で失敗を示すだけにしますか。
+
+起動時に止める。

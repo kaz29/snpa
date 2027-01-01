@@ -56,9 +56,12 @@ describe("認証情報の中継", () => {
   async function start(over: Record<string, unknown> = {}, auth = proxyConfig("CLAUDE_CODE_OAUTH_TOKEN", { CLAUDE_CODE_OAUTH_TOKEN: "real" })) {
     const child = spawn(process.execPath, ["--input-type=module", "-e", PROXY_SOURCE], { stdio: ["pipe", "pipe", "inherit"] });
     children.push(child);
-    child.stdin.write(`${JSON.stringify({ ...auth, port: 0, upstream: `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`, ...over })}\n`);
-    const [line] = await once(child.stdout.setEncoding("utf8"), "data");
-    return { child, port: Number(/^ready (\d+)/.exec(line)![1]) };
+    // host を省くと、macOS では、同じ番号の 127.0.0.1 を使うほかのテストのサーバーにつながることがある
+    child.stdin.write(`${JSON.stringify({ ...auth, host: "127.0.0.1", port: 0, upstream: `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`, ...over })}\n`);
+    let output = "";
+    child.stdout.setEncoding("utf8").on("data", (d) => (output += d));
+    while (!/^ready \d+$/m.test(output)) await once(child.stdout, "data");
+    return { child, port: Number(/^ready (\d+)/m.exec(output)![1]) };
   }
   const send = (port: number, method: string, path: string, headers: http.OutgoingHttpHeaders = {}, body = "") =>
     new Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string }>((resolve, reject) => {

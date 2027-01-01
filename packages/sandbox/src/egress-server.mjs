@@ -76,6 +76,8 @@ function serve({ host: listenHost, port, allowHosts, targetPort = 443, testLooku
   server.listen(port, listenHost, () => console.log(`ready ${server.address().port}`));
 }
 
+// 途中で止まったとき、どこまで進んだかを CLI がエラーに書く
+console.log("started");
 let text = "";
 let started = false;
 process.stdin.setEncoding("utf8");
@@ -85,6 +87,7 @@ process.stdin.on("data", (chunk) => {
   const end = text.indexOf("\n");
   if (end < 0) return;
   started = true;
+  console.log("configured");
   serve(JSON.parse(text.slice(0, end)));
 });
 process.stdin.on("end", () => process.exit(0));

@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { dockerOk } from "./docker.js";
+import { docker, dockerOk, seconds } from "./docker.js";
 import { RunFailure } from "./flow.js";
 import { ensureImage } from "./image.js";
 import { HELPER_LIMITS, limitArgs } from "./limits.js";
@@ -8,7 +8,11 @@ import { HELPER_LIMITS, limitArgs } from "./limits.js";
  * 本物の認証情報を渡すので、同じタグで中身が差し替わっても使わないよう、digest で固定する（すべての CPU の種類で共通の値） */
 export const HELPER_IMAGE = "node:22.24.0-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400";
 export const HELPER_PORT = 8080;
-const READY_TIMEOUT_MS = 30_000;
+/**
+ * 起動を待つ時間。まれに、ほかのコンテナは普通に動いているのに、1 つだけが何も出力しないまま止まる。
+ * 待っても動かないので、早めに見切って 1 回だけ作り直す。2 回目は、遅いだけの場合のために長く待つ
+ */
+const READY_TIMEOUTS_MS = [15_000, 30_000];
 
 /** 外に出るためのネットワーク。run ごとに作ると、Docker のアドレスの枠（既定で 30 個ほど）を倍の速さで使い切るので、標準のものを共用する */
 const EXTERNAL = "bridge";
@@ -34,15 +38,34 @@ interface Helper extends HelperOptions {
   source: string;
   /** 標準入力の 1 行目に渡す設定。待ち受ける場所（host と port）は足して渡す */
   config: Record<string, unknown>;
+  /** テスト用。省略時は READY_TIMEOUTS_MS */
+  readyTimeoutsMs?: number[];
 }
+
+/** 上限までに準備ができなかった */
+class NotReady extends RunFailure {}
 
 /**
  * 作業用コンテナと外の間に立つコンテナを起動し、使えるようになるまで待つ。戻り値を呼ぶと止まる（コンテナは run の片付けで消す）。
  * 設定は標準入力で渡す。引数や環境変数に書くと、ps や docker inspect から見える。
  */
 export async function startHelper(opts: Helper): Promise<() => void> {
-  const { what, name, network, signal, onLine, onDown } = opts;
+  const { what, name, signal, onLine, readyTimeoutsMs = READY_TIMEOUTS_MS } = opts;
   await ensureImage(HELPER_IMAGE, { signal, onLine });
+  for (const [i, timeoutMs] of readyTimeoutsMs.entries()) {
+    try {
+      return await startOnce(opts, timeoutMs);
+    } catch (e) {
+      if (!(e instanceof NotReady) || i === readyTimeoutsMs.length - 1) throw e;
+      for (const line of [...e.message.split("\n"), `${what}コンテナを作り直します`]) onLine(line);
+      await dockerOk(`${what}コンテナの削除`, ["rm", "-f", name]);
+    }
+  }
+  throw new Error("readyTimeoutsMs が空です");
+}
+
+async function startOnce(opts: Helper, timeoutMs: number): Promise<() => void> {
+  const { what, name, network, signal, onLine, onDown } = opts;
   signal.throwIfAborted();
   // 途中で docker コマンドだけを止めると、後からコンテナができて残るので、signal は渡さない
   await dockerOk(`${what}コンテナの作成`, [
@@ -63,8 +86,13 @@ export async function startHelper(opts: Helper): Promise<() => void> {
 
   let output = "";
   await new Promise<void>((resolve, reject) => {
-    const failed = (why: string) => reject(new RunFailure("PROXY_FAILED", `${what}コンテナを用意できません: ${why}\n${output.slice(-2_000)}`, true));
-    const timer = setTimeout(() => failed(`${READY_TIMEOUT_MS / 1000} 秒以内に起動しませんでした`), READY_TIMEOUT_MS);
+    const message = (why: string) => `${what}コンテナを用意できません: ${why}\n${output.slice(-2_000)}`.trim();
+    const failed = (why: string) => reject(new RunFailure("PROXY_FAILED", message(why), true));
+    const timer = setTimeout(async () => {
+      const state = await docker(["inspect", "-f", "{{json .State}}", name], { timeoutMs: 5_000 }).then((r) => r.tail, (e: Error) => e.message);
+      reject(new NotReady("PROXY_FAILED", `${message(`${seconds(timeoutMs)} 秒以内に起動しませんでした`)}\nコンテナの状態: ${state}`, true));
+      signal.removeEventListener("abort", onAbort);
+    }, timeoutMs);
     const onAbort = () => reject(signal.reason);
     signal.addEventListener("abort", onAbort, { once: true });
     let ready = false;

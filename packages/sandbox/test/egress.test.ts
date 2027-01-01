@@ -25,11 +25,12 @@ describe("外への出口", () => {
   async function start(testLookup: boolean) {
     const child = spawn(process.execPath, ["--input-type=module", "-e", EGRESS_SOURCE], { stdio: ["pipe", "pipe", "inherit"] });
     children.push(child);
-    child.stdin.write(`${JSON.stringify({ port: 0, allowHosts: ["localhost"], targetPort: targetPort(), testLookup })}\n`);
+    // host を省くと、macOS では、同じ番号の 127.0.0.1 を使うほかのテストのサーバーにつながることがある
+    child.stdin.write(`${JSON.stringify({ host: "127.0.0.1", port: 0, allowHosts: ["localhost"], targetPort: targetPort(), testLookup })}\n`);
     let output = "";
     child.stdout.setEncoding("utf8").on("data", (d) => (output += d));
     while (!/^ready \d+$/m.test(output)) await once(child.stdout, "data");
-    return { child, port: Number(/^ready (\d+)/.exec(output)![1]), output: () => output };
+    return { child, port: Number(/^ready (\d+)/m.exec(output)![1]), output: () => output };
   }
   /** 送ってから相手が閉じるか、until が現れるまで読む */
   async function send(port: number, text: string, until?: string) {

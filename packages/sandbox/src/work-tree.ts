@@ -1,7 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import { lstatSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { TOKEN_IN_COMMIT, type RunRequest } from "@snpa/common";
+import { retrySignaled, TOKEN_IN_COMMIT, type RunRequest } from "@snpa/common";
 import { RunFailure } from "./flow.js";
 
 /* ホスト側で行う git の操作（docs/impl-loop.md「ホスト側のコミット」）。作業ツリーの中身は、コンテナ内の AI が書き換えられる。 */
@@ -15,21 +15,43 @@ export interface Ident {
 }
 
 class GitError extends Error {
-  constructor(message: string, readonly stdout: string) {
+  constructor(message: string, readonly stdout: string, readonly killedBy: NodeJS.Signals | null = null) {
     super(message);
   }
 }
+
+const subcommand = (args: string[]) => args.find((a) => /^[a-z][a-z-]*$/.test(a));
 
 const run = (cwd: string, args: string[], opts: { env?: NodeJS.ProcessEnv; input?: string; signal?: AbortSignal; timeout?: number } = {}) =>
   new Promise<string>((done, reject) => {
     const { env, signal, timeout } = opts;
     const child = execFile("git", args, { cwd, env, signal, timeout, maxBuffer: 256 * 1024 * 1024 }, (e, stdout, stderr) => {
-      if (e) reject(new GitError(`git ${args.find((a) => /^[a-z][a-z-]*$/.test(a))} に失敗しました: ${stderr.trim() || e.message}`, stdout));
+      if (e) reject(new GitError(`git ${subcommand(args)} に失敗しました: ${stderr.trim() || e.message}`, stdout));
       else done(stdout);
     });
     child.stdin!.on("error", () => {}); // 読まずに終わった場合。理由は終了コードで分かる
     child.stdin!.end(opts.input ?? "");
   });
+
+/**
+ * 後始末の git。端末の Ctrl-C や、端末を閉じたときのシグナルで止まらないよう、別のグループで動かし、
+ * 起動の途中に落ちたらやり直す。execFile は detached を渡せないので、spawn を使う
+ */
+const runDetached = async (cwd: string, args: string[], env: NodeJS.ProcessEnv) => {
+  const once = () =>
+    new Promise<{ code: number | null; killedBy: NodeJS.Signals | null; stdout: string; stderr: string }>((done, reject) => {
+      const child = spawn("git", args, { cwd, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.setEncoding("utf8").on("data", (s: string) => void (stdout += s));
+      child.stderr.setEncoding("utf8").on("data", (s: string) => void (stderr += s));
+      child.on("error", reject);
+      child.on("close", (code, killedBy) => done({ code, killedBy, stdout, stderr }));
+    });
+  const { code, killedBy, stdout, stderr } = await retrySignaled(once, (r) => r.killedBy);
+  if (code !== 0) throw new GitError(`git ${subcommand(args)} に失敗しました: ${stderr.trim() || killedBy || `終了コード ${code}`}`, stdout, killedBy);
+  return stdout;
+};
 
 /** 残っていると、別のリポジトリを操作してしまう環境変数 */
 const REPO_ENV = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_NAMESPACE"];
@@ -130,17 +152,20 @@ export class WorkTree {
     return tree;
   }
 
-  /** コミットされていない変更を stash に退避する。退避したら true。秘密情報があれば、退避せずにすべて捨てる。git の中から消せなければ not-erased */
+  /**
+   * コミットされていない変更を stash に退避する。退避したら true。秘密情報があれば、退避せずにすべて捨てる。git の中から消せなければ not-erased。
+   * 後始末なので、端末を閉じても止めない
+   */
   async stashLeftovers(message: string): Promise<boolean | "discarded" | "not-erased"> {
     this.checkNested();
-    if (!(await this.git(["status", "--porcelain", "--untracked-files=normal"]))) return false;
+    if (!(await this.cleanupGit(["status", "--porcelain", "--untracked-files=normal"]))) return false;
     // --include-untracked は、空のディレクトリも消そうとする。コンテナを消した直後のマウント先は消せないことがあり、退避が途中で止まる
-    await this.git(["add", "--all"]);
-    const leaks = await this.stagedLeaks();
+    await this.cleanupGit(["add", "--all"]);
+    const leaks = await this.stagedLeaks(true);
     if (leaks.length > 0) {
       return (await this.discardAll(leaks)) ? "discarded" : "not-erased";
     }
-    await this.git(["stash", "push", "--quiet", "-m", message]);
+    await this.cleanupGit(["stash", "push", "--quiet", "-m", message]);
     return true;
   }
 
@@ -329,40 +354,42 @@ export class WorkTree {
    * コミットの対象にした内容のうち、秘密情報を含むもの。値がそのまま含まれる場合だけを見つける。
    * 作業ツリーのファイルではなく blob を読む。.gitattributes で文字コードが変わると、両者は違う
    */
-  private async stagedLeaks(): Promise<Leak[]> {
+  private async stagedLeaks(cleanup = false): Promise<Leak[]> {
     if (this.secrets.length === 0) return [];
-    const parts = (await this.git(["diff", "--cached", "--raw", "-z", "--no-renames", "--no-abbrev", "HEAD"])).split("\0");
+    const git = cleanup ? this.cleanupGit.bind(this) : this.git.bind(this);
+    const parts = (await git(["diff", "--cached", "--raw", "-z", "--no-renames", "--no-abbrev", "HEAD"])).split("\0");
     const leaks: Leak[] = [];
     for (let i = 0; i + 1 < parts.length; i += 2) {
       const [, mode, , sha, status] = parts[i]!.split(" ");
       const path = parts[i + 1]!;
       if (status === "D") continue;
       leaks.push(...this.textLeaks(path, path));
-      if (mode !== "160000") leaks.push(...(await this.blobLeaks(sha!, path)));
+      if (mode !== "160000") leaks.push(...(await this.blobLeaks(sha!, path, cleanup)));
     }
     return leaks;
   }
 
   /** コアダンプのような大きなファイルもありうるので、少しずつ読む。切れ目にかかる値は、前の末尾をつないで見つける */
-  private blobLeaks(sha: string, path: string): Promise<Leak[]> {
-    return new Promise((done, reject) => {
-      const child = spawn("git", [...SAFE_ARGS, "cat-file", "blob", sha], { cwd: this.workdir, env: this.env, stdio: ["ignore", "pipe", "pipe"] });
-      const overlap = Math.max(...this.secrets.map((s) => Buffer.byteLength(s.token))) - 1;
-      const found = new Set<Secret>();
-      let tail = Buffer.alloc(0);
-      let stderr = "";
-      child.stdout.on("data", (chunk: Buffer) => {
-        const data = Buffer.concat([tail, chunk]);
-        for (const s of this.secrets) if (data.includes(s.token)) found.add(s);
-        tail = data.subarray(Math.max(0, data.length - overlap));
+  private async blobLeaks(sha: string, path: string, cleanup: boolean): Promise<Leak[]> {
+    const overlap = Math.max(...this.secrets.map((s) => Buffer.byteLength(s.token))) - 1;
+    const once = () =>
+      new Promise<{ code: number | null; killedBy: NodeJS.Signals | null; found: Set<Secret>; stderr: string }>((done, reject) => {
+        const child = spawn("git", [...SAFE_ARGS, "cat-file", "blob", sha], { cwd: this.workdir, env: this.env, stdio: ["ignore", "pipe", "pipe"], detached: cleanup });
+        const found = new Set<Secret>();
+        let tail = Buffer.alloc(0);
+        let stderr = "";
+        child.stdout.on("data", (chunk: Buffer) => {
+          const data = Buffer.concat([tail, chunk]);
+          for (const s of this.secrets) if (data.includes(s.token)) found.add(s);
+          tail = data.subarray(Math.max(0, data.length - overlap));
+        });
+        child.stderr.on("data", (chunk: Buffer) => void (stderr += chunk));
+        child.on("error", reject);
+        child.on("close", (code, killedBy) => done({ code, killedBy, found, stderr }));
       });
-      child.stderr.on("data", (chunk: Buffer) => void (stderr += chunk));
-      child.on("error", reject);
-      child.on("close", (code) => {
-        if (code === 0) done([...found].map(({ tokenEnv }) => ({ where: path, tokenEnv, blob: sha })));
-        else reject(new GitError(`git cat-file に失敗しました: ${stderr.trim()}`, ""));
-      });
-    });
+    const { code, found, stderr } = await retrySignaled(once, (r) => (cleanup ? r.killedBy : null));
+    if (code !== 0) throw new GitError(`git cat-file に失敗しました: ${stderr.trim()}`, "");
+    return [...found].map(({ tokenEnv }) => ({ where: path, tokenEnv, blob: sha }));
   }
 
   private textLeaks(where: string, text: string): Leak[] {
@@ -383,13 +410,14 @@ export class WorkTree {
   private async discardAll(leaks: Leak[]): Promise<boolean> {
     // .gitignore への変更を戻すと、無視されていたファイルが現れることがあるので、2 回まで行う
     for (let i = 0; i < 2; i++) {
-      await this.git(["add", "--all"]);
-      await this.git(["reset", "--quiet", "--hard", "HEAD"]);
-      if (!(await this.git(["status", "--porcelain", "--untracked-files=normal"]))) break;
+      await this.cleanupGit(["add", "--all"]);
+      await this.cleanupGit(["reset", "--quiet", "--hard", "HEAD"]);
+      if (!(await this.cleanupGit(["status", "--porcelain", "--untracked-files=normal"]))) break;
     }
-    await this.git(["prune", "--expire=now"]).catch(() => {});
+    await this.cleanupGit(["prune", "--expire=now"]).catch(() => {});
     // prune は、消せないファイルがあっても成功で終わることがある
-    for (const { blob } of leaks) if (blob && (await this.git(["cat-file", "-e", blob]).then(() => true, () => false))) return false;
+    // 確かめる git がシグナルで落ち続けたら、消せたことにしない
+    for (const { blob } of leaks) if (blob && (await this.cleanupGit(["cat-file", "-e", blob]).then(() => true, (e: GitError) => e.killedBy !== null))) return false;
     return true;
   }
 
@@ -400,6 +428,10 @@ export class WorkTree {
 
   private git(args: string[], input?: string): Promise<string> {
     return run(this.workdir, ["--literal-pathspecs", ...SAFE_ARGS, ...args], { env: this.env, input });
+  }
+
+  private cleanupGit(args: string[]): Promise<string> {
+    return runDetached(this.workdir, ["--literal-pathspecs", ...SAFE_ARGS, ...args], this.env);
   }
 
   /** 指示書のパスを workdir からの相対にする。外なら null（readSpec が断る） */

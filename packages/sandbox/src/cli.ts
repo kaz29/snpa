@@ -115,26 +115,34 @@ export async function main(argv: string[], opts: Partial<RunOptions> = {}): Prom
 
 type RunOverrides = Partial<RunOptions> & { redact: Redact };
 
-/** 終了の合図を受け取れるようにして実行する。2 回目以降は何も起きない。後始末の途中で落とさないため、終わるまで外さない。 */
+/** 実行中の run。終わったものは外す */
+const running = new Set<AbortController>();
+/** 2 回目以降は何も起きない */
+const stop = () => running.forEach((ac) => ac.abort());
+let hungUp = false;
+/** 端末を閉じた。後始末の間の出力は書けないので、そのエラーで落ちないようにする（console が受け止めるのは、最初の 1 回だけ） */
+const hangup = () => {
+  if (!hungUp) for (const stream of [process.stdout, process.stderr]) stream.on("error", () => {});
+  hungUp = true;
+  stop();
+};
+
+/**
+ * 終了の合図を受け取れるようにして実行する。後始末の途中や、終わってからプロセスが終わるまでの間に落ちないよう、
+ * 受け取りは一度始めたらやめない。
+ */
 async function withSignals(body: (signal: AbortSignal) => Promise<number>): Promise<number> {
-  const ac = new AbortController();
-  const stop = () => ac.abort();
-  process.on("SIGTERM", stop);
-  process.on("SIGINT", stop);
   // 端末を閉じた後に初めて触ると、Node が端末を開こうとして固まるので、先に開いておく
-  const outputs = [process.stdout, process.stderr];
-  /** 端末を閉じた。後始末の間の出力は書けないので、そのエラーで落ちないようにする（console が受け止めるのは、最初の 1 回だけ） */
-  const hangup = () => {
-    for (const stream of outputs) stream.on("error", () => {});
-    stop();
-  };
-  process.on("SIGHUP", hangup);
+  void [process.stdout, process.stderr];
+  for (const [sig, listener] of [["SIGTERM", stop], ["SIGINT", stop], ["SIGHUP", hangup]] as const) {
+    if (!process.listeners(sig).includes(listener)) process.on(sig, listener);
+  }
+  const ac = new AbortController();
+  running.add(ac);
   try {
     return await body(ac.signal);
   } finally {
-    process.off("SIGTERM", stop);
-    process.off("SIGINT", stop);
-    process.off("SIGHUP", hangup);
+    running.delete(ac);
   }
 }
 

@@ -49,6 +49,8 @@ async function runGit(args: string[], opts: { cwd?: string; timeoutMs: number; r
     tooLarge: () => new Error(`${name} の出力が大きすぎます`),
     // git には、作りかけのものを消す機会を与える
     exitSignal: "SIGTERM",
+    // 起動の途中で落ちた git は何もしていない。動き出した後に落ちても、git はロックを消して終わる
+    retrySignaled: true,
   });
   if (code === 0) return opts.raw ? stdout : stdout.trim();
   throw new Error(`${name} に失敗しました（${signal ?? `終了コード ${code}`}）: ${stderr.trim()}`);

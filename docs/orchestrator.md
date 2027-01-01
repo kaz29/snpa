@@ -482,6 +482,8 @@ sequenceDiagram
 ## git の時間の上限
 オーケストレーターが動かす git（clone / fetch / push など）は、1 回 10 分で打ち切る（`GIT_TIMEOUT_MS`）。停止の前の push だけは 1 分。パスワードなどの入力も求めず、聞かれたらその場で失敗させる。`tick` は run を順に処理するので、1 つの git が止まると、ほかの run の終了の処理・再試行・回答の反映・着手もすべて止まる。
 
+git と `clean` は、起動の途中（別のプロセスグループに分かれる前）に SIGHUP / SIGINT / SIGTERM で落ちたら、やり直す。時間切れや中断で自分が止めたものと、proposer はやり直さない（[D270](decisions/D270-retry-signaled-commands.md)）。
+
 ```mermaid
 sequenceDiagram
   participant O as オーケストレーター

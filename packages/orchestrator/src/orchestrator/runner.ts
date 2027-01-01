@@ -112,6 +112,8 @@ export class ProcessRunner implements SandboxRunner {
       timeoutMs: CLEAN_TIMEOUT_MS,
       timeoutError: () => new Error(`clean が ${CLEAN_TIMEOUT_MS / 1000} 秒以内に終わりませんでした`),
       maxOutput: 1024 * 1024,
+      // 消すものが無ければ何もしないので、何度動かしてもよい
+      retrySignaled: true,
     });
     if (code !== 0) throw new Error(`Command failed: ${[cmd, ...args].join(" ")}（${signal ?? `終了コード ${code}`}）\n${stderr}`);
   }

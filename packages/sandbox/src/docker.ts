@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { retrySignaled } from "@snpa/common";
 import { RunFailure } from "./flow.js";
 import { createRedactor, fragmentLength } from "./redact.js";
 
@@ -35,7 +36,16 @@ const DEFAULT_TAIL_LINES = 20;
 export const MAX_LINE = 8_192;
 
 /** docker を実行する。0 以外で終わっても例外にしない。 */
-export function docker(args: string[], opts: DockerOptions = {}): Promise<DockerResult> {
+export async function docker(args: string[], opts: DockerOptions = {}): Promise<DockerResult> {
+  // signal を渡さないものは止めてはいけないので、起動の途中に端末のシグナルで落ちたらやり直す
+  const { result } = await retrySignaled(
+    () => dockerOnce(args, opts),
+    ({ result, killedBy }) => (opts.signal || result.timedOut ? null : killedBy),
+  );
+  return result;
+}
+
+function dockerOnce(args: string[], opts: DockerOptions): Promise<{ result: DockerResult; killedBy: NodeJS.Signals | null }> {
   opts.signal?.throwIfAborted();
   return new Promise((resolve, reject) => {
     // 端末のシグナルはグループ全体に届くので、止めてはいけないものは別のグループで動かす
@@ -69,10 +79,10 @@ export function docker(args: string[], opts: DockerOptions = {}): Promise<Docker
       if (opts.signal?.aborted) reject(e);
       else reject(new RunFailure("DOCKER_UNAVAILABLE", `docker を起動できません: ${e.message}`, true));
     });
-    child.on("close", (code) => {
+    child.on("close", (code, killedBy) => {
       clearTimeout(timer);
       for (const o of outs) o.end();
-      resolve({ code: code ?? 1, timedOut, stdout: stdout.trim(), tail: tail.join("\n") });
+      resolve({ result: { code: code ?? 1, timedOut, stdout: stdout.trim(), tail: tail.join("\n") }, killedBy });
     });
   });
 }

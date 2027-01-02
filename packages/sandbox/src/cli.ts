@@ -2,7 +2,7 @@ import { appendFileSync, existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { EXIT_CODES, RunRequest, shellQuote, useColor } from "@snpa/common";
+import { DOCTOR_WARN, EXIT_CODES, RunRequest, shellQuote, useColor } from "@snpa/common";
 import { cleanRun, RunActiveError } from "./clean.js";
 import { containerFlow } from "./container-flow.js";
 import { diagnose, type Check } from "./doctor.js";
@@ -219,7 +219,7 @@ async function runSpec(o: SpecRunOptions, opts: RunOverrides, print: (m: string)
   return code;
 }
 
-const MARK = { ok: "OK  ", warn: "注意", ng: "NG  " } as const;
+const MARK = { ok: "OK  ", warn: DOCTOR_WARN.ja, ng: "NG  " } as const;
 
 function doctorCommand(checks: Check[], print: (m: string) => void): number {
   for (const c of checks) print(`${MARK[c.level]} ${c.name}: ${c.detail.replaceAll("\n", "\n     ")}`);

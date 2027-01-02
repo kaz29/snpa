@@ -1,6 +1,11 @@
 import { plainText, type Blocker } from "@snpa/common";
 
-const addendumHead = (issueNumber: number) => `\n\n## 確定事項（Issue #${issueNumber} / 承認: `;
+/** 「確定事項」節の見出しの書き出し。追記は ja。引き継ぐときは、どちらの言語も認識する */
+export const addendumHeads = (issueNumber: number) => ({
+  // i18n-ignore: 残した指示書を、どちらの言語でも探すための値
+  ja: `\n\n## 確定事項（Issue #${issueNumber} / 承認: `,
+  en: `\n\n## Decisions (Issue #${issueNumber} / Approved by: `,
+});
 
 /** 仕様ドキュメントに追記する「確定事項」節 */
 export function renderSpecAddendum(input: {
@@ -8,7 +13,7 @@ export function renderSpecAddendum(input: {
   approvedBy: string;
   items: { blocker: Blocker; answer: string }[];
 }): string {
-  const head = `${addendumHead(input.issueNumber)}${input.approvedBy}）\n`;
+  const head = `${addendumHeads(input.issueNumber).ja}${input.approvedBy}）\n`;
   const body = input.items
     .map(({ blocker, answer }) => `\n### ${blocker.id}: ${plainText(blocker.question).split("\n")[0]}\n\n${answer}\n`)
     .join("");
@@ -27,7 +32,7 @@ export function mergeIssueSpec(o: { file: string | null; previous?: string; next
   const answers = (body: string | undefined) => {
     if (body === undefined || !file.startsWith(body)) return null;
     const rest = file.slice(body.length);
-    return !rest || rest.startsWith(addendumHead(o.issueNumber)) ? rest : null;
+    return !rest || Object.values(addendumHeads(o.issueNumber)).some((head) => rest.startsWith(head)) ? rest : null;
   };
   if (answers(next) !== null) return file; // コミットした後、記録する前に落ちた
   const kept = answers(previous);

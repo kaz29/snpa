@@ -8,7 +8,7 @@ import { readStatus, RunRequest } from "@snpa/common";
 import { containerFlow } from "../src/container-flow.js";
 import { saveApproval, type Finding } from "../src/findings.js";
 import type { RunFailure } from "../src/flow.js";
-import { earlyPullRequestText, ensurePullRequest, pullRequestText, selectGitHub, type PullRequestInput } from "../src/pull-request.js";
+import { earlyPullRequestText, ensurePullRequest, PENDING_LINES, pullRequestText, selectGitHub, type PullRequestInput } from "../src/pull-request.js";
 import { executeRun } from "../src/run.js";
 import { startFakeGitHub, type FakeGitHub } from "./fake-github.js";
 import { active, readMarkdown, visible } from "./markdown-view.js";
@@ -71,6 +71,28 @@ describe("ensurePullRequest", () => {
     const warnings: string[] = [];
     await ensure("d", warnings, final);
     assert.deepEqual([pull.body, warnings.length], [early.body, 1], "直らない失敗なら、警告して続ける");
+  });
+
+  it("仮の行は、日本語と英語のどちらで書いたものも、レビューの結果に置き換える", async () => {
+    const { ja, en } = PENDING_LINES;
+    assert.match(ja, /^実装中です。[^\n]*<!-- snpa:pending -->$/);
+    assert.match(en, /^[\x20-\x7e]+<!-- snpa:pending -->$/, "英語の行は、ASCII の 1 行");
+    const final = pullRequestText({ id: "1", title: "題名" }, { loop: 1, summary: "よい", findings: [] });
+    for (const [repo, line] of [["lang-ja", ja], ["lang-en", en]] as const) {
+      await ensure(repo, [], { body: `Closes #1\r\n\r\n${line}\r\n人のメモ` });
+      await ensure(repo, [], final);
+      assert.equal(github.pulls(repo)[0]!.body, `Closes #1\r\n\r\n${final.details}\r\n人のメモ`, repo);
+    }
+  });
+
+  it("人が直した仮の行は、どちらの言語でも変えない", async () => {
+    const final = pullRequestText({ id: "1", title: "題名" }, { loop: 1, summary: "よい", findings: [] });
+    for (const [repo, line] of [["edited-ja", PENDING_LINES.ja], ["edited-en", PENDING_LINES.en]] as const) {
+      const body = `Closes #1\n\n${line.replace("<!--", "（人の追記） <!--")}\n`;
+      await ensure(repo, [], { body });
+      await ensure(repo, [], final);
+      assert.equal(github.pulls(repo)[0]!.body, body, repo);
+    }
   });
 
   it("承認の前は、Draft に対応していなければ PR を作らない", async () => {

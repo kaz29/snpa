@@ -1,3 +1,4 @@
+import { t } from "@snpa/common";
 import { readFileSync } from "node:fs";
 import { YAMLParseError, parse } from "yaml";
 
@@ -15,7 +16,7 @@ export function readYaml(path: string): unknown {
 }
 
 function yamlMessage(e: unknown): string {
-  if (!(e instanceof YAMLParseError)) return "YAML として読めません。エイリアス（* で始まる値）を使っているなら、参照先があるかを確かめてください";
+  if (!(e instanceof YAMLParseError)) return t("YAML として読めません。エイリアス（* で始まる値）を使っているなら、参照先があるかを確かめてください", "Cannot read it as YAML. If you use aliases (values starting with *), check that their targets exist");
   const at = e.linePos?.[0];
-  return `YAML の文法の誤りです${at ? `。${at.line} 行目の ${at.col} 文字目の近くを確かめてください` : ""}（${e.code}）`;
+  return t(`YAML の文法の誤りです${at ? `。${at.line} 行目の ${at.col} 文字目の近くを確かめてください` : ""}（${e.code}）`, `YAML syntax error${at ? `. Check near line ${at.line}, column ${at.col}` : ""} (${e.code})`);
 }

@@ -4,9 +4,9 @@
  */
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { IsoDateTime } from "@snpa/common";
+import { IsoDateTime, t } from "@snpa/common";
 import type { Config } from "./config.js";
-import type { Logger, Tracker } from "./ports.js";
+import { logSentence, type Logger, type Tracker } from "./ports.js";
 import { runGroup } from "./process-group.js";
 import { relabeledSince } from "./relabel.js";
 import type { RunStateFile } from "./state.js";
@@ -82,19 +82,19 @@ export class ReviewHooks {
     const p = this.pending.get(runId);
     if (!p) return;
     this.pending.delete(runId);
-    this.d.log("warn", "Draft を外せないまま保持期間を過ぎて run を消したので、review hook を呼ぶのをやめました", { runId, deliveryId: p.id });
+    logSentence(this.d.log, "warn", t("Draft を外せないまま保持期間を過ぎて run を消したので、review hook を呼ぶのをやめました", "Stopped calling the review hook because the run was deleted after the retention period without being taken out of draft"), { runId, deliveryId: p.id });
   }
 
   /**
    * 前の完了の分を取りやめる。実行中のコマンドは止めないが、失敗してもやり直さない。
    * state を渡せばその記録から消し（保存は呼び出し側）、省略すれば state.json を書き換える。
    */
-  cancel(runId: string, state?: RunStateFile, reason = "次の処理に移るので"): void {
+  cancel(runId: string, state?: RunStateFile, reason = t("次の処理に移るので", "because the run is moving on to the next step")): void {
     const p = this.pending.get(runId);
     if (p) {
       this.pending.delete(runId);
-      const note = this.running.has(p.id) ? "実行中のコマンドは止めませんが、失敗してもやり直しません" : "以後は呼びません";
-      this.d.log("info", `${reason}、前の完了の review hook を取りやめました。${note}`, { runId, deliveryId: p.id });
+      const note = this.running.has(p.id) ? t("実行中のコマンドは止めませんが、失敗してもやり直しません", "The running command is not stopped, but it is not retried if it fails") : t("以後は呼びません", "It is not called anymore");
+      logSentence(this.d.log, "info", t(`${reason}、前の完了の review hook を取りやめました。${note}`, `Cancelled the review hook of the previous completion ${reason}. ${note}`), { runId, deliveryId: p.id });
     }
     if (state) state.reviewHook = undefined;
     else if (p) this.d.updateState(runId, (s) => this.removeRecord(s, p.id));
@@ -106,7 +106,7 @@ export class ReviewHooks {
     for (const [runId, p] of [...this.pending]) {
       if (this.d.halted()) return;
       if (!this.d.config.hooks?.review) {
-        this.cancel(runId, undefined, "設定に hooks.review が無いので");
+        this.cancel(runId, undefined, t("設定に hooks.review が無いので", "because the config has no hooks.review"));
         continue;
       }
       if (this.running.has(p.id) || this.d.waiting(runId)) continue;
@@ -114,7 +114,7 @@ export class ReviewHooks {
       const { ready } = this.d.config.labels;
       try {
         if (await relabeledSince(this.d.tracker, ready, p.issueId, p.since)) {
-          this.cancel(runId, undefined, `${ready} が付け直されたので`);
+          this.cancel(runId, undefined, t(`${ready} が付け直されたので`, `because ${ready} was added again`));
           continue;
         }
       } catch (e) {
@@ -129,7 +129,7 @@ export class ReviewHooks {
 
   /** 実行中のコマンドを、起動した子プロセスごと止める。止めた分は記録に残るので、次の起動でやり直す */
   async shutdown(): Promise<void> {
-    this.abort.abort(new Error("終了するので、hook を止めました"));
+    this.abort.abort(new Error(t("終了するので、hook を止めました", "Exiting, so the hook was stopped")));
     await Promise.all(this.running.values());
     this.settle();
   }
@@ -150,7 +150,7 @@ export class ReviewHooks {
     };
     const [file, ...args] = command;
     this.d.acted();
-    this.d.log("info", "review hook を呼びます", { runId, deliveryId: p.id });
+    logSentence(this.d.log, "info", t("review hook を呼びます", "Calling the review hook"), { runId, deliveryId: p.id });
     // 出力には認証情報が混ざることがあるので、読まずに捨てる。起動の失敗の文も、ログに載せない
     const done = runGroup(file!, args, {
       env: this.d.env,
@@ -180,30 +180,30 @@ export class ReviewHooks {
       const succeeded = outcome.kind === "exit" && outcome.code === 0;
       // 端末の表示は文だけを出すので、終了コードは文にも入れる
       const how = {
-        exit: `失敗しました（終了コード ${outcome.kind === "exit" ? (outcome.code ?? "なし") : ""}）`,
-        timeout: "時間切れになりました",
-        unstartable: "起動できませんでした",
+        exit: t(`失敗しました（終了コード ${outcome.kind === "exit" ? (outcome.code ?? "なし") : ""}）`, `failed (exit code ${outcome.kind === "exit" ? (outcome.code ?? "none") : ""})`),
+        timeout: t("時間切れになりました", "timed out"),
+        unstartable: t("起動できませんでした", "could not be started"),
       }[outcome.kind];
       const p = this.pending.get(runId);
       // 取りやめた分か、次の完了の分に置き換わった。結果は記録しない
       if (p?.id !== id) {
-        this.d.log("info", `取りやめた review hook のコマンドが${succeeded ? "成功しました" : how}`, meta);
+        logSentence(this.d.log, "info", t(`取りやめた review hook のコマンドが${succeeded ? "成功しました" : how}`, `The cancelled review hook command ${succeeded ? "succeeded" : how}`), meta);
         continue;
       }
       if (succeeded) {
-        this.d.log("info", "review hook が成功しました", meta);
+        logSentence(this.d.log, "info", t("review hook が成功しました", "The review hook succeeded"), meta);
         this.remove(runId, id);
         continue;
       }
       const failures = p.failures + 1;
       const { maxRetries, retryBackoffMs } = this.d.config;
       if (failures > maxRetries) {
-        this.d.log("error", `review hook が${how}。やり直しの上限に達したので、以後は呼びません`, meta);
+        logSentence(this.d.log, "error", t(`review hook が${how}。やり直しの上限に達したので、以後は呼びません`, `The review hook ${how}. The retry limit was reached, so it is not called anymore`), meta);
         this.remove(runId, id);
         continue;
       }
       const retryAt = new Date(at.getTime() + retryBackoffMs * 2 ** (failures - 1)).toISOString();
-      this.d.log("warn", `review hook が${how}。やり直します`, meta);
+      logSentence(this.d.log, "warn", t(`review hook が${how}。やり直します`, `The review hook ${how}. Will retry`), meta);
       this.pending.set(runId, { ...p, failures, retryAt });
       this.d.updateState(runId, (s) => {
         if (s.reviewHook?.id === id) Object.assign(s.reviewHook, { failures, retryAt });

@@ -4,7 +4,7 @@
  * 表示する文はすべて plainText を通してから、決まった色だけを付ける。
  * 0〜4 桁目から始まる行は CLI の見出し、項目名、コマンドだけにして、AI の文はそれより深く置く。
  */
-import { plainText, shellQuote, type ReplyAction, type Stop, type StopDraft } from "@snpa/common";
+import { plainText, shellQuote, type ReplyAction, type Stop, type StopDraft, t } from "@snpa/common";
 
 const BOLD = [1, 22] as const;
 const RED = [31, 39] as const;
@@ -134,7 +134,7 @@ function addBlocker(page: Page, b: Stop["blockers"][number], proposal: StopDraft
   page.add(b.question, { indent: BODY, color: BOLD });
   if (b.options.length) {
     page.blank();
-    page.add("選択肢", { indent: 2 });
+    page.add(t("選択肢", "Options"), { indent: 2 });
     b.options.forEach((o, i) => {
       const number = `${i + 1}. `;
       const column = 4 + number.length;
@@ -144,13 +144,13 @@ function addBlocker(page: Page, b: Stop["blockers"][number], proposal: StopDraft
   }
   if (proposal && (filled(proposal.answer) || filled(proposal.rationale))) {
     page.blank();
-    page.add("💡 AI の回答案（推測を含みます）", { indent: 2, color: GREEN });
+    page.add(t("💡 AI の回答案（推測を含みます）", "💡 AI draft answer (includes guesses)"), { indent: 2, color: GREEN });
     page.add(proposal.answer, { indent: BODY });
-    if (filled(proposal.rationale)) page.add(proposal.rationale, { indent: 4, label: "理由: ", color: GRAY });
+    if (filled(proposal.rationale)) page.add(proposal.rationale, { indent: 4, label: t("理由: ", "Rationale: "), color: GRAY });
   }
   if (filled(b.impact) || filled(b.evidence)) page.blank();
-  if (filled(b.impact)) page.add(b.impact, { indent: 2, label: "影響: ", color: GRAY });
-  if (filled(b.evidence)) page.add(b.evidence, { indent: 2, label: "根拠: ", color: GRAY });
+  if (filled(b.impact)) page.add(b.impact, { indent: 2, label: t("影響: ", "Impact: "), color: GRAY });
+  if (filled(b.evidence)) page.add(b.evidence, { indent: 2, label: t("根拠: ", "Evidence: "), color: GRAY });
 }
 
 /** 「答えるには」。そのまま実行できるものだけを出す */
@@ -167,27 +167,27 @@ function addCommands(page: Page, { runsRoot, runId, stop: read, draft }: StopVie
     page.command(`snpa reply ${root} ${runId} ${args}`);
   };
   // 単一引用符: 回答の ` や $ をシェルに展開させない。`=` でつなぐ: `-` で始まる ID をオプションと読ませない
-  const answers = (ids: string[]) => ids.map((id) => ` --answer='${id}=<回答>'`).join("");
+  const answers = (ids: string[]) => ids.map((id) => t(` --answer='${id}=<回答>'`, ` --answer='${id}=<answer>'`)).join("");
 
   page.blank();
-  page.add("答えるには", { indent: 0 });
+  page.add(t("答えるには", "To reply"), { indent: 0 });
   if (can("resume")) {
     const ids = [...new Set(stop.blockers.map((b) => b.id))];
     // 停止に無い ID の回答案があると、--use-draft は却下される
     const proposals = new Map((draft?.proposals.every((p) => ids.includes(p.blockerId)) ? draft.proposals : []).map((p) => [p.blockerId, p.answer]));
     const missing = ids.filter((id) => !filled(proposals.get(id)));
     if (!ids.length) {
-      guide("再開する", "resume");
+      guide(t("再開する", "Resume"), "resume");
     } else if (!missing.length) {
-      guide("回答案のまま再開する", "resume --use-draft");
-      guide("一部だけ自分で答える", `resume --use-draft${answers(ids.slice(0, 1))}`);
+      guide(t("回答案のまま再開する", "Resume with the draft answers"), "resume --use-draft");
+      guide(t("一部だけ自分で答える", "Answer some yourself"), `resume --use-draft${answers(ids.slice(0, 1))}`);
     } else if (missing.length < ids.length) {
-      guide("回答案の無い質問に答えて再開する", `resume --use-draft${answers(missing)}`);
+      guide(t("回答案の無い質問に答えて再開する", "Answer the questions without a draft and resume"), `resume --use-draft${answers(missing)}`);
     } else {
-      guide("自分で答えて再開する", `resume${answers(ids)}`);
+      guide(t("自分で答えて再開する", "Answer yourself and resume"), `resume${answers(ids)}`);
     }
   }
-  if (can("abort")) guide("中止する", "abort");
+  if (can("abort")) guide(t("中止する", "Abort"), "abort");
 }
 
 /** 一覧の全体 */
@@ -195,20 +195,20 @@ export function formatStops(views: StopView[], options: ViewOptions): string {
   const page = createPage(options);
   for (const view of views) {
     const { project, runId, stopId, stop: read, draft, latest } = view;
-    const count = read.ok ? `（質問 ${read.value.blockers.length} 件）` : "";
-    page.add(`🙋 ${project === undefined ? "" : `${project}/`}${runId}  停止 ${stopId}${count}`, { indent: 0, color: BOLD });
+    const count = read.ok ? t(`（質問 ${read.value.blockers.length} 件）`, ` (questions: ${read.value.blockers.length})`) : "";
+    page.add(t(`🙋 ${project === undefined ? "" : `${project}/`}${runId}  停止 ${stopId}${count}`, `🙋 ${project === undefined ? "" : `${project}/`}${runId}  stop ${stopId}${count}`), { indent: 0, color: BOLD });
     if (!read.ok) {
-      page.add(read.error, { indent: 2, label: "停止の記録を読めません: ", color: RED });
+      page.add(read.error, { indent: 2, label: t("停止の記録を読めません: ", "Cannot read the stop record: "), color: RED });
       page.blank();
       continue;
     }
     const stop = read.value;
-    page.add(`種類: ${stop.kind}`, { indent: 3 });
+    page.add(t(`種類: ${stop.kind}`, `Kind: ${stop.kind}`), { indent: 3 });
     page.add(stop.message, { indent: BODY });
 
     const proposals = new Map((draft?.proposals ?? []).map((p) => [p.blockerId, p]));
     stop.blockers.forEach((b, i) => {
-      const title = `━━ 質問 ${i + 1}/${stop.blockers.length}  ${b.id} `;
+      const title = t(`━━ 質問 ${i + 1}/${stop.blockers.length}  ${b.id} `, `━━ Question ${i + 1}/${stop.blockers.length}  ${b.id} `);
       const fill = Math.min(options.columns ?? RULE_WIDTH, RULE_WIDTH) - width(title);
       page.blank();
       page.add(`${title}${"━".repeat(Math.max(fill, 2))}`, { indent: 0, color: YELLOW });
@@ -218,7 +218,7 @@ export function formatStops(views: StopView[], options: ViewOptions): string {
 
     if (latest) {
       page.blank();
-      page.add(latest.state, { indent: 2, label: `回答 ${latest.replyId}: `, color: latest.rejected ? RED : undefined });
+      page.add(latest.state, { indent: 2, label: t(`回答 ${latest.replyId}: `, `Reply ${latest.replyId}: `), color: latest.rejected ? RED : undefined });
     }
     addCommands(page, view);
     page.blank();

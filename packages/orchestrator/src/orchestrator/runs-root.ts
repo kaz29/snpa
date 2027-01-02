@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { plainText } from "@snpa/common";
+import { plainText, t } from "@snpa/common";
 import { z } from "zod";
 import type { Config } from "./config.js";
 import { listRunIds, outDir } from "./state.js";
@@ -15,7 +15,7 @@ import { listRunIds, outDir } from "./state.js";
 /** 別の `snpa start` や別のリポジトリが使っていて、起動できない。message は利用者にそのまま見せる */
 export class RunsRootError extends Error {}
 
-const FIX = "設定ごとに runsRoot を分けてください";
+const FIX = t("設定ごとに runsRoot を分けてください", "use a separate runsRoot for each config");
 
 /** 読めるまで中身がそろわないことが無く、電源断の後に空のファイルが残らないように書く */
 function writeAtomic(runsRoot: string, name: string, value: unknown): void {
@@ -115,7 +115,7 @@ function runningPids(runsRoot: string, { own, removeStale = false }: { own?: str
     // 丸ごと書いてから名前を付けるので、強制終了では壊れない。持ち主が動いているかもしれないので、消さずに人に任せる
     if (!lock.success) {
       throw new Error(
-        `占有の記録が壊れているか、知らない形です: ${path}\n同じ runsRoot を使う snpa start が動いていないことを確かめてから、このファイルを消してください`,
+        t(`占有の記録が壊れているか、知らない形です: ${path}\n同じ runsRoot を使う snpa start が動いていないことを確かめてから、このファイルを消してください`, `The lock record is broken or in an unknown format: ${path}\nMake sure no snpa start using the same runsRoot is running, then delete this file`),
       );
     }
     if (identityOf(lock.data.pid) === lock.data.process) pids.push(lock.data.pid);
@@ -125,9 +125,9 @@ function runningPids(runsRoot: string, { own, removeStale = false }: { own?: str
 }
 
 const runningMessage = (runsRoot: string, pids: number[]) =>
-  `同じ runsRoot を使う snpa start が動いています（PID ${pids.join(", ")}）: ${runsRoot}`;
+  t(`同じ runsRoot を使う snpa start が動いています（PID ${pids.join(", ")}）: ${runsRoot}`, `A snpa start using the same runsRoot is running (PID ${pids.join(", ")}): ${runsRoot}`);
 const unverifiable = (runsRoot: string, e: unknown) =>
-  `同じ runsRoot を使う snpa start が動いているかを確かめられません: ${runsRoot}: ${(e as Error).message}`;
+  t(`同じ runsRoot を使う snpa start が動いているかを確かめられません: ${runsRoot}: ${(e as Error).message}`, `Cannot tell whether a snpa start using the same runsRoot is running: ${runsRoot}: ${(e as Error).message}`);
 
 /**
  * runsRoot を占有し、手放す関数を返す。占有できなければ RunsRootError。
@@ -137,8 +137,8 @@ export function lockRunsRoot(runsRoot: string): () => void {
   const own = `.snpa-start-${randomUUID()}.json`;
   const release = () => rmSync(join(runsRoot, own), { force: true });
   const cannotWrite = (e: unknown) =>
-    new RunsRootError(`runsRoot に書き込めません。場所と権限を確かめてください: ${runsRoot}: ${(e as Error).message}`);
-  const cannotVerify = (e: unknown) => new RunsRootError(`${unverifiable(runsRoot, e)}\n確かめられないので、起動しません`);
+    new RunsRootError(t(`runsRoot に書き込めません。場所と権限を確かめてください: ${runsRoot}: ${(e as Error).message}`, `Cannot write to runsRoot. Check the location and its permissions: ${runsRoot}: ${(e as Error).message}`));
+  const cannotVerify = (e: unknown) => new RunsRootError(t(`${unverifiable(runsRoot, e)}\n確かめられないので、起動しません`, `${unverifiable(runsRoot, e)}\nNot starting, because this cannot be confirmed`));
 
   try {
     mkdirSync(runsRoot, { recursive: true });
@@ -148,7 +148,7 @@ export function lockRunsRoot(runsRoot: string): () => void {
   let identity: string;
   try {
     const found = identityOf(process.pid);
-    if (found === null) throw new Error("自分のプロセスの情報を読めません");
+    if (found === null) throw new Error(t("自分のプロセスの情報を読めません", "Cannot read information about its own process"));
     identity = found;
   } catch (e) {
     throw cannotVerify(e);
@@ -167,7 +167,7 @@ export function lockRunsRoot(runsRoot: string): () => void {
   }
   if (others.length) {
     release();
-    throw new RunsRootError(`${runningMessage(runsRoot, others)}\nその snpa start を止めるか、${FIX}`);
+    throw new RunsRootError(t(`${runningMessage(runsRoot, others)}\nその snpa start を止めるか、${FIX}`, `${runningMessage(runsRoot, others)}\nStop that snpa start, or ${FIX}`));
   }
   return release;
 }
@@ -177,7 +177,7 @@ export function runningNote(runsRoot: string): string | null {
   try {
     const pids = runningPids(runsRoot);
     return pids.length
-      ? `${runningMessage(runsRoot, pids)}\nこの設定で動いているものでなければ、${FIX}`
+      ? t(`${runningMessage(runsRoot, pids)}\nこの設定で動いているものでなければ、${FIX}`, `${runningMessage(runsRoot, pids)}\nIf it is not the one running with this config, ${FIX}`)
       : null;
   } catch (e) {
     return unverifiable(runsRoot, e);
@@ -207,7 +207,7 @@ const sameRepo = (a: Repo, b: Repo) =>
   a.owner.toLowerCase() === b.owner.toLowerCase() &&
   a.name.toLowerCase() === b.name.toLowerCase() &&
   (a.apiBase === undefined || b.apiBase === undefined || normalizeBase(a.apiBase) === normalizeBase(b.apiBase));
-const label = ({ owner, name, apiBase }: Repo) => plainText(`${owner}/${name}${apiBase === undefined ? "" : `（apiBase: ${apiBase}）`}`);
+const label = ({ owner, name, apiBase }: Repo) => plainText(`${owner}/${name}${apiBase === undefined ? "" : t(`（apiBase: ${apiBase}）`, ` (apiBase: ${apiBase})`)}`);
 
 const ownerRecord = ({ apiBase, owner, name }: Config["repo"]) => JSON.stringify({ apiBase, owner, name });
 
@@ -215,7 +215,7 @@ const ownerRecord = ({ apiBase, owner, name }: Config["repo"]) => JSON.stringify
 function readOwner(path: string): Repo | null {
   const broken = (why: string) =>
     new RunsRootError(
-      `runsRoot の持ち主の記録を読めません: ${path}: ${why}\n{"apiBase": "...", "owner": "...", "name": "..."} の形に直してください`,
+      t(`runsRoot の持ち主の記録を読めません: ${path}: ${why}\n{"apiBase": "...", "owner": "...", "name": "..."} の形に直してください`, `Cannot read the owner record of runsRoot: ${path}: ${why}\nFix it to the form {"apiBase": "...", "owner": "...", "name": "..."}`),
     );
   let text: string | null;
   try {
@@ -225,7 +225,7 @@ function readOwner(path: string): Repo | null {
   }
   if (text === null) return null;
   const r = Owner.safeParse(parseJson(text));
-  if (!r.success) throw broken("JSON として壊れているか、項目が足りません");
+  if (!r.success) throw broken(t("JSON として壊れているか、項目が足りません", "broken as JSON, or fields are missing"));
   return r.data;
 }
 
@@ -254,9 +254,9 @@ export function checkOwner({ runsRoot, repo }: Config): boolean {
     if (sameRepo(owner, repo)) return true;
     throw new RunsRootError(
       [
-        `runsRoot は別のリポジトリ ${label(owner)} の記録に使われています: ${runsRoot}`,
-        `今の設定は ${label(repo)} です。${FIX}`,
-        `リポジトリの名前変更や移管なら、snpa start を止めた状態で、持ち主の記録 ${path} の apiBase / owner / name を今の値に書き換えてください`,
+        t(`runsRoot は別のリポジトリ ${label(owner)} の記録に使われています: ${runsRoot}`, `runsRoot is used for the records of another repository ${label(owner)}: ${runsRoot}`),
+        t(`今の設定は ${label(repo)} です。${FIX}`, `The current config is ${label(repo)}. To continue, ${FIX}`),
+        t(`リポジトリの名前変更や移管なら、snpa start を止めた状態で、持ち主の記録 ${path} の apiBase / owner / name を今の値に書き換えてください`, `If the repository was renamed or transferred, stop snpa start and rewrite apiBase / owner / name in the owner record ${path} to the current values`),
       ].join("\n"),
     );
   }
@@ -264,16 +264,16 @@ export function checkOwner({ runsRoot, repo }: Config): boolean {
   try {
     repos = pastRepos(runsRoot);
   } catch (e) {
-    throw new RunsRootError(`runsRoot の run の記録を読めないので、持ち主を確かめられません: ${runsRoot}: ${(e as Error).message}`);
+    throw new RunsRootError(t(`runsRoot の run の記録を読めないので、持ち主を確かめられません: ${runsRoot}: ${(e as Error).message}`, `Cannot read the run records in runsRoot, so the owner cannot be confirmed: ${runsRoot}: ${(e as Error).message}`));
   }
   if (repos.some((r) => !sameRepo(r, repo))) {
     throw new RunsRootError(
       [
-        `runsRoot に別のリポジトリの run の記録があります: ${runsRoot}`,
-        `見つかったリポジトリ: ${repos.map(label).join("、")}。今の設定は ${label(repo)} です`,
-        `設定ごとに runsRoot を分けて、新しい runsRoot を使ってください。残っている記録は移動も削除もしていません`,
+        t(`runsRoot に別のリポジトリの run の記録があります: ${runsRoot}`, `runsRoot has run records of another repository: ${runsRoot}`),
+        t(`見つかったリポジトリ: ${repos.map(label).join("、")}。今の設定は ${label(repo)} です`, `Repositories found: ${repos.map(label).join(", ")}. The current config is ${label(repo)}`),
+        t(`設定ごとに runsRoot を分けて、新しい runsRoot を使ってください。残っている記録は移動も削除もしていません`, `Use a separate runsRoot for each config, and use a new runsRoot. The remaining records were neither moved nor deleted`),
         // 名前変更と、別のリポジトリの混在は見分けられないので、人に確かめてもらう
-        `リポジトリの名前変更や移管の後で、見つかったものがすべて今のリポジトリか、その以前の名前なら、snpa start を止めた状態で、持ち主の記録 ${path} を次の内容で作ると、この runsRoot を使い続けられます`,
+        t(`リポジトリの名前変更や移管の後で、見つかったものがすべて今のリポジトリか、その以前の名前なら、snpa start を止めた状態で、持ち主の記録 ${path} を次の内容で作ると、この runsRoot を使い続けられます`, `If the repository was renamed or transferred and everything found is the current repository or its former name, you can keep using this runsRoot by stopping snpa start and creating the owner record ${path} with the following contents`),
         ownerRecord(repo),
       ].join("\n"),
     );
@@ -288,6 +288,6 @@ export function claimOwner(config: Config): void {
   try {
     writeAtomic(runsRoot, OWNER_FILE, { apiBase: repo.apiBase, owner: repo.owner, name: repo.name });
   } catch (e) {
-    throw new RunsRootError(`runsRoot に持ち主の記録を書けません: ${runsRoot}: ${(e as Error).message}`);
+    throw new RunsRootError(t(`runsRoot に持ち主の記録を書けません: ${runsRoot}: ${(e as Error).message}`, `Cannot write the owner record in runsRoot: ${runsRoot}: ${(e as Error).message}`));
   }
 }

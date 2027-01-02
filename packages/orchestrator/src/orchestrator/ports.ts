@@ -63,3 +63,9 @@ export interface Proposer {
 
 export type LogLevel = "debug" | "info" | "warn" | "error";
 export type Logger = (level: LogLevel, message: string, meta?: Record<string, unknown>) => void;
+
+/**
+ * 利用者向けの文（t() で書く）のログ。端末の表示は、この文をそのまま出す（log-view.ts）ので、英語の側は大文字で始める。
+ * log() を直接呼ぶ message は、log-view.ts に対応する文を持つ英語のログにする
+ */
+export const logSentence = (log: Logger, level: LogLevel, message: string, meta?: Record<string, unknown>): void => log(level, message, meta);

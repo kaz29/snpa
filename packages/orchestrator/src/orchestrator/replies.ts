@@ -1,3 +1,4 @@
+import { t } from "@snpa/common";
 import type { ReceiptEntry, Reply, ReplyEntry, Stop, StopClosed, StopEntry } from "@snpa/common";
 
 /* 回答（replies/）の検証。副作用は持たない。仕様: docs/human-loop.md「回答の取り込み」 */
@@ -15,20 +16,20 @@ export interface RejectedReply {
 }
 
 const CLOSED_REASONS: Record<StopClosed["reason"], string> = {
-  resumed: "回答で再開済み",
-  aborted: "回答で中止済み",
-  restarted: "`ai:ready` で仕切り直し済み",
-  superseded: "新しい停止に置き換え済み",
-  issue_closed: "issue が閉じられた",
+  resumed: t("回答で再開済み", "already resumed by a reply"),
+  aborted: t("回答で中止済み", "already aborted by a reply"),
+  restarted: t("`ai:ready` で仕切り直し済み", "already restarted with `ai:ready`"),
+  superseded: t("新しい停止に置き換え済み", "already replaced by a newer stop"),
+  issue_closed: t("issue が閉じられた", "the issue was closed"),
 };
 
 /** 停止の内容と回答を突き合わせる。問題があれば理由を返し、適用できるなら null。 */
 export function checkReply(stop: Stop, reply: Reply): string | null {
-  if (reply.runId !== stop.runId) return `runId が違います（この run: ${stop.runId}、回答: ${reply.runId}）`;
+  if (reply.runId !== stop.runId) return t(`runId が違います（この run: ${stop.runId}、回答: ${reply.runId}）`, `runId does not match (this run: ${stop.runId}, reply: ${reply.runId})`);
   if (!stop.allowedActions.includes(reply.action)) {
-    return `この停止には ${reply.action} を使えません（使えるもの: ${stop.allowedActions.join(", ")}）。${
+    return t(`この停止には ${reply.action} を使えません（使えるもの: ${stop.allowedActions.join(", ")}）。${
       reply.action === "resume" ? "停止理由を直してから、issue に `ai:ready` を付け直してください" : ""
-    }`;
+    }`, `${reply.action} cannot be used for this stop (allowed: ${stop.allowedActions.join(", ")}).${reply.action === "resume" ? " Fix the cause of the stop, then add `ai:ready` to the issue again" : ""}`);
   }
   if (stop.kind !== "blocked" || reply.action !== "resume") return null;
 
@@ -46,10 +47,10 @@ export function checkReply(stop: Stop, reply: Reply): string | null {
   const missing = [...known].filter((id) => !seen.has(id));
   const empty = [...known].filter((id) => seen.has(id) && !answered.has(id));
   const unknown = [...seen].filter((id) => !known.has(id));
-  if (missing.length) problems.push(`回答がありません: ${list(missing)}`);
-  if (empty.length) problems.push(`回答が空です: ${list(empty)}`);
-  if (unknown.length) problems.push(`停止に無い blockerId です: ${list(unknown)}`);
-  if (duplicated.size) problems.push(`blockerId が重複しています: ${list(duplicated)}`);
+  if (missing.length) problems.push(t(`回答がありません: ${list(missing)}`, `Missing answers: ${list(missing)}`));
+  if (empty.length) problems.push(t(`回答が空です: ${list(empty)}`, `Empty answers: ${list(empty)}`));
+  if (unknown.length) problems.push(t(`停止に無い blockerId です: ${list(unknown)}`, `blockerId not in the stop: ${list(unknown)}`));
+  if (duplicated.size) problems.push(t(`blockerId が重複しています: ${list(duplicated)}`, `Duplicate blockerId: ${list(duplicated)}`));
   return problems.length ? problems.join(" / ") : null;
 }
 
@@ -93,21 +94,21 @@ export function judgeReplies(input: {
 
   /** 回答を単独で見て、適用できるか、却下の理由を返す */
   const check = (r: ReplyEntry): AcceptableReply | string => {
-    if (!r.reply.ok) return `回答の形式が不正です: ${r.reply.error}`;
+    if (!r.reply.ok) return t(`回答の形式が不正です: ${r.reply.error}`, `Invalid reply format: ${r.reply.error}`);
     const reply = r.reply.value;
-    if (reply.runId !== runId) return `runId が違います（この run: ${runId}、回答: ${reply.runId}）`;
+    if (reply.runId !== runId) return t(`runId が違います（この run: ${runId}、回答: ${reply.runId}）`, `runId does not match (this run: ${runId}, reply: ${reply.runId})`);
     const entry = byId.get(reply.stopId);
-    if (!entry) return `停止 ${reply.stopId} はありません${open ? `。未解決の停止は ${open} です` : ""}`;
+    if (!entry) return t(`停止 ${reply.stopId} はありません${open ? `。未解決の停止は ${open} です` : ""}`, `There is no stop ${reply.stopId}${open ? `. The open stop is ${open}` : ""}`);
     if (entry.closed) {
-      const why = entry.closed.ok ? `（${CLOSED_REASONS[entry.closed.value.reason]}: ${entry.closed.value.reason}）` : "";
-      return `停止 ${reply.stopId} は解決済みです${why}`;
+      const why = entry.closed.ok ? t(`（${CLOSED_REASONS[entry.closed.value.reason]}: ${entry.closed.value.reason}）`, ` (${CLOSED_REASONS[entry.closed.value.reason]}: ${entry.closed.value.reason})`) : "";
+      return t(`停止 ${reply.stopId} は解決済みです${why}`, `Stop ${reply.stopId} is already resolved${why}`);
     }
-    if (reply.stopId !== open) return `停止 ${reply.stopId} は最後の停止ではありません。未解決の停止は ${open ?? "ありません"}`;
-    if (!entry.stop.ok) return `停止 ${reply.stopId} の記録を読めません`;
+    if (reply.stopId !== open) return t(`停止 ${reply.stopId} は最後の停止ではありません。未解決の停止は ${open ?? "ありません"}`, `Stop ${reply.stopId} is not the last stop. ${open ? `The open stop is ${open}` : "There is no open stop"}`);
+    if (!entry.stop.ok) return t(`停止 ${reply.stopId} の記録を読めません`, `Cannot read the record of stop ${reply.stopId}`);
     return checkReply(entry.stop.value, reply) ?? { replyId: r.replyId, reply, stop: entry.stop.value };
   };
   const rejected = (r: ReplyEntry, reason: string): RejectedReply => ({ replyId: r.replyId, ...(r.stopId ? { stopId: r.stopId } : {}), reason });
-  const replaced = (r: ReplyEntry, by: string) => rejected(r, `置き換え済み: 同じ停止への新しい回答 ${by} があります`);
+  const replaced = (r: ReplyEntry, by: string) => rejected(r, t(`置き換え済み: 同じ停止への新しい回答 ${by} があります`, `Replaced: there is a newer reply ${by} to the same stop`));
 
   const reject: RejectedReply[] = [];
   const older: { entry: ReplyEntry; accepted: AcceptableReply }[] = []; // 反映済みかもしれない古い回答
@@ -142,14 +143,14 @@ export function judgeReplies(input: {
 
   if (typeof latestReply === "string") {
     const note = kept
-      ? `。なお、回答 ${kept.accepted.replyId} は仕様に反映済みです。次に resume を書くと回答 ${kept.accepted.replyId} の内容で再開します。やめるなら abort を書いてください`
+      ? t(`。なお、回答 ${kept.accepted.replyId} は仕様に反映済みです。次に resume を書くと回答 ${kept.accepted.replyId} の内容で再開します。やめるなら abort を書いてください`, `. Note that reply ${kept.accepted.replyId} is already reflected in the spec. Writing resume next resumes with the contents of reply ${kept.accepted.replyId}. To quit, write abort`)
       : "";
     reject.push(rejected(newest, latestReply + note));
   } else if (kept && latestReply.reply.action === "resume") {
     result.apply = kept.accepted;
     result.displaced = rejected(
       newest,
-      `回答 ${kept.accepted.replyId} が仕様に反映済みのため、そちらで再開しました。この回答の内容（instructions を含む）は使っていません。直すには仕様ドキュメントを変更してください`,
+      t(`回答 ${kept.accepted.replyId} が仕様に反映済みのため、そちらで再開しました。この回答の内容（instructions を含む）は使っていません。直すには仕様ドキュメントを変更してください`, `Resumed with reply ${kept.accepted.replyId}, because it is already reflected in the spec. The contents of this reply (including instructions) were not used. To change them, edit the spec document`),
     );
   } else {
     if (kept) reject.push(replaced(kept.entry, by));

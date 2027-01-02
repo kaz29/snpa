@@ -16,8 +16,8 @@ const { createLogView } = await import("../src/log-view.js");
 const { checkReply, judgeReplies } = await import("../src/orchestrator/replies.js");
 
 type Setup = ReturnType<typeof setup>;
-/** 偽 sandbox が書いた文（AI の書いた文と、sandbox の status.error.message） */
-const FAKE = ["ページサイズの上限と既定値が指示書に無い。", "指示書に数値の記載なし", "境界値テストが書けない", "最大100/既定20", "既存APIと揃える", "設定が不正", "指摘が解消しない", "指摘事項なし", "一時的な失敗", "最大50、既定10"];
+/** 偽 sandbox と偽 proposer が書いた文（AI の書いた文と、sandbox の status.error.message） */
+const FAKE = ["ページサイズの上限と既定値が指示書に無い。", "指示書に数値の記載なし", "境界値テストが書けない", "最大100/既定20", "既存APIと揃える", "設定が不正", "指摘が解消しない", "指摘事項なし", "一時的な失敗", "最大50、既定10", "最大100、既定20（AI案）", "既存の一覧APIと揃えるのが自然"];
 const comments = (s: Setup, n: number) => (s.tracker.comments.get(String(n)) ?? []).map((c) => c.body);
 const assertComments = (s: Setup, n: number) => {
   assert.ok(comments(s, n).length > 0, `issue ${n} にコメントがありません`);

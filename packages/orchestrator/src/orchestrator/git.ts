@@ -1,3 +1,4 @@
+import { t } from "@snpa/common";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -44,14 +45,14 @@ async function runGit(args: string[], opts: { cwd?: string; timeoutMs: number; r
     cwd: opts.cwd,
     env: noPromptEnv(opts.env ?? process.env),
     timeoutMs: opts.timeoutMs,
-    timeoutError: () => new GitTimeoutError(`${name} が ${seconds(opts.timeoutMs)} 秒以内に終わりませんでした`),
+    timeoutError: () => new GitTimeoutError(t(`${name} が ${seconds(opts.timeoutMs)} 秒以内に終わりませんでした`, `${name} did not finish within ${seconds(opts.timeoutMs)} seconds`)),
     maxOutput: MAX_OUTPUT,
-    tooLarge: () => new Error(`${name} の出力が大きすぎます`),
+    tooLarge: () => new Error(t(`${name} の出力が大きすぎます`, `The output of ${name} is too large`)),
     // git には、作りかけのものを消す機会を与える
     exitSignal: "SIGTERM",
   });
   if (code === 0) return opts.raw ? stdout : stdout.trim();
-  throw new Error(`${name} に失敗しました（${signal ?? `終了コード ${code}`}）: ${stderr.trim()}`);
+  throw new Error(t(`${name} に失敗しました（${signal ?? `終了コード ${code}`}）: ${stderr.trim()}`, `${name} failed (${signal ?? `exit code ${code}`}): ${stderr.trim()}`));
 }
 
 type OnLeft = (what: "files" | "objects", error: string) => void;
@@ -138,7 +139,7 @@ export class GitOps {
    */
   private async clone(cloneUrl: string, workdir: string): Promise<void> {
     if (existsSync(workdir) && readdirSync(workdir).length > 0) {
-      throw new Error(`${workdir} は空ではなく、git の clone でもありません。中身を確かめて、移すか消してください`);
+      throw new Error(t(`${workdir} は空ではなく、git の clone でもありません。中身を確かめて、移すか消してください`, `${workdir} is not empty and is not a git clone. Check its contents, then move or delete it`));
     }
     const parent = dirname(workdir);
     const prefix = `${basename(workdir)}.tmp-`;
@@ -246,7 +247,7 @@ export class GitOps {
       await this.git(workdir, ["reset", "--soft", "HEAD~1"]);
       commits = await unpushed();
     }
-    if (commits.some(ours)) throw new Error("未 push の反映コミットの上に別のコミットがあるため、取り除けません");
+    if (commits.some(ours)) throw new Error(t("未 push の反映コミットの上に別のコミットがあるため、取り除けません", "There is another commit on top of the unpushed reflection commit, so it cannot be removed"));
 
     await this.git(workdir, ["reset", "-q", "--", path]);
     const tracked = await this.git(workdir, ["ls-tree", "--name-only", "HEAD", "--", path]);

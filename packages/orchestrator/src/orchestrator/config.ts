@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { RunRequest } from "@snpa/common";
+import { RunRequest, t } from "@snpa/common";
 import { z } from "zod";
 import { printable } from "../default-config.js";
 
@@ -19,11 +19,11 @@ function known<T extends z.ZodRawShape>(section: string, shape: T) {
   const names = Object.entries(shape)
     .filter(([, type]) => !(type instanceof z.ZodOptional && type.unwrap() instanceof z.ZodUndefined))
     .map(([name]) => name)
-    .join("、");
+    .join(t("、", ", "));
   return z.strictObject(shape, {
     error: (issue) =>
       issue.code === "unrecognized_keys"
-        ? `知らない項目です: ${issue.keys.map((key) => printable(`${prefix}${key}`)).join("、")}。${section || "直下"}に書けるのは、${names} です`
+        ? t(`知らない項目です: ${issue.keys.map((key) => printable(`${prefix}${key}`)).join("、")}。${section || "直下"}に書けるのは、${names} です`, `Unknown keys: ${issue.keys.map((key) => printable(`${prefix}${key}`)).join(", ")}. The keys allowed ${section ? `in ${section}` : "at the top level"} are ${names}`)
         : undefined,
   });
 }
@@ -40,20 +40,20 @@ export const Labels = known("labels", {
 export type Labels = z.infer<typeof Labels>;
 
 const moved = (key: string) =>
-  removed(`sandbox.${key} は廃止しました。sandbox.cli に CLI の起動コマンドだけを書いてください（例: "cli": ["snpa"]）。run や clean の引数は自動で付きます`);
+  removed(t(`sandbox.${key} は廃止しました。sandbox.cli に CLI の起動コマンドだけを書いてください（例: "cli": ["snpa"]）。run や clean の引数は自動で付きます`, `sandbox.${key} has been removed. Write only the command that starts the CLI in sandbox.cli (for example: "cli": ["snpa"]). The arguments such as run and clean are added automatically`));
 
 /** 認証情報の入った環境変数の名前。値を誤って書くことがあるので、エラーの文に書かれた文字列を出さない */
-const envNameError = "環境変数の名前（大文字、数字、_。先頭は数字以外）を書いてください。トークンなどの値は書きません";
+const envNameError = t("環境変数の名前（大文字、数字、_。先頭は数字以外）を書いてください。トークンなどの値は書きません", "Write the name of an environment variable (uppercase letters, digits and _; it must not start with a digit). Do not write values such as tokens");
 const envName = z.string({ error: envNameError }).regex(/^[A-Z_][A-Z0-9_]*$/, { error: envNameError });
 
 /** 知らない項目も誤りにする。zod の既定の文は項目名を出すので、差し替える（値をキーに書いた場合に備える） */
 const Auth = z
   .strictObject(
     { githubTokenEnv: envName.optional(), claudeOauthTokenEnv: envName.optional(), anthropicApiKeyEnv: envName.optional() },
-    { error: "auth に書けるのは、githubTokenEnv、claudeOauthTokenEnv、anthropicApiKeyEnv だけです" },
+    { error: t("auth に書けるのは、githubTokenEnv、claudeOauthTokenEnv、anthropicApiKeyEnv だけです", "Only githubTokenEnv, claudeOauthTokenEnv and anthropicApiKeyEnv can be written in auth") },
   )
   .refine((a) => a.claudeOauthTokenEnv === undefined || a.anthropicApiKeyEnv === undefined, {
-    error: "claudeOauthTokenEnv と anthropicApiKeyEnv は、どちらか 1 つだけ書いてください",
+    error: t("claudeOauthTokenEnv と anthropicApiKeyEnv は、どちらか 1 つだけ書いてください", "Write only one of claudeOauthTokenEnv and anthropicApiKeyEnv"),
   });
 
 export const Config = known("", {
@@ -72,7 +72,7 @@ export const Config = known("", {
   runsRetentionDays: z.number().positive().nullable().default(14),
   sandbox: known("sandbox", {
     /** sandbox CLI の起動コマンド。`snpa start` なら省略でき、先頭の "snpa" は動いている snpa 自身になる（start.ts）。引数（run や clean）はオーケストレーターが足す */
-    cli: z.array(z.string().min(1), { error: "sandbox CLI の起動コマンドを、配列で書いてください（`snpa start` で起動するなら省略できます）" }).min(1),
+    cli: z.array(z.string().min(1), { error: t("sandbox CLI の起動コマンドを、配列で書いてください（`snpa start` で起動するなら省略できます）", "Write the command that starts the sandbox CLI as an array (it can be omitted when starting with `snpa start`)") }).min(1),
     command: moved("command"),
     cleanCommand: moved("cleanCommand"),
     /** 片付けの対象（閉じた issue の run）を調べる間隔 */
@@ -102,7 +102,7 @@ export const Config = known("", {
   maxProposalRounds: z.number().int().min(1).default(3),
   /** 廃止。承認者を制限しているつもりのまま動かさないよう、直し方を示す */
   approvers: removed(
-    "approvers は廃止しました。回答は runs/<runId>/replies/ のファイルで受け取るため、承認できる人は runs/ への書き込み権限で制限してください。設定から approvers を削除すると起動できます",
+    t("approvers は廃止しました。回答は runs/<runId>/replies/ のファイルで受け取るため、承認できる人は runs/ への書き込み権限で制限してください。設定から approvers を削除すると起動できます", "approvers has been removed. Replies are received as files in runs/<runId>/replies/, so restrict who can approve with write permission to runs/. Delete approvers from the config to start"),
   ),
   git: known("git", {
     userName: z.string().default("agent-orchestrator"),

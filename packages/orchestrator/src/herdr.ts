@@ -2,6 +2,7 @@
  * herdr（端末マルチプレクサ）のペインで動いているときに、全 run をまとめた状態を伝える（docs/orchestrator.md「herdr への状態の報告」）。
  * 表示を助けるだけなので、失敗しても例外を出さない。
  */
+import { t } from "@snpa/common";
 import { spawn } from "node:child_process";
 import type { Logger } from "./orchestrator/ports.js";
 import { listRunIds, loadState } from "./orchestrator/state.js";
@@ -51,8 +52,10 @@ interface RunRef {
 
 const issueNumber = (runId: string) => Number(runId.slice("issue-".length));
 const byName = (a: RunRef, b: RunRef) => (a.project ?? "").localeCompare(b.project ?? "") || issueNumber(a.runId) - issueNumber(b.runId);
-const describe = (label: string, runs: RunRef[]) =>
-  `${label} ${runs.length} 件: ${[...runs].sort(byName).map(({ project, runId }) => (project === undefined ? runId : `${project}/${runId}`)).join(", ")}`;
+const describe = (label: string, runs: RunRef[]) => {
+  const names = [...runs].sort(byName).map(({ project, runId }) => (project === undefined ? runId : `${project}/${runId}`)).join(", ");
+  return t(`${label} ${runs.length} 件: ${names}`, `${label} (${runs.length}): ${names}`);
+};
 
 function isActive(runsRoot: string, runId: string): boolean {
   try {
@@ -95,8 +98,8 @@ function summarize(roots: HerdrRoot[], last: Map<string, RootRuns>, onError: (er
     waiting.push(...(runs?.waiting ?? []));
     active.push(...(runs?.active ?? []));
   }
-  if (waiting.length) return { state: "blocked", message: describe("回答待ち", waiting) };
-  if (active.length) return { state: "working", message: describe("実行中", active) };
+  if (waiting.length) return { state: "blocked", message: describe(t("回答待ち", "Waiting for reply"), waiting) };
+  if (active.length) return { state: "working", message: describe(t("実行中", "Running"), active) };
   return unknown ? null : { state: "idle" };
 }
 

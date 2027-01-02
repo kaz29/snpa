@@ -19,13 +19,17 @@ function buildImage() {
   writeFileSync(join(dir, "Dockerfile"), [
     `FROM ${HELPER_IMAGE}`,
     "ENV COREPACK_HOME=/opt/corepack COREPACK_ENABLE_DOWNLOAD_PROMPT=0 COREPACK_ENABLE_AUTO_PIN=0",
-    "RUN npm install -g --force corepack@0.37.0 && apk add --no-cache openssl && mkdir -p /opt/fake && cd /opt/fake && openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=fake -keyout key.pem -out cert.pem && chmod 644 key.pem cert.pem",
+    "RUN npm install -g --force corepack@0.37.0 && apk add --no-cache openssl",
     // pnpm 12 の本体は、最初に動かしたときに取得される
     ...PNPM.map((v) => `RUN cd /tmp && test "$(corepack pnpm@${v} --version | tail -n 1)" = ${v}`),
     "RUN chmod -R a+rwX /opt/corepack",
+    // 証明書の期限は 2 日。キャッシュに残った古いものを使わないように、日付が変わったら作り直す
+    "ARG CERT_DATE",
+    "RUN mkdir -p /opt/fake && cd /opt/fake && openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=fake -keyout key.pem -out cert.pem && chmod 644 key.pem cert.pem",
     "COPY fake-registry.mjs /opt/fake/",
   ].join("\n"));
-  execFileSync("docker", ["build", "-q", "-t", PM_IMAGE, dir], { stdio: "pipe" });
+  const today = new Date().toISOString().slice(0, 10);
+  execFileSync("docker", ["build", "-q", "--build-arg", `CERT_DATE=${today}`, "-t", PM_IMAGE, dir], { stdio: "pipe" });
 }
 
 const PM_ENV = { CI: "true", npm_config_cache: "/cache/npm", npm_config_store_dir: "/cache/pnpm" };

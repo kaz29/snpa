@@ -106,7 +106,7 @@ orchestrator と sandbox は CLI とファイルだけでつながっている�
 
 | 場面 | すること |
 |---|---|
-| `run --request` | microVM を用意し、`work/` と `out/` を送って、中で `snpa run --request` を動かす。終了コードをそのまま返す |
+| `run --request` | microVM を用意し、`work/` と `out/`、下記のスタックの定義と環境変数を送って、中で `snpa run --request` を動かす。終了コードをそのまま返す |
 | 実行中 | `status.json` と `events.jsonl` を書き戻す。止まると、orchestrator が無応答とみなす（既定 5 分） |
 | SIGTERM | 中の `snpa` に伝え、終わるのを待つ。`killGraceMs`（既定 10 秒）で足りるかを確かめる |
 | 終了 | `out/` と、`work/` のコミットを書き戻す |
@@ -117,6 +117,7 @@ VM にする場合も、役割は同じ。microVM の用意と削除の代わり
 
 特に気をつけること:
 
+- **送るものを絞る**。スタックは、その run が使うものの定義だけを送る（`~/.snpa/stacks` を丸ごと送らない）。スタックのための環境変数は、その定義の `registries` と `composerAuth` に名前のあるものだけにする。ほかに送る認証情報は、Claude の認証と、push と PR に使う GitHub のトークン（下記「そのほかに決めること」）だけで、手元の環境変数を丸ごとは渡さない。足りないと、microVM の中の run は `STACK_INVALID` や `REGISTRY_TOKEN_MISSING`、`COMPOSER_AUTH_MISSING` で止まる
 - **コミットを失わない**。中断した run は push しない（[container.md](container.md)「実行の流れ」）。microVM を先に消すと、そのコミットは失われる。書き戻せたことを確かめてから消す
 - **残った run を止める**。ラッパーが SIGKILL されても、microVM の中の run は動き続ける。orchestrator が止められるのは手元のプロセスだけなので、ラッパーは起動のたびに、同じ run の残りを止め、コミットを書き戻してから始める
 - **パスをそろえる**。`request.json` には絶対パスが入り、コンテナや volume の名前も `outputDir` から作る（D22）。microVM の中でも、手元と同じ絶対パスに置く

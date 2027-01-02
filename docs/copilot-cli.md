@@ -242,24 +242,44 @@ flowchart TD
 決定の理由は、承認のときに `docs/decisions/D77-copilot-cli.md` に書く。
 
 ## D25 の書き直し案
-承認まで、[decisions.md](decisions.md) の本文は変えない。
+承認まで、[decisions.md](decisions.md) の本文は変えない。全文を置き換えず、次の差分だけを当てる。`registries`（D104）と `composerAuth`（D105）の例外と、「だけ」の限定は残す。
 
 第一案の場合:
 
-> | D25 | コンテナ内の AI CLI（Claude か Copilot）にはコマンドの実行も許す。AI の本物の認証情報は作業用コンテナに入れず、中継用コンテナが API に送るときだけ差し替える (#17、#77) | （理由は今のまま） |
+```diff
+-Claude にはコンテナ内でコマンドの実行も許す。
++コンテナ内の AI の CLI（Claude か Copilot）には、コマンドの実行も許す。
+-中継用コンテナが API に送るときだけ差し替える (#17)。
++中継用コンテナが API に送るときだけ差し替える (#17、#77)。
+```
 
-例外を作る場合は、次を足す。
+「例外は…だけ」の文と理由は変えない。
 
-> 例外: Copilot は、CLI の接続先を中継に向けられないので、認証情報（権限が「Copilot Requests」だけの fine-grained PAT）を作業用コンテナの CLI のプロセスに渡す。盗まれると、失効させるか期限が切れるまで、その人の利用枠を使われる。この例外は、ほかの認証情報と CLI には広げない (#77)
+例外を作る場合は、上に加えて、例外の列挙に Copilot の PAT を足す。
+
+```diff
+-と、`composerAuth` の認証情報 ([D105](decisions/D105-composer-auth.md)) だけ
++と、`composerAuth` の認証情報 ([D105](decisions/D105-composer-auth.md)) と、Copilot の PAT ([D77](decisions/D77-copilot-cli.md)) だけ
+```
+
+`D77-copilot-cli.md` には、次の内容を書く。
+
+> Copilot は、CLI の接続先を中継に向けられないので、認証情報（権限が「Copilot Requests」だけの fine-grained PAT）を作業用コンテナの CLI のプロセスに渡す。盗まれると、失効させるか期限が切れるまで、その人の利用枠を使われる。この例外は、ほかの認証情報と CLI には広げない (#77)
 
 ## AGENTS.md「安全」の書き直し案
-1 つ目の項目を、次に置き換える。ほかの項目は変えない。
+1 つ目の項目に、次の差分だけを当てる。続く「例外は…」と「ほかの認証情報には広げない」、ほかの項目は変えない。
 
-> - 本物の認証情報を、作業用コンテナ、ログ、記録、エラーの文に入れない。AI（Claude、Copilot）の認証は中継用コンテナだけが持ち、GitHub の push と PR の認証はホストから出さない（D11、D25）
+```diff
+-Claude の認証は中継用コンテナだけが持ち、
++AI（Claude、Copilot）の認証は中継用コンテナだけが持ち、
+```
 
-例外を作る場合は、次を続ける。
+例外を作る場合は、上に加えて、例外の列挙に Copilot の PAT を足す。「ほかの認証情報には広げない」は残す。
 
-> 例外は Copilot の PAT（権限は「Copilot Requests」だけ）だけで、CLI のプロセスに標準入力で渡す。ログ、記録、エラーの文、PR、コミットには入れない
+```diff
+-と、`composerAuth` の認証情報（[D105](docs/decisions/D105-composer-auth.md)）だけで、作業用コンテナに渡す。
++と、`composerAuth` の認証情報（[D105](docs/decisions/D105-composer-auth.md)）と、Copilot の PAT（権限は「Copilot Requests」だけ。[D77](docs/decisions/D77-copilot-cli.md)）だけで、作業用コンテナに渡す。
+```
 
 ## 確かめたこと
 | 内容 | 根拠 |

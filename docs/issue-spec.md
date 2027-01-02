@@ -152,4 +152,5 @@ issue の作者は、リポジトリの権限が無くても、いつでも本�
 - 同じ日に、試験用リポジトリ（非公開）と本物の Claude（`claude-sonnet-5-6`）で、小さな関数を足す issue を 1 件ずつ通した。費用は合わせて約 $0.21（API 料金の換算）
   - `snpa start`: `ai:ready` の後に編集すると、着手せずに `ai:needs-human` になった。付け直すと着手し、Draft PR まで進んだ。このときは HTML コメントを除いて着手していた。今の、止める動作は、偽の GitHub だけで確かめた
   - `snpa run --issue`: 35 秒で Draft PR まで進み、本文に `Closes` が入った
-- 本物では未確認: 質問への回答と、本文を直した後の付け直し（偽の sandbox では確認済み）、GitHub Enterprise Server（REST が `/api/v3`、GraphQL が `/api/graphql` という前提で作っている）
+- 本文を指示書にした run の、質問への回答での再開は、このリポジトリの issue で確かめた（例: #177、#201）
+- 本物では未確認: 本文を直した後の付け直し（偽の sandbox では確認済み）、GitHub Enterprise Server（REST が `/api/v3`、GraphQL が `/api/graphql` という前提で作っている）

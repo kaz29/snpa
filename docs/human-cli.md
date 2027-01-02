@@ -292,9 +292,11 @@ $ snpa status ./runs
 | `GITHUB_TOKEN` | 無ければ NG（有無だけを見る） | 無いと run は `GITHUB_NOT_CONFIGURED` で止まる（#18 で必須になった） |
 | git の `user.name` / `user.email` | 無ければ注意 | 人用では `GIT_IDENT_MISSING` で止まる。オーケストレーターは環境変数で渡すので、NG にはしない |
 
-#104 で、スタックの `registries[].tokenEnv` の環境変数が無いか空なら NG にした（有無だけを見る。[registries.md](registries.md)）。
+#104 で、スタックの `registries[].tokenEnv` の環境変数が使えなければ NG にした（未設定か空、短すぎる値、空白・改行・全角文字が混ざった値。[registries.md](registries.md)）。
 
 #105 で、スタックの `composerAuth` の環境変数が使えなければ NG にした（未設定か空、短すぎる値、空白や改行が混ざったトークン、fine-grained PAT でない GitHub のトークン。[D105](decisions/D105-composer-auth.md)）。
+
+どちらも、値が `GITHUB_TOKEN` や Claude の認証と同じか、`gho_` で始まるときも NG にする。スタックの `env` と `services` の `env` の値も、同じように調べる。有効かと、権限が足りるかは確かめない。
 
 ## 終了コード
 run が始まった後は契約のまま（0 / 10 / 20 / 30 / 40 / 130）。始まる前は `status.json` を書かず、理由を stderr に出す。引数や前提の誤りは 30、clone や fetch の失敗は 10。
@@ -340,7 +342,9 @@ run が始まった後は契約のまま（0 / 10 / 20 / 30 / 40 / 130）。始�
 - run のファイルに、本物のトークンは残らなかった。`snpa clean` でコンテナと volume も残らなかった
 - 3 回の合計は、API 料金に換算して約 $0.32
 
-**本物では未確認**: `loop_exceeded` と失敗からの続き、人が push した変更の取り込み、`--github` と `--github-api`、`setup` のあるスタック（いずれも、偽の Claude や、フローを差し替えたテストでは確認済み）。
+**本物では未確認**: `loop_exceeded` と失敗からの続き、人が push した変更の取り込み、`--github` と `--github-api`（いずれも、偽の Claude や、フローを差し替えたテストでは確認済み）。
+
+`setup` のあるスタックは、`snpa start` からの run で確かめた（このリポジトリ用の、`node-pnpm` を継承したスタック）。
 
 `run --issue` は、2026-12-28 に本物の GitHub と Claude で 1 件通した（[issue-spec.md](issue-spec.md)「確かめたこと」）。質問で止まった後の続きは、本物では未確認。
 

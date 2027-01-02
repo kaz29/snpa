@@ -210,6 +210,159 @@ describe("完了の hook: 呼び出し", { concurrency: 4 }, () => {
   });
 });
 
+describe("完了の hook: Draft を外せない場合", { concurrency: 4 }, () => {
+  it("権限の不足で Draft を外すのをやめた後は、Draft のまま同じ形の JSON で 1 回呼ぶ。後から人が外しても呼ばない", T, async (t) => {
+    const { hook, s, orch, restart } = env(t);
+    s.tracker.denyReady(1);
+    addIssue(s, 1);
+    await until(orch, calledTimes(hook, 1), "hook の呼び出し");
+    assert.ok(completed(s, 1));
+    assert.equal(s.tracker.pull(1).draft, true);
+    const { deliveryId, ...rest } = hook.calls()[0]!.input;
+    assert.match(deliveryId, UUID);
+    assert.deepEqual(rest, {
+      schemaVersion: 1,
+      event: "review",
+      runId: "issue-1",
+      repo: { owner: "o", name: "r", apiBase: "https://api.github.com" },
+      issue: { number: 1 },
+      branch: "ai/issue-1",
+      baseBranch: "main",
+      pr: { number: 1, url: "https://example.test/pull/1" },
+    });
+    await processed(orch, hook);
+    await orch.shutdown();
+
+    s.tracker.pull(1).draft = false;
+    const again = restart();
+    await idle(again);
+    assert.equal(hook.calls().length, 1);
+  });
+
+  it("権限の不足が分かる応答が返るまでは、呼ばない", T, async (t) => {
+    const { hook, s, orch } = env(t);
+    s.tracker.denyReady(1);
+    const original = s.tracker.markReadyForReview.bind(s.tracker);
+    let release: (() => void) | undefined;
+    s.tracker.markReadyForReview = async (number) => {
+      await new Promise<void>((r) => (release = r));
+      return original(number);
+    };
+    addIssue(s, 1);
+    // tick は 1 つずつ回す。Draft の解除で止まった tick は、返らないままになる
+    let ticking: Promise<unknown> = Promise.resolve();
+    let busy = false;
+    const deadline = Date.now() + 30_000;
+    while (!release) {
+      assert.ok(Date.now() < deadline, "timeout: Draft の解除");
+      if (!busy) {
+        busy = true;
+        ticking = orch.tick().finally(() => (busy = false));
+      }
+      await sleep(30);
+    }
+    await sleep(500);
+    assert.equal(hook.calls().length, 0);
+    release();
+    await ticking;
+    await until(orch, calledTimes(hook, 1), "hook の呼び出し");
+  });
+
+  it("一時的な失敗でやり直している間は呼ばず、権限の不足でやめた後に呼ぶ", T, async (t) => {
+    const { hook, s, orch } = env(t);
+    s.tracker.readyFails = true;
+    addIssue(s, 1);
+    await until(orch, () => completed(s, 1) && s.tracker.readyCalls.length >= 2, "Draft の解除の失敗");
+    await idle(orch);
+    assert.equal(hook.calls().length, 0);
+
+    s.tracker.denyReady(1);
+    s.tracker.readyFails = false;
+    await until(orch, calledTimes(hook, 1), "hook の呼び出し");
+    await processed(orch, hook);
+    assert.equal(s.tracker.pull(1).draft, true);
+    assert.equal(hook.calls().length, 1);
+  });
+
+  it("Draft のまま呼んで失敗しても、再起動をはさんで同じ deliveryId で maxRetries 回までやり直す", T, async (t) => {
+    const { hook, s, orch, restart, time } = env(t, { manual: true, over: { maxRetries: 1, retryBackoffMs: 60_000 } });
+    s.tracker.denyReady(1);
+    hook.mode("fail");
+    addIssue(s, 1);
+    await until(orch, calledTimes(hook, 1), "1 回目");
+    await processed(orch, hook);
+    await orch.shutdown();
+
+    const again = restart();
+    await idle(again);
+    assert.equal(hook.calls().length, 1);
+    time.ms += 60_000;
+    await until(again, calledTimes(hook, 2), "2 回目");
+    await processed(again, hook);
+    time.ms += 24 * 60 * 60_000;
+    await idle(again);
+    assert.equal(hook.calls().length, 2);
+    assert.equal(new Set(hook.ids()).size, 1);
+  });
+
+  it("Draft のまま呼んだ分も、やり直しを待つ間に付け直すと取りやめる", T, async (t) => {
+    const { hook, s, orch, log, time } = env(t, { manual: true, over: { maxRetries: 5, retryBackoffMs: 60_000 } });
+    s.tracker.denyReady(1);
+    hook.mode("fail");
+    addIssue(s, 1);
+    await until(orch, calledTimes(hook, 1), "1 回目");
+    await processed(orch, hook);
+    const [old] = hook.ids();
+    const before = log.about(old!).length;
+
+    switchScenario(s, 1, "[gate]");
+    time.ms += 1_000;
+    s.tracker.humanLabels("1", "ai:ready");
+    await until(orch, () => orch.runningCount === 1, "次の run の開始");
+    time.ms += 60_000;
+    await idle(orch);
+    assert.equal(hook.calls().length, 1);
+    assert.ok(log.about(old!).slice(before).some((l) => l.meta?.runId === "issue-1"), log.text());
+  });
+
+  it("Draft の解除をやり直している間に付け直すと、前の完了の分は呼ばず、次の完了の分だけを呼ぶ", T, async (t) => {
+    const { hook, s, orch } = env(t);
+    s.tracker.readyFails = true;
+    addIssue(s, 1);
+    await until(orch, () => completed(s, 1) && s.tracker.readyCalls.length >= 1 && orch.runningCount === 0, "Draft の解除の失敗");
+    switchScenario(s, 1, "[gate]");
+    await sleep(20);
+    s.tracker.humanLabels("1", "ai:ready");
+    await until(orch, () => orch.runningCount === 1, "次の run の開始");
+    s.tracker.readyFails = false;
+    await idle(orch);
+    assert.equal(hook.calls().length, 0);
+
+    release(s, 1);
+    await until(orch, calledTimes(hook, 1), "次の完了");
+    await processed(orch, hook);
+    assert.equal(hook.calls().length, 1);
+  });
+
+  it("hook を設定する前に完了して、Draft の解除が残っていた run は、呼ばれない", T, async (t) => {
+    const hook = fakeHook();
+    const s = setup();
+    s.tracker.readyFails = true;
+    addIssue(s, 1);
+    await until(s.orch, () => completed(s, 1) && s.tracker.readyCalls.length >= 1 && s.orch.runningCount === 0, "Draft の解除の失敗");
+    await s.orch.shutdown();
+
+    const log = logged(s);
+    const orch = log.make({ ...s.config, hooks: { review: { command: [hook.path], timeoutMs: 60_000 } } } as typeof s.config);
+    t.after(() => orch.shutdown());
+    orch.recover();
+    s.tracker.denyReady(1);
+    s.tracker.readyFails = false;
+    await idle(orch);
+    assert.equal(hook.calls().length, 0);
+  });
+});
+
 describe("完了の hook: 失敗とやり直し", { concurrency: 4 }, () => {
   it("失敗すると、同じ deliveryId で倍々に待ちながら maxRetries 回までやり直し、使い切ったらエラーを出して呼ばない", T, async (t) => {
     const { hook, s, orch, log, restart, time } = env(t, { manual: true, over: { maxRetries: 2, retryBackoffMs: 60_000 } });

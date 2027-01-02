@@ -116,6 +116,14 @@ describe("hooks の文書", () => {
     });
   }
 
+  for (const path of ["docs/orchestrator.md", "packages/cli/README.md"]) {
+    it(`${path} に、Draft のまま呼ぶことがあり、受け手が PR の状態を確かめる必要があることがある`, () => {
+      const text = read(path);
+      assert.match(text, /Draft のまま[^\n]*呼|呼[^\n]*Draft のまま/);
+      assert.match(text, /PR の状態を[^\n]*確かめ/);
+    });
+  }
+
   it("決定と理由が、docs/decisions/ にある", () => {
     const dir = join(root, "docs/decisions");
     assert.ok(existsSync(dir) && readdirSync(dir).some((f) => /^D193-.*\.md$/.test(f)));

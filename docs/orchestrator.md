@@ -103,7 +103,7 @@ flowchart LR
 
 重複は、設定の形が正しければ、ほかの誤り（相対パスの `runsRoot`、`proposer` が無い）があるプロジェクトも含めて調べる。相対パスの `runsRoot` は、指す場所が決まらないので比べない。
 
-**起動**（`src/start.ts`）。1 件の `snpa start` も同じ経路を通る。全プロジェクトの `runsRoot` の占有と持ち主の確認（「runsRoot の占有と持ち主」）と、以前の版の state の確認を、先に済ませる。1 つでも失敗したら、取得済みの占有を手放して 1 で終わる。
+**起動**（`src/start.ts`）。1 件の `snpa start` も同じ経路を通る。全プロジェクトの `runsRoot` の占有と持ち主の確認（「runsRoot の占有と持ち主」）を、先に済ませる。1 つでも失敗したら、取得済みの占有を手放して 1 で終わる。
 
 **全体の枠**（`src/orchestrator/slots.ts`）。同時に動く sandbox の合計を `--max-runs`（既定 3）までにする。各設定の `concurrency` も効く。
 
@@ -552,8 +552,6 @@ flowchart TD
 
 最後の停止が未解決なら、`status` が `running` / `retry_wait` でも再開せず、停止の記録を続ける（`continueStop`）。順序は [human-loop.md](human-loop.md)「再起動時の復旧」。
 
-以前の版（コメントでの承認）で処理中だった state（`awaiting_approval` か `pendingEscalation`）が 1 つでもあれば、対象をすべて示して起動時にエラーで終了する（[human-loop.md](human-loop.md)「移行」）。
-
 ## runsRoot の占有と持ち主
 `snpa start` は `recover` より前に次を確かめ、当てはまれば、`runsRoot` の場所、相手、直し方を示して終了コード 1 で終わる（`src/orchestrator/runs-root.ts`、D52）。相手の run、記録、sandbox には触らない。`runsRoot` に書き込めないときは、場所と権限を確かめるように示して終わる。
 
@@ -626,7 +624,7 @@ flowchart TD
 - `SandboxRunner`: `start(req) → RunHandle`、`stopOrphan(outputDir)`、`clean(outputDir)`。実装は `ProcessRunner`。
 
 ## テスト
-- `test/unit.test.ts`: 仕様への追記、`approvers` のエラー、旧 state の検出、issue 本文の解釈、spec パスの検証、GitHubTracker（モック fetch、ページング含む）
+- `test/unit.test.ts`: 仕様への追記、`approvers` のエラー、issue 本文の解釈、spec パスの検証、GitHubTracker（モック fetch、ページング含む）
 - e2e は実 git（bare リポジトリ）・実プロセス・`fake-sandbox.ts`・`FakeTracker`/`FakeProposer` で動かす。共通処理は `test/helpers.ts`、ファイルごとに並列に実行する
   - `test/e2e.test.ts`（本体は `test/e2e-cases.ts`。各テストの終わりに、sandbox の出力が契約どおりかも確かめる）: 正常系、main 以外の baseBranch、ループ番号の引き継ぎ、再試行、無応答、依存、spec 不足、spec パスの外部参照、同時実行数
   - `test/recovery.e2e.test.ts`: 止めた run が再起動で再開しないこと、完了時のラベルとコメントの伝え直し、終了結果を保存できない場合、再試行の起動失敗、再試行を待つ間の `ai:needs-human` と issue のクローズ、壊れた `state.json`

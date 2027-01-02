@@ -269,17 +269,16 @@ describe("起動時の誤り", { concurrency: 4 }, () => {
     await running.stop();
   });
 
-  it("以前の版の run が残るプロジェクトがあれば、どれも起動せずに 1 で終わる", T, async () => {
+  it("持ち主の記録が壊れたプロジェクトがあれば、どれも起動せずに 1 で終わる", T, async () => {
     const gh = await fakeGitHub();
     const dir = projectsRoot();
     project(dir, gh, "a-good");
-    project(dir, gh, "b-legacy");
-    const run = join(dir, "b-legacy", "runs", "issue-9");
-    mkdirSync(run, { recursive: true });
-    writeFileSync(join(run, "state.json"), JSON.stringify({ status: "awaiting_approval" }));
+    project(dir, gh, "b-broken");
+    mkdirSync(join(dir, "b-broken", "runs"), { recursive: true });
+    writeFileSync(join(dir, "b-broken", "runs", "snpa-owner.json"), "{ broken");
     const output = await refused(gh, all(dir), 1);
-    assert.ok(output.includes("b-legacy"), output);
-    for (const name of ["a-good", "b-legacy"]) assert.deepEqual(locks(join(dir, name, "runs")), [], name);
+    assert.ok(output.includes("b-broken"), output);
+    for (const name of ["a-good", "b-broken"]) assert.deepEqual(locks(join(dir, name, "runs")), [], name);
   });
 });
 

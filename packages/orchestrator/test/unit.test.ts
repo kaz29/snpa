@@ -9,7 +9,7 @@ import { Config } from "../src/orchestrator/config.js";
 import { TrackerPermissionError } from "../src/orchestrator/ports.js";
 import { isSafeSpecPath, parseDependencies, resolveSpecFile } from "../src/orchestrator/orchestrator.js";
 import { renderSpecAddendum } from "../src/orchestrator/proposal.js";
-import { LegacyStateError, assertNoLegacyStates, listRunIds } from "../src/orchestrator/state.js";
+import { listRunIds } from "../src/orchestrator/state.js";
 import type { Blocker } from "@snpa/common";
 
 const blockers: Blocker[] = [
@@ -81,30 +81,6 @@ describe("設定: approvers の廃止", () => {
       const r = Config.safeParse({ ...base, approvers });
       assert.match(r.error!.issues[0]!.message, /approvers は廃止/);
     }
-  });
-});
-
-describe("旧 state の検出", () => {
-  it("処理中の run をすべて示し、壊れた state や終わった run とは区別する", () => {
-    const root = mkdtempSync(join(tmpdir(), "legacy-"));
-    const put = (name: string, text: string) => {
-      mkdirSync(join(root, name));
-      writeFileSync(join(root, name, "state.json"), text);
-    };
-    put("issue-1", JSON.stringify({ status: "done", proposalCommentId: "1", blockers: [] }));
-    put("issue-2", "{ broken");
-    mkdirSync(join(root, "issue-3"));
-    assertNoLegacyStates(root);
-    assertNoLegacyStates(join(root, "missing"));
-    put("issue-4", JSON.stringify({ status: "awaiting_approval" }));
-    put("issue-5", JSON.stringify({ status: "done", pendingEscalation: "x" }));
-    assert.throws(() => assertNoLegacyStates(root), (e: Error) => {
-      assert.ok(e instanceof LegacyStateError);
-      assert.deepEqual(e.runs.map((r) => r.runId).sort(), ["issue-4", "issue-5"]);
-      assert.match(e.message, /issue-4: .*awaiting_approval/);
-      assert.match(e.message, /issue-5: .*pendingEscalation/);
-      return true;
-    });
   });
 });
 

@@ -25,8 +25,11 @@ export const isTty = (): boolean => Boolean(process.stdout.isTTY);
 /** 端末にだけ色を付ける。NO_COLOR があれば付けない */
 export const useColor = (): boolean => isTty() && process.env.NO_COLOR === undefined;
 
-/** シェルにそのまま貼れる形にする */
-export const shellQuote = (s: string): string => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`);
+/** シェルの 1 語になるように、常に ' で囲む */
+export const singleQuote = (s: string): string => `'${s.replaceAll("'", "'\\''")}'`;
+
+/** シェルにそのまま貼れる形にする。要らなければ囲まない */
+export const shellQuote = (s: string): string => (/^[\w@%+=:,./-]+$/.test(s) ? s : singleQuote(s));
 
 /** 出来事の表示に使う色。決まった値だけを付ける */
 export const EVENT_COLOR = { blue: 34, green: 32, yellow: 33, red: 31, gray: 90 } as const;

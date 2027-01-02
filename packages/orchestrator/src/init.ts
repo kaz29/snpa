@@ -1,11 +1,11 @@
 import { existsSync, lstatSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
-import { shellQuote } from "@snpa/common";
+import { canonical, shellQuote } from "@snpa/common";
 import { DEFAULT_CONFIG, isDefaultConfigTracked, isRunsRootTracked, localGit, printable, repositoryRoot, RUNS_ROOT } from "./default-config.js";
 import { Config } from "./orchestrator/config.js";
 import { GitOps } from "./orchestrator/git.js";
-import { canonical, defaultProjectsDir } from "./projects.js";
+import { defaultProjectsDir } from "./projects.js";
 
 const USAGE = `usage: snpa init [-f <path>] [--stack <name>]
        snpa init --project [<name>] [--projects-dir <dir>] [--stack <name>]

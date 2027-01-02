@@ -6,7 +6,7 @@ import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { z } from "zod";
-import { shellQuote } from "@snpa/common";
+import { canonical, shellQuote } from "@snpa/common";
 import { printable } from "./default-config.js";
 import { missingAuth, missingAuthMessage } from "./orchestrator/auth.js";
 import { Config } from "./orchestrator/config.js";
@@ -56,21 +56,6 @@ export interface LoadOptions {
 }
 
 const isMap = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
-
-/** 同じ場所を指すかを比べるためのパス。まだ無い部分は、そのまま足す */
-export function canonical(path: string): string {
-  let base = path;
-  const rest: string[] = [];
-  while (!existsSync(base) && dirname(base) !== base) {
-    rest.unshift(basename(base));
-    base = dirname(base);
-  }
-  try {
-    return join(realpathSync.native(base), ...rest);
-  } catch {
-    return path;
-  }
-}
 
 interface Loaded {
   /** 解析できた設定。ほかの誤りがあっても、重複の検出に使う */

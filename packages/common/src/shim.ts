@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { basename } from "node:path";
+import { shellQuote } from "./terminal.js";
 
 /* Volta などの shim は、本物の node を子として起動する。shim に送った終了の合図は、本体に届かない */
 
@@ -29,9 +30,6 @@ export function launchedByShim(): boolean {
   }
 }
 
-/** シェルにそのまま貼れる形にする。要らなければ囲まない */
-const shellPath = (path: string) => (/[^\w@%+=:,./-]/.test(path) ? `'${path.replaceAll("'", `'\\''`)}'` : path);
-
 /** shim 経由のときの注意。entry は、この CLI の入口 */
 export const shimNote = (entry: string): string =>
-  `Volta などの shim を経由して起動しています。終了の合図（SIGTERM）が届かず、止めても本体が残ります。代わりに次のコマンドで起動してください: ${shellPath(process.execPath)} ${shellPath(realpathSync(entry))} start [-f <path>]`;
+  `Volta などの shim を経由して起動しています。終了の合図（SIGTERM）が届かず、止めても本体が残ります。代わりに次のコマンドで起動してください: ${shellQuote(process.execPath)} ${shellQuote(realpathSync(entry))} start [-f <path>]`;

@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
-import { CREDENTIAL_URL } from "@snpa/common";
+import { CREDENTIAL_URL, singleQuote } from "@snpa/common";
 import { GitHubTracker } from "./adapters/github.js";
 import { authEntries, droppedAliasMessage, githubTokenName, missingAuthMessage, type AuthEntry } from "./orchestrator/auth.js";
 import type { Config } from "./orchestrator/config.js";
@@ -95,14 +95,12 @@ function checkLabels(existing: string[], labels: Config["labels"], repo: Config[
     if (similar) return ng(name, `設定は ${l} ですが、リポジトリでは ${similar} です。大文字と小文字をそろえてください`);
     const host = new URL(repo.apiBase).host;
     const target = `${host === "api.github.com" ? "" : `${host}/`}${repo.owner}/${repo.name}`;
-    const fix = `gh label create ${quote(l)} --repo ${quote(target)}`;
+    const fix = `gh label create ${singleQuote(l)} --repo ${singleQuote(target)}`;
     return l === labels.ready
       ? ng(name, `${l} がリポジトリにありません。issue に付けられず、着手できません: ${fix}`)
       : warn(name, `${l} がリポジトリにありません。必要になったときに GitHub が作りますが、先に作っておくと確実です: ${fix}`);
   });
 }
-
-const quote = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
 
 async function checkRemote({ repo, git: ident, runsRoot, auth }: Config, env: NodeJS.ProcessEnv): Promise<Check[]> {
   const [read, push] = ["cloneUrl", "push"];

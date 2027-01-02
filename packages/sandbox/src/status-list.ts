@@ -1,6 +1,6 @@
-import { existsSync, readFileSync, readdirSync, realpathSync, statSync, type Dirent } from "node:fs";
-import { basename, dirname, join, sep } from "node:path";
-import { isAlive, isTty, parseEventsJsonl, plainText, readOrchestratorEvents, readStatus, readStops, type Status, type StopEntry, type StopKind } from "@snpa/common";
+import { existsSync, readFileSync, readdirSync, statSync, type Dirent } from "node:fs";
+import { join, sep } from "node:path";
+import { canonical, isAlive, isTty, parseEventsJsonl, plainText, readOrchestratorEvents, readStatus, readStops, type Status, type StopEntry, type StopKind } from "@snpa/common";
 import { fitWidth } from "./follow.js";
 import type { Redact } from "./redact.js";
 import { duration, PHASE, START_SYMBOL } from "./status.js";
@@ -78,21 +78,6 @@ function isRunDir(dir: string): boolean {
     );
   } catch {
     return false; // たどれない場所は、中を読むときに「記録を読めません」になる
-  }
-}
-
-/** 重なりを比べるための実体のパス。まだ無い部分は、そのまま足す */
-function canonical(path: string): string {
-  let base = path;
-  const rest: string[] = [];
-  while (!existsSync(base) && dirname(base) !== base) {
-    rest.unshift(basename(base));
-    base = dirname(base);
-  }
-  try {
-    return join(realpathSync.native(base), ...rest);
-  } catch {
-    return join(base, ...rest);
   }
 }
 

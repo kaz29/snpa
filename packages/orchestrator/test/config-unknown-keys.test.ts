@@ -22,13 +22,14 @@ const base = () => ({
 const KEYS = {
   "": [
     "repo", "runsRoot", "runsRetentionDays", "sandbox", "proposer", "auth", "labels", "concurrency", "pollIntervalMs",
-    "defaultStack", "maxLoops", "maxRetries", "retryBackoffMs", "maxProposalRounds", "git",
+    "defaultStack", "maxLoops", "maxRetries", "retryBackoffMs", "maxProposalRounds", "git", "hooks",
   ],
   repo: ["owner", "name", "cloneUrl", "baseBranch", "apiBase"],
   sandbox: ["cli", "cleanIntervalMs", "stallTimeoutMs", "killGraceMs", "monitorIntervalMs"],
   proposer: ["command", "timeoutMs"],
   labels: ["ready", "running", "blocked", "review", "loopExceeded", "failed", "needsHuman"],
   git: ["userName", "userEmail"],
+  hooks: ["review"],
 };
 
 const SECRET = "ghp_writtenByMistake";
@@ -44,7 +45,7 @@ const word = (key: string) => new RegExp(`(?<![A-Za-z])${key}(?![A-Za-z])`);
 
 /** base() の section（"" は直下）に、項目を足す */
 function withKeys(section: string, keys: Record<string, unknown>): Record<string, unknown> {
-  const config: Record<string, any> = { ...base(), proposer: { command: ["true"] }, labels: {}, git: {} };
+  const config: Record<string, any> = { ...base(), proposer: { command: ["true"] }, labels: {}, git: {}, hooks: {} };
   if (section === "") return { ...config, ...keys };
   return { ...config, [section]: { ...config[section], ...keys } };
 }
@@ -57,6 +58,7 @@ describe("設定の知らない項目", () => {
     ["proposer", "timeoutMS"],
     ["labels", "raedy"],
     ["git", "username"],
+    ["hooks", "reveiw"],
   ];
   for (const [section, typo] of cases) {
     const location = section ? `${section}.${typo}` : typo;
@@ -118,6 +120,7 @@ describe("設定の知らない項目", () => {
       retryBackoffMs: 0,
       maxProposalRounds: 1,
       git: { userName: "n", userEmail: "e" },
+      hooks: { review: { command: ["true"], timeoutMs: 1 } },
     });
     assert.ok(r.success, r.success ? "" : z.prettifyError(r.error));
   });

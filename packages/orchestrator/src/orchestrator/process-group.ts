@@ -33,6 +33,8 @@ export interface GroupOptions {
   env?: NodeJS.ProcessEnv;
   /** 標準入力に渡す内容。省略すれば、標準入力は無い */
   input?: string;
+  /** 標準出力と標準エラーを読まずに捨てる。戻り値の stdout と stderr は空 */
+  discardOutput?: boolean;
   timeoutMs: number;
   timeoutError: () => Error;
   /** 標準出力と標準エラーのそれぞれの上限（文字数）。超えたら tooLarge の例外 */
@@ -55,7 +57,8 @@ export interface GroupResult {
 export function runGroup(command: string, args: string[], o: GroupOptions): Promise<GroupResult> {
   return new Promise((resolve, reject) => {
     if (o.signal?.aborted) return reject(o.signal.reason);
-    const child = spawn(command, args, { cwd: o.cwd, env: o.env, stdio: [o.input === undefined ? "ignore" : "pipe", "pipe", "pipe"], detached: true });
+    const output = o.discardOutput ? "ignore" : "pipe";
+    const child = spawn(command, args, { cwd: o.cwd, env: o.env, stdio: [o.input === undefined ? "ignore" : "pipe", output, output], detached: true });
     const { pid } = child;
     if (pid !== undefined) running.set(pid, o.exitSignal ?? "SIGKILL");
     let stdout = "";
@@ -91,8 +94,8 @@ export function runGroup(command: string, args: string[], o: GroupOptions): Prom
     const collect = (add: (s: string) => number) => (s: string) => {
       if (add(s) > (o.maxOutput ?? Infinity)) abort(o.tooLarge?.() ?? new Error("出力が大きすぎます"));
     };
-    child.stdout!.setEncoding("utf8").on("data", collect((s) => (stdout += s).length));
-    child.stderr!.setEncoding("utf8").on("data", collect((s) => (stderr += s).length));
+    child.stdout?.setEncoding("utf8").on("data", collect((s) => (stdout += s).length));
+    child.stderr?.setEncoding("utf8").on("data", collect((s) => (stderr += s).length));
     child.on("error", (e) => {
       settle();
       reject(e);

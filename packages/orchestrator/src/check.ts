@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { CREDENTIAL_URL, singleQuote } from "@snpa/common";
 import { GitHubTracker } from "./adapters/github.js";
@@ -26,6 +26,8 @@ export interface CheckOptions {
   token: string | undefined;
   /** このプロジェクトの子プロセスに渡す環境変数（projectEnv）。省略すれば process.env */
   env?: NodeJS.ProcessEnv;
+  /** 完了の hook に渡す環境変数（hookEnv）。コマンドを PATH から探すのに使う。省略すれば env */
+  hookEnv?: NodeJS.ProcessEnv;
   /** auth に指定したのに、環境変数が無いか空のもの */
   missing?: AuthEntry[];
   /** 使わない認証情報と同じ値なので、env から除いた変数の名前 */
@@ -40,9 +42,9 @@ const warn = (name: string, detail: string): Check => ({ level: "warn", name, de
 const ng = (name: string, detail: string): Check => ({ level: "ng", name, detail });
 
 /** 設定の値が実際に使えるかを点検する。GitHub とリモートのリポジトリは変更しない。 */
-export async function diagnose({ config, token, env = process.env, missing = [], dropped = [], fetch: f = fetch }: CheckOptions): Promise<Check[]> {
+export async function diagnose({ config, token, env = process.env, hookEnv = env, missing = [], dropped = [], fetch: f = fetch }: CheckOptions): Promise<Check[]> {
   const auth = missing.map((e) => ng("認証情報", missingAuthMessage(e)));
-  if (dropped.length) auth.push(warn("認証情報", droppedAliasMessage(dropped)));
+  if (dropped.length) auth.push(warn("認証情報", droppedAliasMessage(dropped, config.hooks?.review && hookEnv)));
   // 専用のトークンが無ければ、GitHub は確かめられない（理由は「認証情報」の NG が示す）
   const noToken = missing.some((e) => e.field === "githubTokenEnv");
   // 渡せた値だけを、doctor の出力に書き添える
@@ -53,7 +55,7 @@ export async function diagnose({ config, token, env = process.env, missing = [],
     checkRunsRootAndSandbox(config, env, passed),
     checkProposer(config, env),
   ]);
-  return [...auth, ...groups.flat()];
+  return [...auth, ...groups.flat(), ...checkHooks(config, hookEnv)];
 }
 
 async function checkGitHub({ repo, labels, auth }: Config, token: string | undefined, f: typeof fetch): Promise<Check[]> {
@@ -227,6 +229,26 @@ async function checkProposer({ proposer }: Config, env: NodeJS.ProcessEnv): Prom
   return r.ok
     ? ok(name, `起動できます（AI の認証は確かめていません）${r.stdout.trim() ? `: ${r.stdout.trim().split("\n")[0]}` : ""}`)
     : ng(name, `--check を付けて実行すると失敗します。コマンドの場所と、使う AI の CLI が入っているかを確かめてください（自作のコマンドは --check に対応させてください）: ${r.message}`);
+}
+
+/** 呼ぶと本当に依頼が飛ぶので、実行せずに、見つかって実行できるかだけを見る */
+function checkHooks({ hooks }: Config, env: NodeJS.ProcessEnv): Check[] {
+  if (!hooks?.review) return [];
+  const name = "hooks.review.command";
+  const command = hooks.review.command[0]!;
+  // run と同じく、`/` があれば起動した場所から見たパス、無ければ PATH から探す
+  const candidates = command.includes("/") ? [resolve(command)] : (env.PATH ?? "").split(delimiter).map((dir) => resolve(dir, command));
+  const found = candidates.find((path) => {
+    try {
+      accessSync(path, constants.X_OK);
+      return statSync(path).isFile();
+    } catch {
+      return false;
+    }
+  });
+  if (found) return [ok(name, `実行できます: ${found}（依頼が飛ばないよう、コマンドは実行していません）`)];
+  const problem = candidates.some((path) => existsSync(path)) ? "実行できません。ファイルに実行の権限を付けてください" : "見つかりません。パスを確かめてください（相対パスは、起動する場所から見ます）";
+  return [ng(name, `${command} が${problem}（コマンドは実行していません）`)];
 }
 
 type ExecResult = { ok: true; stdout: string } | { ok: false; stdout: string; message: string };

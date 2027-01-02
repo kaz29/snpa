@@ -246,7 +246,7 @@ snpa start --all
 - 全プロジェクトが `githubTokenEnv` を書いていれば、共通の `GITHUB_TOKEN` は無くてよい
 - 子プロセス（sandbox、proposer、git、`--check` の点検）には、そのプロジェクトの値を `GITHUB_TOKEN` などのいつもの名前で渡す。どれかのプロジェクトの `auth` に書いた名前の変数は渡さない。`githubTokenEnv` を指定したプロジェクトには、`GH_TOKEN`、`GH_ENTERPRISE_TOKEN`、`GITHUB_ENTERPRISE_TOKEN` も渡さない
 - Claude の認証情報を指定したプロジェクトには、`claude` がそれより優先する `ANTHROPIC_AUTH_TOKEN` と、提供元を切り替える `CLAUDE_CODE_USE_BEDROCK` などの変数も渡さない
-- 渡さない認証情報と同じ値の変数は、別の名前でも渡さない。起動時と `--check` で、その名前を示す。git の credential helper からも見えなくなるので、clone や push の認証に使っているなら、helper が別の認証情報を読むように設定する
+- 渡さない認証情報と同じ値の変数は、別の名前でも渡さない。起動時と `--check` で、その名前を示す（`hooks.review` のコマンドには渡るので、そのことも示す）。git の credential helper からも見えなくなるので、clone や push の認証に使っているなら、helper が別の認証情報を読むように設定する
 - 取り除けるのは、一緒に起動したプロジェクトの `auth` に書いた名前だけ。1 件の `snpa start` では、同じシェルにある別のプロジェクト用の変数が、子プロセスから見える。見せたくなければ、その変数を設定していないシェルで起動するか、`--all` でまとめて起動する
 - clone と push は、今と同じくホストの git の認証を使う（[docs/orchestrator.md](https://github.com/kaz29/snpa/blob/main/docs/orchestrator.md)「認証情報」）
 - `snpa status --all` は認証情報を使わないので、環境変数が無くても動く
@@ -297,6 +297,62 @@ snpa reply ./runs issue-12 abort                # 中止する
 一覧は、run ごとに、質問を区切り線（「質問 1/2」と質問の ID）で分け、質問、選択肢、AI の回答案、影響、根拠の順に出す。最後の「答えるには」のコマンドは、`<回答>` を書き換えてそのまま貼れる（回答の中の `'` は `'\''` と書く）。端末でなければ（パイプやファイル）色と折り返しは無く、`NO_COLOR` があれば端末でも色を付けない。
 
 `b1` は、表示された質問の ID。質問への回答は、指示書に追記されて PR に入る。
+
+### 完了したらコマンドを呼ぶ（hook）
+設定に `hooks.review` を書くと、`snpa start` は run が完了して `ai:review` を付けた後に、コマンドをホストで実行し、stdin に JSON を渡す。レビューの依頼などを自動でつなげられる。書かなければ何もしない。`snpa run` からは呼ばない。
+
+```yaml
+hooks:
+  review:
+    command: [/path/to/request-review.sh] # シェルを通さずに起動する。相対パスは、起動した場所から見る
+    timeoutMs: 60000 # 省略でき、既定は 60000
+```
+
+渡す JSON は次の形。`pr` は、PR の URL を取得できなかったとき `null`。題名や本文は入らないので、必要なら GitHub から読む。
+
+```json
+{
+  "schemaVersion": 1,
+  "event": "review",
+  "deliveryId": "0b0e6c1e-6f0b-4c39-9d55-0a4b8f6f7a11",
+  "runId": "issue-12",
+  "repo": { "owner": "your-org", "name": "your-repo", "apiBase": "https://api.github.com" },
+  "issue": { "number": 12 },
+  "branch": "ai/issue-12",
+  "baseBranch": "main",
+  "pr": { "number": 34, "url": "https://github.com/your-org/your-repo/pull/34" }
+}
+```
+
+- 0 以外の終了、時間切れ、起動の失敗は、`maxRetries` 回まで、`retryBackoffMs` から倍々に待ってやり直す。未完了の分は、再起動の後も続ける
+- 同じ `deliveryId` で 2 回呼ぶことがある（成功を記録する前に `snpa start` が落ちた場合）。受け手は `deliveryId` で重複を見分ける
+- 権限の不足で PR の Draft を外せなかったときは、Draft のまま呼ぶ。Draft の PR を扱わないなら、GitHub から PR の状態を確かめて対処する
+- `ai:ready` を付け直すと、まだ成功していない前の完了の分は取りやめる
+- コマンドの環境変数からは、`GITHUB_TOKEN`、`GH_TOKEN`、`GITHUB_ENTERPRISE_TOKEN`、`GH_ENTERPRISE_TOKEN`、`CLAUDE_CODE_OAUTH_TOKEN`、`ANTHROPIC_API_KEY`、`ANTHROPIC_AUTH_TOKEN` と、`auth.*Env` に指定した変数を除く。hook 用の認証は別の名前で渡す。除くのは名前だけなので、snpa と同じトークンを別の名前で置くと hook に渡る
+- コマンドの出力はログに載せない。調べるときは、コマンドの側でファイルに残す
+- `snpa start --check` は、コマンドが見つかって実行できるかだけを確かめる（実行はしない）
+
+レビューを頼むスクリプトの例（`jq` と `gh` を使う。本物の GitHub では動かして確かめていない。実行の権限を付けて置く）。
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+input=$(cat)
+delivery=$(jq -r .deliveryId <<<"$input")
+url=$(jq -r '.pr.url // empty' <<<"$input")
+[ -n "$url" ] || exit 0
+
+export GH_TOKEN="$REVIEW_GITHUB_TOKEN" # GHES では GH_ENTERPRISE_TOKEN
+# Draft のまま呼ばれることがあるので、PR の状態を確かめる
+is_draft=$(gh pr view "$url" --json isDraft --jq .isDraft) # 代入にして、gh の失敗で止める
+[ "$is_draft" = false ] || exit 0
+# 2 回呼ばれても、コメントは 1 件にする
+marker="<!-- snpa-delivery:$delivery -->"
+bodies=$(gh pr view "$url" --json comments --jq '.comments[].body')
+if [[ "$bodies" != *"$marker"* ]]; then
+  gh pr comment "$url" --body "レビューをお願いします。 $marker"
+fi
+```
 
 ### Claude に見張りと取り次ぎを任せる
 Claude Code のスキル `/snpa-watch` は、run の停止や完了を知らせ、人の返事を `snpa reply` で渡す。回答を決めるのは人。

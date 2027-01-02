@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { z } from "zod";
-import { droppedAliases, projectEnv } from "../src/orchestrator/auth.js";
+import { droppedAliasMessage, droppedAliases, hookEnv, projectEnv } from "../src/orchestrator/auth.js";
 import { Config } from "../src/orchestrator/config.js";
 
 /* 設定の auth の検証と、子プロセスに渡す環境変数（docs/specs/issue-226.md） */
@@ -92,6 +92,17 @@ describe("子プロセスに渡す環境変数", () => {
     const base = { GITHUB_TOKEN: "common-token", COPILOT_GITHUB_TOKEN: "common-token", ALIAS: "common-token", MINE: "own-token" };
     assert.deepEqual(projectEnv({ githubTokenEnv: "MINE" }, ["MINE"], base), { GITHUB_TOKEN: "own-token", COPILOT_GITHUB_TOKEN: "common-token" });
     assert.deepEqual(droppedAliases({ githubTokenEnv: "MINE" }, ["MINE"], base), ["ALIAS"]);
+  });
+
+  it("渡さない別名の注意に、hook には渡るものだけを、hook があるときだけ書く", () => {
+    const base = { GITHUB_TOKEN: "common-token", ALIAS: "common-token", MINE: "own-token" };
+    const dropped = droppedAliases({ githubTokenEnv: "MINE" }, ["MINE"], base);
+    assert.deepEqual(dropped, ["ALIAS"]);
+    const env = hookEnv(["MINE"], base);
+    const message = droppedAliasMessage([...dropped, "MINE"], env);
+    assert.match(message, /hooks\.review のコマンドには、ALIAS を渡します/);
+    assert.doesNotMatch(droppedAliasMessage(dropped), /hooks\.review/);
+    assert.doesNotMatch(droppedAliasMessage(["MINE"], env), /hooks\.review/);
   });
 
   it("自分の認証情報と同じ値の変数と、短い値の変数は残す", () => {

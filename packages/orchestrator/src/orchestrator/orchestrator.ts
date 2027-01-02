@@ -30,12 +30,14 @@ import {
   type Stop,
   type StopKind,
 } from "@snpa/common";
+import { authEntries, hookEnv } from "./auth.js";
 import { Completions, newCompletion } from "./completion.js";
 import { PROPOSER_TIMEOUT_MS, type Config } from "./config.js";
 import { KILL_GRACE_MS } from "./process-group.js";
 import type { SlotQueue } from "./slots.js";
 import { OrchestratorEvents } from "./events.js";
 import { GitTimeoutError, STOP_PUSH_TIMEOUT_MS, type GitOps } from "./git.js";
+import { ReviewHooks, newReviewHook } from "./hooks.js";
 import { TrackerPermissionError, type Issue, type Logger, type Proposer, type Tracker } from "./ports.js";
 import { mergeIssueSpec, renderSpecAddendum } from "./proposal.js";
 import { judgeReplies, type AcceptableReply, type RejectedReply } from "./replies.js";
@@ -64,6 +66,8 @@ export interface Deps {
   now?: () => Date;
   /** 状態ラベルを変える権限が無いと分かったときに 1 回だけ呼ぶ。呼び出し側は shutdown して終える */
   onPermissionDenied?: () => void;
+  /** 完了の hook に渡す環境変数（hookEnv）。省略すれば、このプロジェクトの auth だけを見て作る */
+  hookEnv?: NodeJS.ProcessEnv;
   /** `--all` の全体の枠。省略すれば、config.concurrency だけが上限 */
   slots?: SlotQueue;
 }
@@ -198,6 +202,8 @@ export class Orchestrator {
   private readonly pendingLabels = new Map<string, PendingLabel>();
   /** 完了した run の、残っている Draft の解除とコメント */
   private readonly completions: Completions;
+  /** 完了した run の、まだ成功していない hook の呼び出し */
+  private readonly hooks: ReviewHooks;
   /** ワークスペースの準備に失敗し、次に試す時刻を待っている issue。ラベルは ready のままなので、再起動で忘れてもよい */
   private readonly prepareRetries = new Map<string, { failures: number; at: number }>();
   /** 本文の表示結果を続けて取れず、次に読み直す時刻を待っている issue。再起動で忘れてもよい */
@@ -247,6 +253,18 @@ export class Orchestrator {
       updateState: (runId, update) => this.updateState(runId, update),
       labelPending: (runId) => this.pendingLabels.has(runId),
       denied: () => this.denied,
+      acted: () => this.actions++,
+      onRelabeled: (runId) => this.hooks.cancel(runId, undefined, `${this.cfg.labels.ready} が付け直されたので`),
+    });
+    this.hooks = new ReviewHooks({
+      config: this.cfg,
+      tracker: d.tracker,
+      env: d.hookEnv ?? hookEnv(authEntries(this.cfg.auth).map((e) => e.variable)),
+      log: this.log,
+      now: this.now,
+      updateState: (runId, update) => this.updateState(runId, update),
+      waiting: (runId) => this.pendingLabels.has(runId) || this.completions.hasReady(runId),
+      halted: () => this.stopping || this.denied,
       acted: () => this.actions++,
     });
   }
@@ -330,6 +348,7 @@ export class Orchestrator {
     if (state && !loaded) {
       if (state.pendingLabel) this.pendingLabels.set(runId, { issueId: state.issueId, ...state.pendingLabel });
       this.completions.load(state);
+      this.hooks.load(state);
     }
     if (state) this.settleClosed(state);
     this.closeAccepted(runId);
@@ -415,6 +434,7 @@ export class Orchestrator {
       this.stopUnreadableRuns,
       this.checkRecoveredStops,
       this.drainFinished,
+      this.flushHooks,
       this.stopRequested,
       this.startDueRetries,
       this.processReplies,
@@ -503,7 +523,7 @@ export class Orchestrator {
 
     const last = readStops(this.dir(runId)).at(-1);
     if (last && !last.closed) await this.closeForIssue(issueId, runId, last.stopId, state);
-    if (this.pendingLabels.has(runId) || this.completions.hasComment(runId)) return; // 消すと、やり直せなくなる
+    if (this.pendingLabels.has(runId) || this.completions.hasComment(runId) || this.hooks.blocksRemoval(runId)) return; // 消すと、やり直せなくなる
     const out = outDir(this.cfg.runsRoot, runId);
     // state.json が無いと、片付けたかどうか分からない
     if (!state && existsSync(out)) await this.d.runner.clean(out);
@@ -522,6 +542,7 @@ export class Orchestrator {
     this.keepUntil.delete(runId);
     this.replyRetries.delete(runId);
     this.completions.forget(runId); // 保持期間を過ぎても Draft を外せていなければ、あきらめる
+    this.hooks.forget(runId);
     this.recoveredStops.delete(runId);
     this.unreadableRuns.delete(runId);
     this.events.forget(runId);
@@ -529,7 +550,7 @@ export class Orchestrator {
 
   /**
    * 子プロセスを止め、すべて終わるまで待つ。回答案の作成は中断して少しだけ待ち、順番待ちの分は始めない
-   * 再起動時は recover で再開される）。以後の tick は sandbox を起動しない。
+   * 再起動時は recover で再開される）。実行中の hook は子プロセスごと止める。以後の tick は sandbox も hook も起動しない。
    */
   async shutdown(): Promise<void> {
     this.stopping = true;
@@ -539,7 +560,7 @@ export class Orchestrator {
     this.draftAbort.abort(new Error("終了するので、回答案の作成を中断しました"));
     let timer: NodeJS.Timeout | undefined;
     const draftStopped = Promise.race([this.drafting, new Promise((r) => (timer = setTimeout(r, DRAFT_STOP_WAIT_MS)))]).finally(() => clearTimeout(timer));
-    await Promise.all([draftStopped, ...handles.map((h) => h.done)]);
+    await Promise.all([draftStopped, this.hooks.shutdown(), ...handles.map((h) => h.done)]);
   }
 
   /* ---------------------------- dispatch ---------------------------- */
@@ -761,6 +782,7 @@ export class Orchestrator {
     state.needsClean = true;
     // 前の完了の Draft の解除は取りやめる。次に完了したときに外す
     this.completions.cancelReady(state.runId, state);
+    this.hooks.cancel(state.runId, state);
     state.pendingLabel = { label: this.cfg.labels.running, since: this.now().toISOString() };
   }
 
@@ -986,7 +1008,7 @@ export class Orchestrator {
           status?.pr
             ? `実装が完了し、PRを作成しました。レビューをお願いします: ${status.pr.url}`
             : `実装が完了しました（PR URLが取得できていません。ブランチ \`${state.branch}\` を確認してください）。`,
-          status?.pr?.number,
+          status?.pr ?? null,
         );
         this.log("info", "run succeeded", { runId, pr: status?.pr?.url ?? null });
         await this.applyLabel(runId);
@@ -1225,6 +1247,7 @@ export class Orchestrator {
     this.prepareRetries.delete(runId);
     this.htmlRetries.delete(runId);
     this.completions.cancelReady(runId);
+    this.hooks.cancel(runId);
 
     let stop: Stop | null = null;
     let created = false;
@@ -1256,6 +1279,7 @@ export class Orchestrator {
       if (stop) state.currentStopId = stop.stopId;
       state.pendingLabel = pending;
       this.completions.cancelReady(runId, state); // 着手の保存に失敗すると、前の完了の分が state にだけ残っている
+      this.hooks.cancel(runId, state);
       state.instructions = undefined;
     });
     if (created) {
@@ -1667,15 +1691,24 @@ export class Orchestrator {
     return runDir(this.cfg.runsRoot, runId);
   }
 
-  /** run を終える state を保存する。ラベルは続けて applyLabel で、Draft の解除とコメントは completions.run で反映する。 */
-  private finishRun(state: RunStateFile, label: string | null, comment?: string, prNumber?: number): void {
+  /**
+   * run を終える state を保存する。ラベルは続けて applyLabel で、Draft の解除とコメントは completions.run で反映する。
+   * comment を渡すのは完了したときだけ。hook が設定されていれば、その呼び出しも記録する（flushHooks で呼ぶ）。
+   */
+  private finishRun(state: RunStateFile, label: string | null, comment?: string, pr: Status["pr"] = null): void {
     state.status = "done";
     state.instructions = undefined;
     state.pendingLabel = { label, since: this.now().toISOString() };
-    if (comment) state.completion = newCompletion(this.now(), { comment, ready: prNumber });
+    if (comment) {
+      state.completion = newCompletion(this.now(), { comment, ready: pr?.number });
+      state.reviewHook = this.cfg.hooks?.review ? newReviewHook(this.now(), pr) : undefined;
+    }
     saveState(this.cfg.runsRoot, state);
     this.pendingLabels.set(state.runId, { issueId: state.issueId, ...state.pendingLabel });
-    if (comment) this.completions.load(state);
+    if (comment) {
+      this.completions.load(state);
+      this.hooks.load(state);
+    }
   }
 
   /** 解決した停止の記録（receipts/ と closed.json）を、無ければ書く。 */
@@ -1767,6 +1800,7 @@ export class Orchestrator {
           if (Date.parse(at) > Date.parse(p.since)) {
             await this.moveTo(p.issueId, L.ready); // 他の状態ラベルだけを外し、dispatchReady に任せる
             this.completions.cancelReady(runId);
+            this.hooks.cancel(runId, undefined, `${L.ready} が付け直されたので`);
             this.clearPendingLabel(runId);
             continue;
           }
@@ -1790,6 +1824,10 @@ export class Orchestrator {
 
   private async flushCompletions(): Promise<void> {
     await this.completions.flush();
+  }
+
+  private async flushHooks(): Promise<void> {
+    await this.hooks.flush();
   }
 
   /** 停止を issue にコメントする。失敗してもログに残すだけにする（内容は stops/ と state.json にある）。 */

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { IsoDateTime, Resolution, SeqId, StopClosed } from "@snpa/common";
 import { Completion } from "./completion.js";
+import { ReviewHook } from "./hooks.js";
 
 /** state.json の項目。入れ子のオブジェクトも、知らない項目を残すために loose にする */
 const Fields = z.object({
@@ -32,6 +33,8 @@ const Fields = z.object({
   pendingLabel: z.looseObject({ label: z.string().nullable(), since: IsoDateTime }).optional(),
   /** 完了したときの、残っている用事（completion.ts）。用事が無くなれば消す。 */
   completion: Completion.optional(),
+  /** まだ成功していない、完了の hook の呼び出し（hooks.ts）。 */
+  reviewHook: ReviewHook.optional(),
   /** 承認済みの解消内容。再開のたびに sandbox へ渡す。 */
   resolutions: z.array(Resolution.loose()).default([]),
   /** 起動した後、まだ片付けていない（sandbox の volume が残っていることがある）。issue が閉じたら片付けて false に戻す。 */

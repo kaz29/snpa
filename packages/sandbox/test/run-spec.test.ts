@@ -260,6 +260,50 @@ describe("run --spec", () => {
     assert.equal(req().loopStart, 2, "上限を下げたら、それに合わせる");
   });
 
+  for (const [name, corrupt, reason] of [
+    ["知らない phase がある", (text: string) => JSON.stringify({ ...JSON.parse(text), phase: "deploy" }), /phase/],
+    ["JSON でない", () => "{", /status\.json/],
+  ] as const) {
+    it(`前回の status.json が読めなければ（${name}）、何も変えずに理由を示して失敗する`, async () => {
+      const s = setup();
+      const { out, work, head } = s.at();
+      assert.equal((await s.go(failAt(2))).code, 10);
+      const path = join(out, "status.json");
+      writeFileSync(path, corrupt(readFileSync(path, "utf8")));
+      // 指示書の変更も、clone の書きかけも、取り込んだり退避したりしない
+      s.put(SPEC, "# ページング\n上限は 20\n");
+      writeFileSync(join(work, "leftover"), "書きかけ");
+      const snapshot = () => [
+        readFileSync(path, "utf8"),
+        readFileSync(join(out, "request.json"), "utf8"),
+        head(),
+        git(work, "status", "--porcelain"),
+        git(work, "stash", "list"),
+      ];
+      const before = snapshot();
+
+      const r = await s.go(never);
+      assert.notEqual(r.code, 0, r.output);
+      assert.match(r.output, /status\.json/);
+      assert.match(r.output, reason);
+      assert.match(r.output, /版[^]*混ざ|混ざ[^]*版/);
+      assert.deepEqual(snapshot(), before);
+    });
+  }
+
+  it("前回の status.json が無いか、知らない項目が増えただけなら、今までどおり続ける", async () => {
+    const s = setup();
+    const { out, req } = s.at();
+    assert.equal((await s.go(failAt(2))).code, 10);
+    const path = join(out, "status.json");
+    writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, "utf8")), addedLater: 1 }));
+    assert.equal((await s.go(failAt(3))).code, 10);
+    assert.deepEqual([req().mode, req().loopStart], ["resume", 2]);
+    rmSync(path);
+    assert.equal((await s.go(succeed)).code, 0);
+    assert.deepEqual([req().mode, req().loopStart], ["resume", 0]);
+  });
+
   it("作業ブランチのリンクを通して、clone の外に書き込まない", async () => {
     const s = setup();
     const outside = join(s.root, "outside");

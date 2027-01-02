@@ -29,10 +29,4 @@ describe("言語の指定", () => {
     }
   });
 
-  it("言語が英語でも、表示はまだ変えない", () => {
-    const en = snpa(["--help"], { SNPA_LANG: "en" });
-    assert.equal(en.status, 0, en.stderr);
-    assert.equal(en.stdout, snpa(["--help"], { SNPA_LANG: "ja" }).stdout);
-    assert.match(en.stdout, /指示書を実装し/);
-  });
 });

@@ -208,8 +208,8 @@ export class Orchestrator {
   private readonly reflectedReplies = new Set<string>();
   /** 起動時に停止が未解決だった run（次の tick で、issue が閉じていないかと、回答案の有無を確認する） */
   private readonly recoveredStops = new Set<string>();
-  /** 起動時の復旧に失敗した run（tick でやり直す。済むまで、着手、回答の適用、片付けをしない） */
-  private readonly unrecovered = new Set<string>();
+  /** 起動時の復旧に失敗した run と、最後に読めた state の status（tick でやり直す。済むまで、着手、回答の適用、片付けをしない） */
+  private readonly unrecovered = new Map<string, RunStateFile["status"] | undefined>();
   /** 起動時に state.json を読めなかった run（次の tick で issue を確認して引き渡す） */
   private readonly unreadableRuns = new Map<string, StateUnreadableError>();
   /** 前回のオーケストレーターが残した sandbox が、まだ動いている run。消えるまで起動しない */
@@ -278,7 +278,7 @@ export class Orchestrator {
       try {
         this.recoverRun(runId, byRun.get(runId) ?? null, unreadable.has(runId));
       } catch (e) {
-        this.unrecovered.add(runId);
+        this.unrecovered.set(runId, byRun.get(runId)?.status);
         this.log("error", "failed to recover run; will try again", { runId, error: (e as Error).message });
       }
     }
@@ -287,7 +287,7 @@ export class Orchestrator {
 
   /** 起動時の復旧に失敗した run を、読み直してやり直す。 */
   private retryRecovery(): void {
-    for (const runId of [...this.unrecovered]) {
+    for (const [runId, lastStatus] of [...this.unrecovered]) {
       try {
         let state: RunStateFile | null = null;
         let unreadable = false;
@@ -298,7 +298,12 @@ export class Orchestrator {
           unreadable = true;
           if (issueIdFrom(runId)) this.unreadableRuns.set(runId, e);
         }
-        this.recoverRun(runId, state, unreadable);
+        if (state) this.unrecovered.set(runId, state.status);
+        // 反映した後に state.json へ記録できていないことがある。読み直すと、同じコメントやラベルを繰り返す
+        this.recoverRun(runId, state, unreadable, lastStatus !== undefined);
+        // 待つ間に state.json が無くなった。issue を確かめてから扱いを決めるので、startRetry に任せる
+        const lost = !state && !unreadable && (lastStatus === "running" || lastStatus === "retry_wait");
+        if (lost && !this.recoveredStops.has(runId)) this.retryQueue.set(runId, 0);
         this.unrecovered.delete(runId);
         this.actions++;
         this.log("info", "recovered run", { runId });
@@ -320,13 +325,13 @@ export class Orchestrator {
     }
   }
 
-  /** 1 件の run を復旧する。順序は docs/human-loop.md「再起動時の復旧」 */
-  private recoverRun(runId: string, state: RunStateFile | null, unreadable: boolean): void {
-    if (state?.pendingLabel) this.pendingLabels.set(runId, { issueId: state.issueId, ...state.pendingLabel });
-    if (state) {
+  /** 1 件の run を復旧する。順序は docs/human-loop.md「再起動時の復旧」。loaded は、残っているラベルと用事を読み込み済みか */
+  private recoverRun(runId: string, state: RunStateFile | null, unreadable: boolean, loaded = false): void {
+    if (state && !loaded) {
+      if (state.pendingLabel) this.pendingLabels.set(runId, { issueId: state.issueId, ...state.pendingLabel });
       this.completions.load(state);
-      this.settleClosed(state);
     }
+    if (state) this.settleClosed(state);
     this.closeAccepted(runId);
 
     const last = readStops(this.dir(runId)).at(-1);
@@ -1086,20 +1091,21 @@ export class Orchestrator {
 
   private async startRetry(runId: string, release: () => void): Promise<void> {
     // キューに積むのは issue-<N> の run だけなので、issue は runId から分かる
-    const loaded = await this.loadStateOrStop({ id: issueIdFrom(runId) ?? runId }, runId);
+    const issueId = issueIdFrom(runId) ?? runId;
+    const loaded = await this.loadStateOrStop({ id: issueId }, runId);
     if (!loaded) return;
     const { state } = loaded;
-    if (!state) {
-      await this.recordStop({ id: issueIdFrom(runId) ?? runId }, runId, { kind: "needs_human", resumable: false, message: "再試行を待つ間に `state.json` が無くなりました。" });
-      return;
-    }
     let issue: Issue;
     try {
-      issue = await this.d.tracker.getIssue(state.issueId);
+      issue = await this.d.tracker.getIssue(state?.issueId ?? issueId);
     } catch (e) {
       // GitHub につながらない間に retries を使い切らないよう、数えずに待つ
       this.retryQueue.set(runId, this.now().getTime() + this.cfg.retryBackoffMs);
       this.log("error", "failed to get issue; will try again", { runId, error: (e as Error).message });
+      return;
+    }
+    if (!state) {
+      await this.retryWithoutState(issue, runId);
       return;
     }
     try {
@@ -1125,6 +1131,25 @@ export class Orchestrator {
       return;
     }
     await this.launch(issue, state, "resume", release);
+  }
+
+  /** 再開を待つ間に state.json が無くなった run を扱う。人が issue を閉じたか、やり直そうとしていれば、停止を作らない。 */
+  private async retryWithoutState(issue: Issue, runId: string): Promise<void> {
+    const L = this.cfg.labels;
+    if (issue.state !== "open") {
+      await this.moveTo(issue.id, null); // 失敗したら、キューに残して次の機会にやり直す
+      this.pendingLabels.delete(runId);
+      this.retryQueue.delete(runId);
+      this.actions++;
+      this.log("info", "issue is closed; run ended", { runId });
+      return;
+    }
+    // ラベルを反映できていなければ、ai:ready は外し損ねたものかもしれない。ai:blocked があると、dispatchReady は着手しない
+    if (issue.labels.includes(L.ready) && !issue.labels.includes(L.blocked) && !this.pendingLabels.has(runId)) {
+      this.retryQueue.delete(runId);
+      return;
+    }
+    await this.recordStop(issue, runId, { kind: "needs_human", resumable: false, message: "再開を待つ間に `state.json` が無くなりました。" });
   }
 
   /** 起動の失敗も 1 回の再試行として数える。上限に達していれば停止にする。 */

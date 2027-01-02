@@ -236,7 +236,7 @@ GITHUB_TOKEN=... snpa start --check [-f <path> | <config>]
 1. **retryRecovery / flushLabels / flushCompletions**: 起動時の復旧に失敗した run の復旧をやり直す（「再起動復旧」）。次に、前回までに反映できなかった状態ラベル（`pendingLabel`）と、完了の記録（`completion`）に残った Draft の解除とコメントをやり直す。続けて、起動時に `state.json` を読めなかった run を止める（`stopUnreadableRuns`、「`state.json` を読めないとき」）。起動時に停止が未解決だった run は、issue が閉じていれば停止を閉じ、`blocked` の回答案が無ければ作り直す列に積む（`checkRecoveredStops`。「回答案の作成」）。
 2. **drainFinished**: 終了した子プロセスの結果を振り分ける（`handleExit`）。shutdown で止めたもの（`cancelledByUs`）は何もしない。処理に失敗した結果（`state.json` を保存できないなど）は次の tick に残し、他の run の処理は続ける。人が止めた run の扱いは [stop-run.md](stop-run.md)「終了の結果との組み合わせ」。
 3. **stopRequested**: 実行中の run のうち、人が `ai:running` を外す・`ai:needs-human` を付ける・issue を閉じる、のどれかをしたものに SIGTERM を送る。間をあけて 2 回確かめてから止め、終わるのは待たない（[stop-run.md](stop-run.md)）。
-4. **startDueRetries**: 再試行待ちのうち時刻が来たものを `resume` で再起動（同時実行数の範囲内）。`pendingLabel` が無いのに、`ai:needs-human` が付いているか `ai:running` が無い（= 人が変えた）issue は再開せず、`needs_human` の停止を作る。閉じた issue は停止を作らず、state を `done` にしてラベルを外す。起動の失敗も再試行として数える（下記）。待つ間に `state.json` が無くなった run は、`needs_human` の停止にする（回答は `abort` のみ）。
+4. **startDueRetries**: 再試行待ちのうち時刻が来たものを `resume` で再起動（同時実行数の範囲内）。`pendingLabel` が無いのに、`ai:needs-human` が付いているか `ai:running` が無い（= 人が変えた）issue は再開せず、`needs_human` の停止を作る。閉じた issue は停止を作らず、state を `done` にしてラベルを外す。起動の失敗も再試行として数える（下記）。待つ間に `state.json` が無くなった run は、`needs_human` の停止にする（回答は `abort` のみ）。ただし、閉じた issue はラベルを外すだけにし、`ai:ready` が付け直されていれば dispatchReady に任せる。
 5. **processReplies**: 全 run の `replies/` を見て、未処理の回答を適用または却下する。
 6. **dispatchReady**: `ai:ready` の issue を事前点検し、空きがあれば起動する。
 

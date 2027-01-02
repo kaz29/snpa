@@ -106,10 +106,62 @@ describe("起動時の復旧の途中で書き込みに失敗した run", { conc
     assert.equal(readStops(dirOf(s, 1)).length, 1, "停止は増えない");
     assert.equal(attemptsOf(s, 1), 1, "回答を待つので起動しない");
   });
+
+  it("やり直しを繰り返しても、投稿したコメントと反映したラベルを繰り返さない", T, async () => {
+    const s = setup();
+    const restore = await unwritableClosing(s, 1, { status: "running" });
+    const since = new Date().toISOString();
+    saveState(s.config.runsRoot, { ...stateOf(s, 1), completion: { id: "c1", since, comment: "前の完了" }, pendingLabel: { label: "ai:running", since } });
+    const obstacle = join(dirOf(s, 1), "state.json.tmp"); // 済んだことを state.json に記録できない
+    mkdirSync(obstacle);
+    let labeled = 0;
+    const setLabels = s.tracker.setLabels.bind(s.tracker);
+    s.tracker.setLabels = (...args) => {
+      labeled++;
+      return setLabels(...args);
+    };
+    try {
+      const orch = s.make();
+      orch.recover();
+      for (let i = 0; i < 3; i++) await orch.tick();
+      assert.equal(s.tracker.comments.get("1")!.filter((c) => c.body === "前の完了").length, 1);
+      assert.equal(labeled, 1);
+
+      rmdirSync(obstacle);
+      restore();
+      await settle(orch);
+      assert.deepEqual(s.tracker.labelsOf("1"), ["ai:review"]);
+      assert.equal(s.tracker.comments.get("1")!.filter((c) => c.body === "前の完了").length, 1);
+    } finally {
+      restore();
+    }
+  });
+
+  it("やり直す間に state.json が無くなれば、停止にする", T, async () => {
+    const s = setup();
+    const restore = await unwritableClosing(s, 1, { status: "running" });
+    try {
+      const orch = s.make();
+      orch.recover();
+      await orch.tick();
+      rmSync(join(dirOf(s, 1), "state.json"));
+      await orch.tick();
+      restore();
+      await settle(orch);
+      assert.deepEqual(s.tracker.labelsOf("1"), ["ai:needs-human"]);
+      assert.deepEqual(closings(s, 1), ["resumed", null]);
+      assert.deepEqual(lastStop(s, 1).allowedActions, ["abort"]);
+      assert.match(lastStop(s, 1).message, /state\.json.*無くな/);
+      assert.equal(attemptsOf(s, 1), 1);
+    } finally {
+      restore();
+    }
+  });
 });
 
 describe("再試行を待つ間に state.json が無くなった run", { concurrency: 3 }, () => {
-  async function lostWhileWaiting() {
+  /** 再試行を待つ間に state.json を消す。再試行の時刻は、まだ来ていない */
+  async function lost() {
     const c = clock();
     const s = setup({}, { now: c.now });
     s.tracker.add({ number: 1, title: "[flaky]", body, labels: ["ai:ready"] });
@@ -121,6 +173,11 @@ describe("再試行を待つ間に state.json が無くなった run", { concurr
       await s.orch.tick();
     }
     rmSync(join(dirOf(s, 1), "state.json"));
+    return { s, c };
+  }
+
+  async function lostWhileWaiting() {
+    const { s, c } = await lost();
     c.ms += 10;
     await settle(s.orch);
     return { s, c };
@@ -149,6 +206,42 @@ describe("再試行を待つ間に state.json が無くなった run", { concurr
     assert.deepEqual(s.tracker.labelsOf("1"), []);
     assert.deepEqual(closings(s, 1), ["aborted"]);
     assert.equal(attemptsOf(s, 1), 1);
+  });
+
+  it("閉じた issue なら、停止もコメントも作らず、ラベルを外す", T, async () => {
+    const { s, c } = await lost();
+    s.tracker.close("1");
+    c.ms += 10;
+    await settle(s.orch);
+    assert.deepEqual(s.tracker.labelsOf("1"), []);
+    assert.equal(readStops(dirOf(s, 1)).length, 0);
+    assert.equal(s.tracker.comments.get("1"), undefined);
+  });
+
+  it("run のファイルを消して ai:ready を付け直せば、新しい run として始める", T, async () => {
+    const { s, c } = await lost();
+    rmSync(dirOf(s, 1), { recursive: true });
+    s.tracker.issues.get("1")!.title = "[ok]";
+    s.tracker.humanLabels("1", "ai:ready");
+    c.ms += 10;
+    await settle(s.orch);
+    assert.deepEqual(s.tracker.labelsOf("1"), ["ai:review"]);
+    assert.equal(readStops(dirOf(s, 1)).length, 0);
+  });
+
+  it("issue を取得できなければ何も決めず、次の機会に確かめる", T, async () => {
+    const { s, c } = await lost();
+    s.tracker.close("1");
+    s.tracker.failNext("getIssue", 1);
+    c.ms += 10;
+    await s.orch.tick();
+    assert.equal(readStops(dirOf(s, 1)).length, 0);
+    assert.equal(s.orch.pendingRetries, 1);
+    assert.deepEqual(s.tracker.labelsOf("1"), ["ai:running"]);
+
+    c.ms += 10;
+    await settle(s.orch);
+    assert.deepEqual(s.tracker.labelsOf("1"), []);
   });
 });
 

@@ -142,24 +142,34 @@ describe("待ち始めたことのログ", { concurrency: 4 }, () => {
 });
 
 describe("最初の公開より前の形式の state.json（docs/specs/issue-248.md）", { concurrency: 2 }, () => {
-  for (const [what, state] of [
-    ["awaiting_approval", { status: "awaiting_approval" }],
-    ["pendingEscalation", { status: "done", pendingEscalation: "x" }],
-  ] as const) {
-    it(`${what} が残っていても起動は止めず、読めない記録として扱う`, T, async () => {
-      const s = setup();
-      const dir = join(s.config.runsRoot, "issue-9");
-      mkdirSync(dir, { recursive: true });
-      writeFileSync(join(dir, "state.json"), JSON.stringify(state));
-      const gh = await serve();
-      const p = run(s, [writeConfig(s, gh.apiBase)]);
-      await p.wait(() => p.started().length >= 1 && gh.lists >= 2);
-      await p.stop();
-      assert.ok(p.logs().some((l) => l.message === "state is unreadable; not recovering" && l.runId === "issue-9"), p.output());
-      // 人が調べられるように、記録は書き換えない
-      assert.equal(readFileSync(join(dir, "state.json"), "utf8"), JSON.stringify(state));
-    });
-  }
+  // 必須の項目はそろえ、以前の形式の値だけが違う state にする
+  const base = {
+    runId: "issue-9", issueId: "9", issueNumber: 9,
+    branch: "ai/issue-9", baseSha: "0".repeat(40), specPath: "docs/specs/issue-9.md", stack: "node",
+  };
+  const start = async (state: Record<string, unknown>) => {
+    const s = setup();
+    const dir = join(s.config.runsRoot, "issue-9");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "state.json"), JSON.stringify(state));
+    const gh = await serve();
+    const p = run(s, [writeConfig(s, gh.apiBase)]);
+    await p.wait(() => p.started().length >= 1 && gh.lists >= 2);
+    await p.stop();
+    return { p, path: join(dir, "state.json") };
+  };
+
+  it("awaiting_approval が残っていても起動は止めず、読めない記録として扱う", T, async () => {
+    const state = { ...base, status: "awaiting_approval" };
+    const { p, path } = await start(state);
+    assert.ok(p.logs().some((l) => l.message === "state is unreadable; not recovering" && l.runId === "issue-9"), p.output());
+    // 人が調べられるように、記録は書き換えない
+    assert.equal(readFileSync(path, "utf8"), JSON.stringify(state));
+  });
+
+  it("pendingEscalation が残っていても起動は止めない", T, async () => {
+    await start({ ...base, status: "done", pendingEscalation: "x" });
+  });
 });
 
 describe("起動せずに終わるときは、待ち始めたことのログを出さない", { concurrency: 4 }, () => {

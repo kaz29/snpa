@@ -103,7 +103,7 @@ flowchart LR
 
 重複は、設定の形が正しければ、ほかの誤り（相対パスの `runsRoot`、`proposer` が無い）があるプロジェクトも含めて調べる。相対パスの `runsRoot` は、指す場所が決まらないので比べない。
 
-**起動**（`src/start.ts`）。1 件の `snpa start` も同じ経路を通る。全プロジェクトの `runsRoot` の占有と持ち主の確認（「runsRoot の占有と持ち主」）と、以前の版の state の確認を、先に済ませる。1 つでも失敗したら、取得済みの占有を手放して 1 で終わる。
+**起動**（`src/start.ts`）。1 件の `snpa start` も同じ経路を通る。全プロジェクトの `runsRoot` の占有と持ち主の確認（「runsRoot の占有と持ち主」）を、先に済ませる。1 つでも失敗したら、取得済みの占有を手放して 1 で終わる。
 
 **全体の枠**（`src/orchestrator/slots.ts`）。同時に動く sandbox の合計を `--max-runs`（既定 3）までにする。各設定の `concurrency` も効く。
 

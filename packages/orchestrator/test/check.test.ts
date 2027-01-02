@@ -6,6 +6,7 @@ import type { AddressInfo } from "node:net";
 import { join, relative, resolve } from "node:path";
 import { text } from "node:stream/consumers";
 import { describe, it } from "node:test";
+import { DOCTOR_WARN } from "@snpa/common";
 import { diagnose, formatChecks, type Check, type CheckOptions } from "../src/check.js";
 import { Config, Labels } from "../src/orchestrator/config.js";
 import { SNPA, setup, sh } from "./helpers.js";
@@ -131,6 +132,22 @@ describe("起動前の点検", { concurrency: true }, () => {
       const checks = await run({ ...config, runsRoot });
       assert.deepEqual(levels(of(checks, "runsRoot")), ["ng"]);
       assert.deepEqual(levels(of(checks, "sandbox.cli")), ["ok"]);
+    }
+  });
+
+  it("sandbox.cli: doctor の注意は、日本語と英語のどちらで書かれていても、--check の結果に出る", async () => {
+    const { config } = base();
+    assert.equal(DOCTOR_WARN.ja, "注意");
+    assert.match(DOCTOR_WARN.en, /^[A-Za-z]+$/);
+    for (const mark of [DOCTOR_WARN.ja, DOCTOR_WARN.en]) {
+      const output = `OK   git: ${mark} ではない行\n${mark} ディスク: 少ない\n\nready`;
+      const cli = [process.execPath, "-e", `console.log(${JSON.stringify(output)})`, "--"];
+      const checks = await run({ ...config, sandbox: { ...config.sandbox, cli } });
+      const [c] = of(checks, "sandbox.cli");
+      assert.equal(c!.level, "warn", mark);
+      assert.ok(c!.detail.includes(`${mark} ディスク: 少ない`), c!.detail);
+      assert.doesNotMatch(c!.detail, /OK   git/);
+      assert.match(formatChecks(checks), /ディスク: 少ない/);
     }
   });
 

@@ -1,3 +1,5 @@
+import assert from "node:assert/strict";
+
 /** 名前からは秘密情報と分からない環境変数。スタックの composerAuth を見て伏せることを確かめる */
 export const ENV = { github: "MY_COMPOSER_GH_PAT", user: "MY_COMPOSER_USER", password: "MY_COMPOSER_PW", bearer: "MY_COMPOSER_PAT" };
 export const BASIC_HOST = "repo.example.com";
@@ -12,6 +14,7 @@ export const BEARER = "bearvalue0123456789XYZ";
 export const escaped = (value: string) => JSON.stringify(value).slice(1, -1);
 /** 秘密情報と、その一部。エスケープを重ねても（docker inspect など）、記号の無い部分は変わらない */
 export const SECRETS = [GITHUB_PAT, PASSWORD, escaped(PASSWORD), "pw7Marker", BEARER];
+export const assertNoSecret = (text: string, what = "") => SECRETS.forEach((s) => assert.ok(!text.includes(s), `${what} に秘密情報があります: ${s}`));
 
 export const VALUES: Record<string, string> = { [ENV.github]: GITHUB_PAT, [ENV.user]: USER, [ENV.password]: PASSWORD, [ENV.bearer]: BEARER };
 export const setValues = () => void Object.assign(process.env, VALUES);

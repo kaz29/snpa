@@ -5,7 +5,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { AddressInfo } from "node:net";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { after, describe, it } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { Labels } from "../src/orchestrator/config.js";
 import { commandLineOf } from "../src/orchestrator/runner.js";
 import { FakeTracker } from "./fakes.js";
@@ -83,8 +83,8 @@ function writeConfig(s: Setup, repo: Record<string, unknown> = {}, top: Record<s
   return path;
 }
 
-function run(s: Setup, args: string[]) {
-  const child = spawn(process.execPath, [...START, ...args], { cwd: s.root, env: { ...process.env, GITHUB_TOKEN: TOKEN }, stdio: ["ignore", "pipe", "pipe"] });
+function run(s: Setup, args: string[], extraEnv: NodeJS.ProcessEnv = {}) {
+  const child = spawn(process.execPath, [...START, ...args], { cwd: s.root, env: { ...process.env, GITHUB_TOKEN: TOKEN, ...extraEnv }, stdio: ["ignore", "pipe", "pipe"] });
   children.push(child);
   let stdout = "";
   let stderr = "";
@@ -491,8 +491,22 @@ describe("持ち主のリポジトリ", { concurrency: 4 }, () => {
   it("持ち主は recover() より前に書き残す", T, async () => {
     const { s } = await prepare();
     mkdirSync(dirOf(s, 9), { recursive: true });
-    writeFileSync(join(dirOf(s, 9), "state.json"), JSON.stringify({ status: "awaiting_approval" }));
-    await run(s, [writeConfig(s)]).refused(); // 以前の版の run があるので、recover() が止める
+    writeFileSync(join(dirOf(s, 9), "state.json"), "{ broken");
+    // state.json は recover() が読む。読もうとしたところでプロセスを落とし、それより後の処理をさせない
+    const hook = join(s.root, "die-on-state.mjs");
+    writeFileSync(hook, [
+      'import fs from "node:fs";',
+      'import { syncBuiltinESMExports } from "node:module";',
+      "const read = fs.readFileSync;",
+      "fs.readFileSync = (path, ...rest) => {",
+      '  if (/issue-9[\\/\\\\]state\\.json$/.test(String(path))) process.exit(70);',
+      "  return read(path, ...rest);",
+      "};",
+      "syncBuiltinESMExports();",
+    ].join("\n"));
+    const first = run(s, [writeConfig(s)], { NODE_OPTIONS: `--import ${pathToFileURL(hook).href}` });
+    await first.refused();
+    assert.equal(await first.exit(), 70, first.output());
     rmSync(dirOf(s, 9), { recursive: true });
     await run(s, [writeConfig(s, { name: "another" })]).refused();
   });

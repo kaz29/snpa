@@ -141,6 +141,27 @@ describe("待ち始めたことのログ", { concurrency: 4 }, () => {
   });
 });
 
+describe("最初の公開より前の形式の state.json（docs/specs/issue-248.md）", { concurrency: 2 }, () => {
+  for (const [what, state] of [
+    ["awaiting_approval", { status: "awaiting_approval" }],
+    ["pendingEscalation", { status: "done", pendingEscalation: "x" }],
+  ] as const) {
+    it(`${what} が残っていても起動は止めず、読めない記録として扱う`, T, async () => {
+      const s = setup();
+      const dir = join(s.config.runsRoot, "issue-9");
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "state.json"), JSON.stringify(state));
+      const gh = await serve();
+      const p = run(s, [writeConfig(s, gh.apiBase)]);
+      await p.wait(() => p.started().length >= 1 && gh.lists >= 2);
+      await p.stop();
+      assert.ok(p.logs().some((l) => l.message === "state is unreadable; not recovering" && l.runId === "issue-9"), p.output());
+      // 人が調べられるように、記録は書き換えない
+      assert.equal(readFileSync(join(dir, "state.json"), "utf8"), JSON.stringify(state));
+    });
+  }
+});
+
 describe("起動せずに終わるときは、待ち始めたことのログを出さない", { concurrency: 4 }, () => {
   const assertSilent = async (p: ReturnType<typeof run>, codes: number[]) => {
     const code = await p.exitCode();
@@ -169,10 +190,10 @@ describe("起動せずに終わるときは、待ち始めたことのログを�
     await assertSilent(run(s, [writeConfig(s, "http://127.0.0.1:1", { proposer: undefined })]), [2]);
   });
 
-  it("以前の版で処理中だった run が残っている", T, async () => {
+  it("runsRoot が別のリポジトリのもの", T, async () => {
     const s = setup();
-    mkdirSync(join(s.config.runsRoot, "issue-9"), { recursive: true });
-    writeFileSync(join(s.config.runsRoot, "issue-9", "state.json"), JSON.stringify({ status: "awaiting_approval" }));
+    mkdirSync(s.config.runsRoot, { recursive: true });
+    writeFileSync(join(s.config.runsRoot, "snpa-owner.json"), JSON.stringify({ apiBase: "http://127.0.0.1:1", owner: "o", name: "another" }));
     await assertSilent(run(s, [writeConfig(s, "http://127.0.0.1:1")]), [1]);
   });
 });

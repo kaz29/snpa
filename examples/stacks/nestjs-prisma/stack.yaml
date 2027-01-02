@@ -1,14 +1,14 @@
-# NestJS + Prisma + PostgreSQL 用のサンプル。~/.snpa/stacks/ に写して使う。前提は docs/services.md の「Prisma を使うサンプル」。
-# image、setup、lint、depDirs、lockfiles は node-npm から継承する。
+# Sample for NestJS + Prisma + PostgreSQL. Copy it into ~/.snpa/stacks/ to use it. For prerequisites, see the section on the Prisma samples in docs/services.md.
+# image, setup, lint, depDirs, and lockfiles are inherited from node-npm.
 extends: node-npm
-# スキーマの変更を反映するため、generate は setup ではなく test に書く（setup はロックファイルが同じなら省かれる）
+# generate goes in test, not setup, so that schema changes are reflected (setup is skipped while the lockfiles are unchanged)
 test: npx prisma generate && npx prisma migrate deploy && npm test && npm run test:e2e
-allowHosts: # 継承元のリストは置き換わるので、npm の宛先も書く
+allowHosts: # This replaces the inherited list, so the npm host is listed too
   - registry.npmjs.org
-  - binaries.prisma.sh # Prisma のエンジン
+  - binaries.prisma.sh # Prisma engines
 env:
-  DATABASE_URL: postgresql://test:test@db:5432/test # 使い捨ての値。本物のパスワードを書かない
-  CHECKPOINT_DISABLE: "1" # Prisma の更新の確認と利用統計を止める
+  DATABASE_URL: postgresql://test:test@db:5432/test # Throwaway value. Do not write a real password
+  CHECKPOINT_DISABLE: "1" # Disable Prisma update checks and telemetry
 services:
   db:
     image: postgres:16-alpine

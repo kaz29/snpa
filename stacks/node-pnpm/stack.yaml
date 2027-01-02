@@ -1,8 +1,8 @@
-# pnpm を使う Node.js プロジェクト用のサンプル。項目の説明は docs/cli-spec.md の「スタック定義」。
-# Claude CLI は、起動時にこのイメージへ足される（docs/container.md）。
+# Sample for Node.js projects that use pnpm. See the stack definition section of docs/cli-spec.md for each field.
+# The Claude CLI is added to this image at startup (docs/container.md).
 image: node:22-bookworm
 setup:
-  # スクリプトの中から呼ばれる pnpm も使えるようにする（~/.local/bin には PATH が通っている）
+  # Make pnpm available to calls from inside scripts too (~/.local/bin is on PATH)
   - mkdir -p ~/.local/bin && corepack enable --install-directory ~/.local/bin pnpm
   - pnpm install --frozen-lockfile
 test: pnpm test
@@ -12,15 +12,15 @@ depDirs:
   - packages/*/node_modules
 lockfiles:
   - pnpm-lock.yaml
-allowHosts: # コンテナから通信してよい宛先。足りなければ、断った宛先が run のログに出る（docs/egress.md）
+allowHosts: # Hosts the container may connect to. If one is missing, the refused host appears in the run log (docs/egress.md)
   - registry.npmjs.org
 env:
-  CI: "true" # 端末が無くても、確認を求めて止まらないようにする
+  CI: "true" # Do not stop to ask for confirmation when there is no terminal
   COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
   COREPACK_HOME: /cache/corepack
-  NODE_OPTIONS: --disable-warning=UNDICI-EHPA # 外への出口を使うと node の起動のたびに出る警告を消す
+  NODE_OPTIONS: --disable-warning=UNDICI-EHPA # Suppress the warning printed on every node startup when the outbound proxy is used
   npm_config_store_dir: /cache/pnpm
 conventions: conventions.md
 reviewPoints:
-  - セキュリティ（入力の検証、秘密情報の扱い）
-  - テストの網羅性（異常系と境界値を含む）
+  - Security (input validation, handling of secrets)
+  - Test coverage (including error cases and boundary values)

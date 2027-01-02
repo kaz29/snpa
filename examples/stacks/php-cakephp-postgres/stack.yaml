@@ -1,11 +1,11 @@
-# CakePHP + PostgreSQL 用のサンプル。~/.snpa/stacks/ に写して使う。前提は docs/container.md の「PHP の版と拡張」。
-# setup、test、depDirs、lockfiles、allowHosts は php-composer から継承する。
+# Sample for CakePHP + PostgreSQL. Copy it into ~/.snpa/stacks/ to use it. For prerequisites, see the section on PHP versions and extensions in docs/container.md.
+# setup, test, depDirs, lockfiles, and allowHosts are inherited from php-composer.
 extends: php-composer
-image: my-cakephp:8.4 # 隣の Dockerfile からビルドする
-lint: composer cs-check # 無ければこの行を消す
+image: my-cakephp:8.4 # Built from the Dockerfile next to this file
+lint: composer cs-check # Remove this line if you do not have it
 env:
-  # 使い捨ての値。本物のパスワードを書かない。? の後ろは、ひな形の config/app.php の値を上書きする。
-  # encoding: ひな形の utf8mb4 は PostgreSQL に無い。cacheMetadata: マイグレーションを直した後に、古いテーブル定義を使わせない
+  # Throwaway value. Do not write a real password. The part after ? overrides values in config/app.php of the app skeleton.
+  # encoding: PostgreSQL has no utf8mb4, which the skeleton uses. cacheMetadata: do not use stale table definitions after a migration is fixed
   DATABASE_TEST_URL: postgres://test:test@db/test?encoding=utf8&cacheMetadata=false
 services:
   db:

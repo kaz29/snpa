@@ -1110,8 +1110,15 @@ export class Orchestrator {
     if (state?.status !== "running") return false;
     const { status } = this.checkStatus(runId);
     if (!status || status.state === "running" || status.state === "cancelled") return false;
+    let issue: Issue;
     try {
-      const issue = await this.d.tracker.getIssue(state.issueId);
+      issue = await this.d.tracker.getIssue(state.issueId);
+    } catch (e) {
+      this.retryQueue.set(runId, this.now().getTime() + this.cfg.retryBackoffMs);
+      this.log("error", "failed to get issue; will try again", { runId, error: (e as Error).message });
+      return true;
+    }
+    try {
       // pendingLabel が残っていれば、ラベルは更新漏れなので、人の操作とはみなさない
       const signal = this.stopSignal(issue);
       const stop = signal && (signal === "closed" || !state.pendingLabel) ? signal : undefined;

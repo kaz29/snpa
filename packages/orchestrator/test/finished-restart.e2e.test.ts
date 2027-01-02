@@ -169,6 +169,27 @@ describe("再起動: 終わっていた run は、sandbox を起動せずに結�
     assert.deepEqual([attemptsOf(s, 1), stateOf(s, 1).retries], [2, 1]);
   });
 
+  it("issue を取得できなければ、間隔を空けてから結果を扱う", T, async () => {
+    const c = clock();
+    const s = await finishedButUnhandled("[blocked]", { retryBackoffMs: 60_000 }, { now: c.now });
+    const started = watchStart(s);
+    let calls = 0;
+    const getIssue = s.tracker.getIssue.bind(s.tracker);
+    s.tracker.getIssue = (id) => (calls++, getIssue(id));
+    s.tracker.failNext("getIssue", 1);
+    const next = s.make();
+    next.recover();
+    for (let i = 0; i < 3; i++) await next.tick();
+    assert.equal(calls, 1, "間隔を空ける間は、取得し直さない");
+    assert.equal(stateOf(s, 1).status, "running");
+
+    c.ms += 60_000;
+    await settle(next);
+    assert.deepEqual(started, []);
+    assert.equal(lastStop(s, 1).kind, "blocked");
+    assert.deepEqual(s.tracker.labelsOf("1"), ["ai:blocked"]);
+  });
+
   it("再試行を使い切っていれば、起動せずに失敗の停止にする", T, async () => {
     const s = await finishedButUnhandled("[flaky]", { maxRetries: 0 });
     const started = watchStart(s);

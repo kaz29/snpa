@@ -36,3 +36,15 @@ blocked by #172
 - `/snpa-watch` のスキルの英訳（#284）
 
 > #173 と両方が入るまでは、npm に公開しない。表示に 2 つの言語が混ざるため。
+
+
+## 確定事項（Issue #174 / 承認: kaz）
+
+### japanese-from-other-packages: orchestrator の表示や issue のコメントには、`packages/common` と `packages/sandbox` が作る日本語の文も混ざります。これらは対象外（#173）ですが、#174 ではどう扱いますか？ (a) 日本語のまま #173 に任せ、#174 の受け入れ条件は orchestrator の中の文だけで判定する。(b) common の文のうち orchestrator で表示するものは、#174 で訳す（sandbox の文は #173 のまま）。
+
+#174 で訳すのは、`packages/orchestrator` の中に書かれた文だけとする。`packages/common` と `packages/sandbox` が作る文は、orchestrator の表示、停止の理由、issue のコメントに出るものも含めて #173 で訳し、#174 では変更しない。
+
+- #174 の受け入れ条件「snpa 自身の文に日本語が出ない」「issue のコメント、停止の理由、「確定事項」の見出しが英語になる」は、orchestrator の中に書かれた文で判定する。common と sandbox から受け取って埋め込む文（`unseenReason`、`CHECK_SNPA_VERSIONS`、停止や回答の記録を読めないときの理由、`shimNote`、doctor の出力、`status.error.message` など）は判定から外す。
+- 受け取った文は、orchestrator で訳したり置き換えたりせず、そのまま表示・記録する。その前後にある orchestrator の文は英語にする。
+- テストで判定から外す文は、common または sandbox から来るものだと分かるように、対象を絞って書く。
+- common と sandbox から来る文も含めて英語の表示に日本語が出ないことは、#173 と #174 の両方が入った後、npm に公開する前に確かめる。

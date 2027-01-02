@@ -15,7 +15,9 @@ test('Copilot CLI の設計文書が docs/ にあり、設計書の一覧から�
 });
 
 test('Copilot CLI の設計文書の相対リンクは、存在するファイルを指す', () => {
-  const broken = [...readFileSync(DESIGN, 'utf8').matchAll(/\]\(([^)\s#]+)(#[^)\s]*)?\)/g)]
+  // コードブロックの中は、ほかのファイルに当てる差分の例なので、リンクの基準の場所が違う。
+  const text = readFileSync(DESIGN, 'utf8').replace(/^```[^\n]*\n[\s\S]*?^```[^\n]*$/gm, '');
+  const broken = [...text.matchAll(/\]\(([^)\s#]+)(#[^)\s]*)?\)/g)]
     .map((m) => m[1]!)
     .filter((target) => !/^[a-z]+:/i.test(target))
     .filter((target) => !existsSync(resolve(dirname(DESIGN), target)));

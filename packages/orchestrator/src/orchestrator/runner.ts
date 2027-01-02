@@ -12,6 +12,8 @@ export interface RunExit {
   stalled: boolean;
   /** オーケストレーター側の都合（shutdown）で止めた */
   cancelledByUs: boolean;
+  /** 起動はしたが続けられないので止めた理由。起動の失敗として扱う */
+  startError?: Error;
 }
 
 export interface RunHandle {
@@ -134,7 +136,12 @@ export class ProcessRunner implements SandboxRunner {
       },
     });
     closeSync(logFd);
-    if (child.pid) writeFileSync(pidPathOf(req.outputDir), String(child.pid)); // 強制終了された後の再起動で使う
+    let startError: Error | undefined;
+    try {
+      if (child.pid) writeFileSync(pidPathOf(req.outputDir), String(child.pid)); // 強制終了された後の再起動で使う
+    } catch (e) {
+      startError = new Error(`sandbox.pid を書けませんでした。書き込めるようにしてください: ${(e as Error).message}`);
+    }
 
     const startedAt = Date.now();
     let stalled = false;
@@ -166,12 +173,19 @@ export class ProcessRunner implements SandboxRunner {
       }
     }, this.opts.monitorIntervalMs);
 
+    // PID を残せない sandbox は、再起動後に見つけられず二重に起動しうるので、続けさせない
+    if (startError) terminate();
+
     const done = new Promise<RunExit>((resolve) => {
       const finish = (exitCode: number | null, signal: string | null) => {
         clearInterval(monitor);
         if (killTimer) clearTimeout(killTimer);
-        rmSync(pidPathOf(req.outputDir), { force: true });
-        resolve({ runId: req.runId, exitCode, signal, stalled, cancelledByUs });
+        try {
+          rmSync(pidPathOf(req.outputDir), { force: true });
+        } catch {
+          // 残っても、次の起動の stopOrphan が確かめる。ここで例外を出すと、オーケストレーターごと落ちる
+        }
+        resolve({ runId: req.runId, exitCode, signal, stalled, cancelledByUs, startError });
       };
       child.on("close", (code, signal) => finish(code, signal));
       child.on("error", () => finish(null, null)); // 起動失敗

@@ -241,7 +241,7 @@ sequenceDiagram
 - issue を開き直して続けるときは `ai:ready` を付ける。ただし、閉じている間に上の確認が行われていなければ、停止は未解決のままで `ai:blocked` も残っている（`factory inbox` に出る）。この場合 `ai:ready` は効かないので、停止に `resume` で回答して続けるか、`abort` してから `ai:ready` を付ける。
 
 ## 再起動時の復旧
-`recover()` は、`state.json` が無いものも含めて run ディレクトリごとに次の順で調べる。
+`recover()` は、`state.json` が無いものも含めて run ディレクトリごとに次の順で調べる。途中で失敗した run は、`tick` ごとに最初からやり直す。ただし、残っているラベルの更新とコメントなどは、最初に読めたときに 1 回だけ読み込む（済んだことを `state.json` に書けない間に、繰り返さないため）。やり直す間に `running` / `retry_wait` の run の `state.json` が無くなったら、再試行を待つ間に無くなった場合と同じ扱いにする（[orchestrator.md](orchestrator.md)「tick の処理順」の 4）。
 
 1. `lastClosed` の停止に `closed.json` や `receipts/`（`replyId` があるとき）が無ければ補う。`accepted` の `receipts/` があるのに `closed.json` が無い停止も、回答の `action` に合わせて補う
 2. 最後の停止より前に未解決の停止があれば、`superseded` で閉じる

@@ -1,5 +1,5 @@
-# 規約（Node.js + pnpm）
+# Conventions (Node.js + pnpm)
 
-- 対象リポジトリの既存の書き方、ディレクトリ構成、lint の設定に合わせる。
-- 依存パッケージは、指示書で必要とされる場合だけ追加する。追加したら `pnpm-lock.yaml` も一緒にコミットする。
-- テストを通すために、既存のテストを削除したり無効にしたりしない。
+- Follow the target repository's existing style, directory structure, and lint configuration.
+- Add dependencies only when the spec requires them. If you add one, commit `pnpm-lock.yaml` together with it.
+- Do not delete or disable existing tests to make the tests pass.

@@ -15,6 +15,13 @@ const NAME = "php-cakephp-postgres";
 const SAMPLE_PATH = `examples/stacks/${NAME}`;
 const SAMPLE = resolve(ROOT, SAMPLE_PATH);
 const read = (path: string) => readFileSync(resolve(ROOT, path), "utf8");
+const JAPANESE = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}\u3000-\u303F\uFF00-\uFFEF]/u;
+const japaneseLines = (path: string) => read(path).split("\n").filter((l) => JAPANESE.test(l));
+/** 規約の 1 行が、patterns をすべて満たす */
+function assertRule(text: string, ...patterns: RegExp[]) {
+  assert.ok(text.split("\n").some((line) => patterns.every((p) => p.test(line))), `規約に書く: ${patterns.join(" ")}`);
+}
+const NEVER = /\b(not|never)\b|n't\b/i;
 
 /** README の手順と同じく、利用者の置き場に写す */
 function copied() {
@@ -92,10 +99,14 @@ describe("CakePHP + PostgreSQL のサンプルのスタック", () => {
       assert.ok(own.includes(line), `元の規約を写す: ${line}`);
     }
     assert.match(own, /config\/Migrations/);
-    assert.match(own, /書き換えない/);
-    assert.match(own, /空に戻る/);
-    assert.match(own, /tests\/bootstrap\.php.*Migrator/);
-    assert.match(own, /config\/app_local\.php.*コミットしない/);
+    assertRule(own, /migration/i, NEVER, /rewrite|edit|modify|change/i);
+    assertRule(own, /\b(DB|database)\b/i, /\b(empty|emptied|wiped|cleared)\b/i);
+    assertRule(own, /tests\/bootstrap\.php/, /Migrator/);
+    assertRule(own, /config\/app_local\.php/, NEVER, /commit/i);
+  });
+
+  it("stack.yaml と conventions.md に日本語が無い", () => {
+    for (const file of ["stack.yaml", "conventions.md"]) assert.deepEqual(japaneseLines(`${SAMPLE_PATH}/${file}`), [], file);
   });
 
   it("同梱のスタックには加えない", () => {
@@ -204,12 +215,16 @@ for (const sample of PRISMA) {
         assert.ok(own.includes(line), `元の規約を写す: ${line}`);
       }
       assert.match(own, /npx prisma migrate dev --name/);
-      assert.match(own, /書き換えない/);
-      assert.match(own, /自分が作った.*編集も削除もしない.*新しいマイグレーションを足す/);
+      assertRule(own, /existing|applied/i, /migration/i, NEVER, /rewrite|edit|modify|change/i);
+      assertRule(own, /\byou(r|rself)?\b/i, /\b(neither|not|never)\b/i, /edit|modify|change/i, /delete|remove/i, /new migration/i);
       assert.ok(own.includes("npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --script"), "migrate dev が確認を求めて失敗するときの、代わりの手順を書く");
-      assert.match(own, /クライアント.*コミットしない/);
-      assert.match(own, /空に戻る/);
-      assert.match(own, /prisma migrate reset.*使わない/);
+      assertRule(own, /client/i, NEVER, /commit/i);
+      assertRule(own, /\b(DB|database)\b/i, /\b(empty|emptied|wiped|cleared)\b/i, /test/i);
+      assertRule(own, /prisma migrate reset/, NEVER, /\b(use|run)\b/i);
+    });
+
+    it("stack.yaml と conventions.md に日本語が無い", () => {
+      for (const file of ["stack.yaml", "conventions.md"]) assert.deepEqual(japaneseLines(`${path}/${file}`), [], file);
     });
 
     it("同梱のスタックには加えない", () => {

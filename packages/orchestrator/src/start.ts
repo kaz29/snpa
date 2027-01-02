@@ -17,7 +17,6 @@ import type { Logger } from "./orchestrator/ports.js";
 import { ProcessRunner } from "./orchestrator/runner.js";
 import { RunsRootError, claimOwner, lockRunsRoot } from "./orchestrator/runs-root.js";
 import { Slots } from "./orchestrator/slots.js";
-import { LegacyStateError, assertNoLegacyStates } from "./orchestrator/state.js";
 import { defaultProjectsDir, loadProjects, type Project } from "./projects.js";
 import { REMOVED_COPILOT, usesRemovedCopilot } from "./proposer/removed.js";
 import { readYaml } from "./yaml.js";
@@ -232,11 +231,9 @@ async function run(targets: Target[], opts: RunOptions): Promise<number> {
       releases.push(lockRunsRoot(current.config.runsRoot));
       claimOwner(current.config);
     }
-    // 一部だけを復旧した状態にしないよう、先に全部を確かめる
-    for (current of targets) assertNoLegacyStates(current.config.runsRoot);
     return await serve(targets, opts);
   } catch (e) {
-    if (!(e instanceof RunsRootError) && !(e instanceof LegacyStateError)) throw e;
+    if (!(e instanceof RunsRootError)) throw e;
     console.error(about(current?.name, e.message));
     return 1;
   } finally {

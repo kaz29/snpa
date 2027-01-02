@@ -135,41 +135,6 @@ export async function emptyTrash(runsRoot: string): Promise<void> {
   await rm(trashDir(runsRoot), { recursive: true, force: true, maxRetries: 3 });
 }
 
-/** コメントで承認していた版の state.json が、処理の途中で残っている。 */
-export class LegacyStateError extends Error {
-  constructor(readonly runs: { runId: string; reason: string }[]) {
-    super(
-      [
-        "以前の版（issue コメントと ai:approved による承認）で処理中だった run が残っているため、起動できません。",
-        ...runs.map((r) => `- ${r.runId}: ${r.reason}`),
-        "以前の版で片付けてから起動してください（docs/human-loop.md「移行」）。",
-      ].join("\n"),
-    );
-    this.name = "LegacyStateError";
-  }
-}
-
-/** 旧 state が 1 つでも残っていれば、対象をすべて示して LegacyStateError。JSON として読めないものは壊れた state として別に扱う。 */
-export function assertNoLegacyStates(runsRoot: string): void {
-  if (!existsSync(runsRoot)) return;
-  const runs: { runId: string; reason: string }[] = [];
-  for (const d of readdirSync(runsRoot, { withFileTypes: true })) {
-    if (!d.isDirectory()) continue;
-    let s: { status?: unknown; pendingEscalation?: unknown } | null;
-    try {
-      s = JSON.parse(readFileSync(join(runDir(runsRoot, d.name), "state.json"), "utf8"));
-    } catch {
-      continue;
-    }
-    const reasons = [
-      s?.status === "awaiting_approval" ? "承認待ち（awaiting_approval）" : "",
-      s?.pendingEscalation !== undefined ? "issue に伝えられていない停止（pendingEscalation）" : "",
-    ].filter(Boolean);
-    if (reasons.length) runs.push({ runId: d.name, reason: reasons.join("、") });
-  }
-  if (runs.length) throw new LegacyStateError(runs);
-}
-
 /** 全 run の state を読む。読めないものは broken に分け、他の run の読み取りを止めない。 */
 export function listStates(runsRoot: string): { states: RunStateFile[]; broken: { runId: string; error: StateUnreadableError }[] } {
   const states: RunStateFile[] = [];

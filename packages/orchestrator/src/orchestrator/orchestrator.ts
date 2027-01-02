@@ -40,7 +40,6 @@ import { retireStatus, type RunExit, type RunHandle, type SandboxRunner } from "
 import {
   RunStateFile,
   StateUnreadableError,
-  assertNoLegacyStates,
   emptyTrash,
   listRunIds,
   listStates,
@@ -260,10 +259,8 @@ export class Orchestrator {
 
   /**
    * 再起動後の復旧: state.json から「実行中だったもの」「再試行待ち」「反映できていないラベル」「投稿できていないコメント」「外していない Draft」を拾い直す。
-   * 以前の版で処理中だった run が残っていれば LegacyStateError。
    */
   recover(): void {
-    assertNoLegacyStates(this.cfg.runsRoot);
     const { states, broken } = listStates(this.cfg.runsRoot);
     for (const { runId, error } of broken) {
       this.log("error", "state is unreadable; not recovering", { runId, error: error.message });

@@ -1,9 +1,11 @@
 /**
  * テスト用の偽 sandbox CLI。契約（request.json → status.json / events.jsonl / 終了コード）だけを実装する。
+ * タイトルの {status:<壊し方>} は最終状態の、{always:<壊し方>} は実行中も含むすべての status.json を書き換える（版が混ざった想定）。
+ * 壊し方: phase | state | kind（知らない値）| broken（JSON でない）| none（消す）| extra（知らない項目を足すだけ。読める）
  * issue タイトルの [scenario] で挙動を切り替える: ok | loop | blocked | blocked_empty | cancelled | flaky | crash | fatal | fatal10 | stall | hang | slow_stop | stop | stop_ok | stop_blocked | stop_fail | partial_fatal | partial_cancelled | partial_token | loop_blocked | loop_crash | gate | blocked_gate | no_pr | other_pr
  */
 import { execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { EXIT_CODES, JsonlEventWriter, RunEvent, RunRequest, SCHEMA_VERSION, Status, writeStatusAtomic } from "@snpa/common";
 
@@ -33,6 +35,21 @@ const attempt = (existsSync(attemptFile) ? Number(readFileSync(attemptFile, "utf
 writeFileSync(attemptFile, String(attempt));
 
 const startedAt = now();
+const tamper = /\{(status|always):(\w+)\}/.exec(req.issue.title);
+/** 契約どおりに書いた status.json を、新しい版の CLI が書いたものなどに置き換える */
+function tamperStatus(how: string): void {
+  const path = join(out, "status.json");
+  if (how === "none") return rmSync(path);
+  if (how === "broken") return writeFileSync(path, "{");
+  const s = JSON.parse(readFileSync(path, "utf8"));
+  if (how === "phase") s.phase = "deploy";
+  if (how === "state") s.state = "paused";
+  if (how === "kind") s.blockers[0].kind = "new_kind";
+  if (how === "extra") {
+    for (const o of [s, s.loop, s.pr, s.error, s.lastReview, ...s.blockers]) if (o) o.addedLater = { value: 1 };
+  }
+  writeFileSync(path, JSON.stringify(s));
+}
 const writeStatus = (p: Partial<Status> & Pick<Status, "state" | "exitCode">) => {
   const finished = p.state !== "running";
   const head = git("rev-parse", "HEAD");
@@ -55,6 +72,7 @@ const writeStatus = (p: Partial<Status> & Pick<Status, "state" | "exitCode">) =>
     artifacts: { eventsLog: "events.jsonl" },
     ...p,
   });
+  if (tamper && (tamper[1] === "always" || finished)) tamperStatus(tamper[2]!);
 };
 
 emit({ type: "run_started", stack: req.stack, maxLoops: req.maxLoops });

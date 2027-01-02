@@ -246,7 +246,7 @@ sequenceDiagram
 1. `lastClosed` の停止に `closed.json` や `receipts/`（`replyId` があるとき）が無ければ補う。`accepted` の `receipts/` があるのに `closed.json` が無い停止も、回答の `action` に合わせて補う
 2. 最後の停止より前に未解決の停止があれば、`superseded` で閉じる
 3. 最後の停止が未解決なら人の回答待ちとする。state が `running` / `retry_wait` でも sandbox は再開しない。state がこの停止を記録していなければ（`currentStopId` が違う、または state が無い）、「停止の記録」の 2 から続ける。このときのラベルの更新は「やり直し」として扱い、`since` は停止の `createdAt` とする。`blocked` で回答案が無ければ作り直す（往復の上限に達したものは除く）
-4. 未解決の停止が無ければ、これまでどおり `running` / `retry_wait` の run を再開する
+4. 未解決の停止が無ければ、これまでどおり `running` / `retry_wait` の run を再開する。ただし `running` の run に読めない `status.json` が残っていれば、退避する前に確かめ、sandbox を再開せず `needs_human` の停止にする（push しない。[contract.md](contract.md)）
 5. `pendingLabel` が残っていれば、`status` によらずラベルの更新をやり直す
 
 確定点の前に落ちた回答は未処理のまま残るので、次の tick で最初から適用する。反映済みなら `Reply-Key` で分かるため、仕様に二重に追記しない。

@@ -371,6 +371,8 @@ flowchart LR
 | 指示書が前提とする API が、コードに無い | `spec_analysis` |
 
 ## 終了時の振り分け（handleExit）
+`status.json` があるのに読めなければ、下の表によらず、push も再試行もせずに `needs_human` の停止にする（理由と、snpa の版の確認、push していないコミットの扱いを出す。閉じた issue は停止を作らず終える。[contract.md](contract.md)、[D245](decisions/D245-unreadable-status.md)）。
+
 状態の決定: 無応答で止めた → `failed`。`status.json` が `running` 以外 → その state。それ以外 → `stateFromExitCode`。
 
 | state | 処理 |
@@ -381,7 +383,7 @@ flowchart LR
 | cancelled | 作業ブランチを push して `needs_human` の停止（「停止の前の push」） |
 | failed | 再試行可能なら `retry_wait`（バックオフ `retryBackoffMs × 2^(retries-1)`、上限 `maxRetries`）。不可なら、作業ブランチを push して `failed` の停止（理由と `cli.log` の場所） |
 
-再試行可否: 無応答なら常に可。それ以外は common の `isRetryable`（終了コードが 30 でなく、`status.error.retryable` が `false` でなければ可。不明なら可）。
+再試行可否: 無応答なら可（`status.json` があるのに読めない場合を除く）。それ以外は common の `isRetryable`（終了コードが 30 でなく、`status.error.retryable` が `false` でなければ可。不明なら可）。
 
 ### 完了の記録
 完了したときの反映（Draft の解除とコメント）は、`state.json` の `completion` にまとめて持つ（`completion.ts`。[D243](decisions/D243-completion-record.md)）。ラベルは最新の値だけに意味があるので、別の `pendingLabel` に持つ。

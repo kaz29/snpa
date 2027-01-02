@@ -108,6 +108,7 @@ const RULES = new Map<string, Rule>([
 
   ["state is unreadable; not recovering", rule("状態ファイルを読めないので、引き継ぎません")],
   ["state is unreadable", rule("状態ファイルを読めません")],
+  ["status is unreadable", rule("実行の結果を確かめられません")],
   ["failed to recover run", rule("run を引き継げませんでした")],
   ["failed to record stop", rule((m) => {
     const reason = firstLine(m.message);

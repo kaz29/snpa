@@ -1,7 +1,9 @@
 import { existsSync, lstatSync, mkdirSync, readFileSync, appendFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
+  CHECK_SNPA_VERSIONS,
   RunRequest,
+  StatusUnreadableError,
   SCHEMA_VERSION,
   TOKEN_IN_COMMIT,
   forgetSetup,
@@ -9,6 +11,7 @@ import {
   findUnseen,
   issueSpecPath,
   issueSpecText,
+  loadStatus,
   normalizeNewlines,
   parseSpecLine,
   unseenReason,
@@ -888,12 +891,17 @@ export class Orchestrator {
         why = `作業ブランチを push できませんでした: ${(e as Error).message}`;
       }
     }
+    return this.unpushedNote(runId, why);
+  }
+
+  /** push していないときに、停止の文に足す案内 */
+  private unpushedNote(runId: string, why: string): string {
     return `\n${why}\n\`${runId}/work\` に、push していないコミットが残っていることがあります。\`${this.cfg.labels.ready}\` を付け直すとリモートの作業ブランチの内容から始めるので、そのコミットは作業ブランチから外れ、書きかけの変更は捨てます。`;
   }
 
   private async handleExit(issue: Issue, exit: RunExit, stop?: StopSignal): Promise<void> {
     const { runId } = exit;
-    const status = readStatus(outDir(this.cfg.runsRoot, runId));
+    const { status, unreadable } = this.checkStatus(runId);
     const code = exit.exitCode ?? -1;
     // status.json が最終状態を示していればそれを正とし、無ければ終了コードで判定する
     const kind: RunState = exit.stalled
@@ -907,6 +915,16 @@ export class Orchestrator {
     const { state } = loaded;
     if (!state) {
       await this.recordStop(issue, runId, { kind: "needs_human", resumable: false, message: `実行中に \`state.json\` が無くなりました。${result}` });
+      return;
+    }
+    // 結果も、push してはいけない失敗かも分からないので、終了コードでは決めない。閉じた issue は停止を作らずに終える
+    if (unreadable) {
+      if (stop === "closed") {
+        this.log("error", "status is unreadable", { runId, error: unreadable.message });
+        await this.stopByHuman(issue, state, stop);
+      } else {
+        await this.stopUnreadableStatus(issue, runId, unreadable, exit.stalled ? "無応答のため実行を打ち切りました。" : "");
+      }
       return;
     }
     const seen = { lastReview: status?.lastReview ?? null, error: status?.error ?? null };
@@ -974,6 +992,31 @@ export class Orchestrator {
     }
   }
 
+  private checkStatus(runId: string): { status: Status | null; unreadable: StatusUnreadableError | null } {
+    try {
+      return { status: loadStatus(outDir(this.cfg.runsRoot, runId)), unreadable: null };
+    } catch (e) {
+      if (!(e instanceof StatusUnreadableError)) throw e;
+      return { status: null, unreadable: e };
+    }
+  }
+
+  /** status.json を読めない run を止める。質問や PR は status.json に残るので、push も再試行もせずに人に渡す */
+  private async stopUnreadableStatus(issue: Pick<Issue, "id">, runId: string, error: StatusUnreadableError, note = ""): Promise<void> {
+    this.log("error", "status is unreadable", { runId, error: error.message });
+    const unpushed = this.unpushedNote(runId, "実行の結果を確かめられないので、作業ブランチを push していません。");
+    await this.recordStop(issue, runId, {
+      kind: "needs_human",
+      resumable: true,
+      message: [
+        `${note}\`status.json\` を読めないため、処理を止めました。質問や PR があれば、このファイルで確かめてください（\`resume\` すると \`status.prev.json\` に移ります）。`,
+        `- ファイル: \`${error.path}\``,
+        `- 理由: ${error.reason}`,
+        `${CHECK_SNPA_VERSIONS}版をそろえてから、\`resume\` で回答すると続けられます。${unpushed}`,
+      ].join("\n"),
+    });
+  }
+
   /** 次の再試行を予約する（retryBackoffMs × 2^(retries-1) 後）。上限に達していれば何もせず false を返す。 */
   private scheduleRetry(state: RunStateFile, reason: string): boolean {
     if (state.retries >= this.cfg.maxRetries) return false;
@@ -1027,6 +1070,14 @@ export class Orchestrator {
     try {
       // pendingLabel が残っていれば、ラベルは再開した後の更新漏れなので、人の操作とはみなさない
       const signal = this.stopSignal(issue);
+      // 再起動後の復旧。起動すると status.json は退避されるので、その前に確かめる
+      if (signal !== "closed" && state.status === "running") {
+        const { unreadable } = this.checkStatus(runId);
+        if (unreadable) {
+          await this.stopUnreadableStatus(issue, runId, unreadable);
+          return;
+        }
+      }
       if (signal && (signal === "closed" || !state.pendingLabel)) {
         await this.stopByHuman(issue, state, signal);
         return;

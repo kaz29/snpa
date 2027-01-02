@@ -101,7 +101,7 @@ flowchart TD
 
 ## 決めること 3: もう一度打ったとき
 
-前回の `status.json` を見て、`loopStart` を決める。
+前回の `status.json` を見て、`loopStart` を決める。`status.json` があるのに読めなければ、何も変更せず、理由と snpa の版の確認を出して失敗する（`STATUS_UNREADABLE`、終了コード 30）。
 
 | 前回の終わり方 | 指示書 | `loopStart` | 起きること |
 |---|---|---|---|

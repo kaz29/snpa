@@ -9,15 +9,43 @@ export const SETUP_HASH_FILE = "setup-hash";
 /** 次の起動で setup をやり直させる。作業ツリーの変更を捨てたら呼ぶ（setup が作ったファイルも消えたかもしれない） */
 export const forgetSetup = (outputDir: string) => rmSync(join(outputDir, SETUP_HASH_FILE), { force: true });
 
-/** status.json を読む。無い・壊れている・契約違反の場合は null。 */
-export function readStatus(outputDir: string): Status | null {
+/** status.json があるのに読めない。「無い」と扱うと、質問や PR が黙って失われる */
+export class StatusUnreadableError extends Error {
+  constructor(
+    readonly path: string,
+    readonly reason: string,
+  ) {
+    super(`status.json を読めません: ${path}: ${reason}`);
+  }
+}
+
+/** status.json を読めないときに、人に確かめてもらうこと */
+export const CHECK_SNPA_VERSIONS = "snpa の版が混ざっていないかを確かめてください（status.json を書いた CLI が読む側より新しいと、読めないことがあります）。";
+
+/** status.json を読む。無ければ null、読めない・壊れている・契約違反なら StatusUnreadableError。 */
+export function loadStatus(outputDir: string): Status | null {
   const p = join(outputDir, "status.json");
-  if (!existsSync(p)) return null;
+  let value: unknown;
   try {
-    const r = Status.safeParse(JSON.parse(readFileSync(p, "utf8")));
-    return r.success ? r.data : null;
-  } catch {
-    return null;
+    value = JSON.parse(readFileSync(p, "utf8"));
+  } catch (e) {
+    const { code } = e as NodeJS.ErrnoException;
+    if (code === "ENOENT") return null;
+    // JSON.parse の文は中身の一部を含むので、出さない
+    throw new StatusUnreadableError(p, code ? `ファイルを読めません（${code}）` : "JSON ではありません");
+  }
+  const r = Status.safeParse(value);
+  if (r.success) return r.data;
+  throw new StatusUnreadableError(p, r.error.issues.slice(0, 5).map((i) => `${i.path.join(".") || "(全体)"}: ${i.message}`).join("、"));
+}
+
+/** 表示など、読めなくても何も決めないところで使う。無い場合も読めない場合も null。 */
+export function readStatus(outputDir: string): Status | null {
+  try {
+    return loadStatus(outputDir);
+  } catch (e) {
+    if (e instanceof StatusUnreadableError) return null;
+    throw e;
   }
 }
 

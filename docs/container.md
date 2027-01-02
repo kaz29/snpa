@@ -368,6 +368,7 @@ flowchart LR
 ```
 
 - `snpa clean --output-dir <dir>` は、その run のコンテナ（サービスとそのデータを含む）、ネットワーク、専用 volume（依存、`HOME`）を消す。runId はリポジトリが違うと重なるので、`outputDir` で指定する
+- `status.json` があるのに読めなければ、実行中かどうかを確かめられないので、何も消さずに失敗する。run が動いていないことを確かめて `status.json` を消してから、もう一度 `clean` する。`snpa start` から呼ばれた分は、理由をログに出して後でやり直す
 - 共通キャッシュ、派生イメージ、`runs/` のファイルは消さない。オーケストレーターの run は、issue が閉じて 14 日たつとオーケストレーターが消す（[orchestrator.md](orchestrator.md)「`runs/` の保持期間」）
 - 直近 2 分以内に heartbeat があれば、実行中とみなして消さない
 - 片付けた後に issue を開き直しても、`setup` をやり直して続けられる。Claude のセッションは、もともと保存していない（`--no-session-persistence`）

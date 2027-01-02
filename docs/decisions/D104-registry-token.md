@@ -1,7 +1,8 @@
 # D104: 認証が要る npm レジストリは、読み取り専用のトークンを作業用コンテナに渡す
 
 ## 決定
-- `stack.yaml` の `registries`（`scope`、`host`、`tokenEnv`）に書いたトークンは、作業用コンテナに渡す。D25 の例外で、レジストリの読み取り専用トークンに限る。ほかの認証情報には広げない
+- `stack.yaml` の `registries`（`scope`、`host`、`tokenEnv`）に書いたトークンは、作業用コンテナに渡す。D25 の例外で、レジストリの読み取り専用トークンに限る。ほかの認証情報には広げない（Composer の認証情報は、後から [D105](D105-composer-auth.md) で別の例外にした）
+- `registries` の `host` は、`allowHosts` に書かなくても通信を許可する（D32 の例外）
 - 渡し方は、tmpfs に標準入力で書いた preload を node に読ませ、`npm_config_…` と `pnpm_config__auth` の環境変数を足す
 - トークンの値がコミットや書きかけにあれば、コミットも退避もせずに捨てる
 

@@ -6,6 +6,8 @@
 - `snpa init` は、推測が要るものは書かない。`origin` が github.com でない、URL に認証情報がある、既定のブランチをリモートに問い合わせられない、のいずれかなら作らない
 - `cloneUrl` には、`git config` の `remote.origin.url` の値を書く（`url.*.insteadOf` で書き換える前の値）
 
+後の決定: 複数のリポジトリをまとめて動かすときは、設定を `~/.snpa/projects` に置く（[D206](D206-start-all.md)、[D207](D207-init-project.md)）。設定の知らない項目はエラーにする（[D239](D239-unknown-config-keys.md)）。
+
 ## 理由
 - スタックの定義は YAML なので、形式をそろえる。コメントも書ける
 - 設定の `proposer.command` と `sandbox.cli` はホストで実行する。指定なしで読むと、リポジトリや AI の PR に入った設定が、人の知らないうちに実行される

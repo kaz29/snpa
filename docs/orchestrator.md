@@ -198,7 +198,7 @@ GITHUB_TOKEN=... snpa start --check [-f <path> | <config>]
 - sandbox CLI は run の出力先（`outputDir`）で動かすので、`sandbox.cli` の相対パスは見つからない。点検では `runsRoot` に作った一時ディレクトリで動かし、これを見つける
 
 ### herdr への状態の報告
-`snpa start` を [herdr](https://herdr.dev/) のペインの中で動かすと、全 run をまとめた 1 つの状態を herdr に伝える（`src/herdr.ts`、D49）。設定は要らない。**本物の herdr では未確認**（コマンドの書式は herdr 0.9.5 の `--help` で確かめ、テストは引数を記録する偽のコマンドで行った）。
+`snpa start` を [herdr](https://herdr.dev/) のペインの中で動かすと、全 run をまとめた 1 つの状態を herdr に伝える（`src/herdr.ts`、D49）。設定は要らない。本物の herdr でも使っている（作者が確認）。自動テストは、引数を記録する偽のコマンドで行う。
 
 上から順に調べ、最初に当てはまったものを伝える。
 
@@ -433,7 +433,7 @@ issue の取得（`getIssue`）に失敗したら、何も決めずに `retryBac
 
 `syncBranch`、起動（`launch`）のどちらかに失敗したら、これも 1 回の再試行として `retries` に数え、同じバックオフで `retry_wait` に戻す。`retries` が `maxRetries` に達していれば、作業ブランチを push して `needs_human` の停止にする。`recover()` で拾った run と、着手時・回答の適用後の起動も同じ。`out/sandbox.pid` を書けないのも起動の失敗で、起動した sandbox を止め、終わったのを確かめてから数える。1 件の失敗で他の run の処理は止めない。
 
-着手時のワークスペースの準備（clone、fetch、作業ブランチの push など）に失敗したら、`ai:ready` のまま、同じ回数と間隔（`maxRetries`、`retryBackoffMs`）でやり直す。使い切ったら `needs_human` の停止にする。回数はメモリにだけ持ち、再起動するか `ai:ready` を外すと 0 に戻る。
+着手時のワークスペースの準備（clone、fetch、作業ブランチの push など）に失敗したら、`ai:ready` のまま、同じ回数と間隔（`maxRetries`、`retryBackoffMs`）でやり直す。使い切ったら `needs_human` の停止にする。git の時間切れだけは、やり直さずに停止にする（「git の時間の上限」）。回数はメモリにだけ持ち、再起動するか `ai:ready` を外すと 0 に戻る。
 
 GitHub の rate limit に達したら、応答が示す時刻（`retry-after` か `x-ratelimit-reset`。無ければ 1 分後、最長で 1 時間後）まで、オーケストレーターは API の要求を送らない。その間の tick はエラーをログに残して終わり、実行中の sandbox は動き続ける。待った後は次の tick から続く。sandbox が PR を作るときの要求は対象外。
 
@@ -500,7 +500,7 @@ sequenceDiagram
 
 | 場面 | 起きること |
 |---|---|
-| 着手時の clone や fetch が、リモートの応答を待ち続ける | 10 分で打ち切り、やり直さずに`ai:needs-human`（「ワークスペースの準備に失敗しました: git clone が 600 秒以内に終わりませんでした」）。作りかけの clone は残さないので、`ai:ready` を付け直せば clone からやり直す |
+| 着手時の clone や fetch が、リモートの応答を待ち続ける | 10 分で打ち切り、やり直さずに `ai:needs-human`（「ワークスペースの準備に失敗しました: git clone が 600 秒以内に終わりませんでした」）。作りかけの clone は残さないので、`ai:ready` を付け直せば clone からやり直す |
 | 再試行の前の fetch が止まる | 起動の失敗として数え、間隔を空けてやり直す（「再試行の起動に失敗したとき」） |
 | 回答を反映する push が止まる | 反映の失敗として、`maxRetries` 回までやり直す（「停止と回答」） |
 | credential helper が無く、git がユーザー名を聞こうとする | 待たずに失敗する（`terminal prompts disabled`）。SSH の鍵のパスフレーズや、接続先の確認も同じ |

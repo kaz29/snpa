@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { Orchestrator } from "../src/orchestrator/orchestrator.js";
@@ -7,6 +7,9 @@ import { T, body, settle, setup, type Setup } from "./helpers.js";
 import { fakeGitHub, project, projectsRoot, snpaStart, writeConfig, type RunOptions } from "./projects-helpers.js";
 
 /* `snpa start` の出力の形と、run の完了のログ（docs/specs/issue-211.md） */
+
+// 日本語の表示を確かめるので、SNPA_LANG を付けずに流しても日本語にする
+process.env.SNPA_LANG = "ja";
 
 /** 子プロセスの標準出力を、端末とみなさせる */
 const TTY = "--import=data:text/javascript,process.stdout.isTTY=true";
@@ -109,7 +112,7 @@ describe("snpa start の出力の形", { concurrency: 4 }, () => {
     await p.wait(() => p.output().includes("回答する:"), "停止の表示");
     await p.stop();
     assert.match(p.output(), new RegExp(`^${TIME} 🙋 order-api/issue-1  質問`, "m"));
-    assert.ok(p.output().includes(`回答する: snpa reply ${s.config.runsRoot}\n`), p.output());
+    assert.ok(p.output().includes(`回答する: snpa reply ${realpathSync(s.config.runsRoot)}\n`), p.output());
   });
 
   it("JSON には、完了のログが project と PR の URL を付けて 1 回だけ出る", T, async () => {

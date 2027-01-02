@@ -6,7 +6,8 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const read = (path: string) => readFileSync(join(ROOT, path), "utf8");
-const packages = readdirSync(join(ROOT, "packages"));
+// 手元には、ツールが作った package.json の無いディレクトリ（packages/.claude など）があることがある
+const packages = readdirSync(join(ROOT, "packages")).filter((name) => existsSync(join(ROOT, "packages", name, "package.json")));
 
 describe("テストの言語の固定", () => {
   it("各パッケージのテストの script は、SNPA_LANG=ja で動かす", () => {

@@ -113,7 +113,7 @@ Prisma のために許可する宛先と、止める利用統計は [egress.md](
 `migrate diff` の指定は Prisma 7 のもの。Prisma 6 では違うので、写した `conventions.md` を直す。
 
 ### 確かめること
-`packages/sandbox/test/stacks/examples.test.ts`（`pnpm test:stacks`）は、2 つのサンプルの `stack.yaml` をそのまま使い、Prisma 7 の小さなアプリの `setup`、テスト、lint、依存の追加、`migrate diff` によるマイグレーションの作成を、本物の PostgreSQL と制限付きの通信で動かす。断られた通信があれば失敗する。
+`packages/sandbox/test/stacks/examples-prisma.test.ts`（`pnpm test:stacks`）は、2 つのサンプルの `stack.yaml` をそのまま使い、Prisma 7 の小さなアプリの `setup`、テスト、lint、依存の追加、`migrate diff` によるマイグレーションの作成を、本物の PostgreSQL と制限付きの通信で動かす。断られた通信があれば失敗する。
 本物の Claude での run と、`next/font/google` を使うビルドは、確かめていない。
 
 ## いつ起動し、いつ作り直すか

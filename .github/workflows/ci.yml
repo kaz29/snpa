@@ -16,7 +16,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # 1 台で流す量が待ち時間を決めるので、時間のかかるパッケージは、ファイルを 2 台に振り分ける（docs/contract-test.md）。
+  # 1 台で流す量が待ち時間を決めるので、時間のかかるパッケージは、ファイルを数台に振り分ける（docs/contract-test.md）。
   # --test-shard はファイルの一覧より前に要るので、package.json の test と同じものを直接書く。
   # 「その他」は除外で書き、パッケージを足したときに漏れないようにする
   test:
@@ -26,8 +26,10 @@ jobs:
       fail-fast: false
       matrix:
         target:
-          - { name: sandbox 1/2, script: "pnpm --filter @snpa/sandbox exec node --import tsx --test --test-shard=1/2 'test/*.test.ts'" }
-          - { name: sandbox 2/2, script: "pnpm --filter @snpa/sandbox exec node --import tsx --test --test-shard=2/2 'test/*.test.ts'" }
+          - { name: sandbox 1/4, script: "pnpm --filter @snpa/sandbox exec node --import tsx --test --test-shard=1/4 'test/*.test.ts'" }
+          - { name: sandbox 2/4, script: "pnpm --filter @snpa/sandbox exec node --import tsx --test --test-shard=2/4 'test/*.test.ts'" }
+          - { name: sandbox 3/4, script: "pnpm --filter @snpa/sandbox exec node --import tsx --test --test-shard=3/4 'test/*.test.ts'" }
+          - { name: sandbox 4/4, script: "pnpm --filter @snpa/sandbox exec node --import tsx --test --test-shard=4/4 'test/*.test.ts'" }
           - { name: orchestrator 1/2, script: "pnpm --filter @snpa/orchestrator exec node --import tsx --test --test-shard=1/2 'test/*.test.ts'" }
           - { name: orchestrator 2/2, script: "pnpm --filter @snpa/orchestrator exec node --import tsx --test --test-shard=2/2 'test/*.test.ts'" }
           - { name: typecheck・その他, script: "pnpm typecheck && pnpm -r --no-bail --filter '!@snpa/sandbox' --filter '!@snpa/orchestrator' test" }
@@ -108,10 +110,18 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm test:package
 
-  # 本物のイメージとレジストリにつなぐので、ほかのテストと分ける
+  # 本物のイメージとレジストリにつなぐので、ほかのテストと分ける。時間のかかるサンプルは、さらに別の job にする。
+  # 「同梱・サービス」は除外で書き、ファイルを足したときに漏れないようにする
   stacks:
-    name: 同梱のスタック
+    name: スタック（${{ matrix.target.name }}）
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - { name: php, files: "test/stacks/examples-php.test.ts" }
+          - { name: Prisma, files: "test/stacks/examples-prisma.test.ts" }
+          - { name: 同梱・サービス, files: "test/stacks/!(examples-php|examples-prisma).test.ts" }
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7.0.1
@@ -123,7 +133,29 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm test:stacks
+      - run: pnpm --filter @snpa/sandbox exec node --import tsx --test "$FILES"
+        env:
+          FILES: ${{ matrix.target.files }}
+
+  # main のルールが求める名前。typecheck / test と同じく、分けた job がすべて成功したときだけ成功する
+  stacks-check:
+    name: 同梱のスタック
+    needs: [stacks]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: 分けた job がすべて成功したか確かめる
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "結果: $RESULTS"
+          for result in ${RESULTS:-none}; do
+            if [ "$result" != success ]; then
+              echo "::error::分けた job に、成功しなかったものがあります（$result）。「スタック」の各 job を見てください"
+              exit 1
+            fi
+          done
 
   # uses: を変えたのに actions.lock を直していない PR と、固定したコミットが上流に無いものを止める。
   # 直すには、手元で gh actions-lock を実行する（docs/decisions.md の D51）

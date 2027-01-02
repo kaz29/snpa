@@ -7,7 +7,7 @@ import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { BUNDLED_STACKS_DIR, listStacks, loadStack } from "../src/stack.js";
 
-/* 写して使うサンプルのスタック（examples/stacks/）。イメージをビルドして動かすのは test/stacks/examples.test.ts */
+/* 写して使うサンプルのスタック（examples/stacks/）。イメージをビルドして動かすのは test/stacks/examples-*.test.ts */
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const BIN = fileURLToPath(new URL("../bin/snpa.mjs", import.meta.url));

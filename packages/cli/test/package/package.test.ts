@@ -68,6 +68,7 @@ describe("配布物", () => {
     assert.match(text, /^SNPA_LANG=en snpa reply '<runsRoot>'$/m);
     assert.match(text, /^SNPA_LANG=en snpa reply '<runsRoot>' issue-12 abort$/m);
     assert.doesNotMatch(text, /packages\/|watch\.mjs/);
+    assert.doesNotMatch(text, /(root|top) of (this|the) repository|in this repository/i);
     assertEnglish(text, "SKILL.md");
   });
 

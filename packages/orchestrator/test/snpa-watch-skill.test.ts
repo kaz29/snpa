@@ -121,7 +121,8 @@ describe("snpa-watch のスキル: 守ること", () => {
 
   it("案件の情報を公開の場所、検索の言葉、通知に書かない。プロジェクト名は通知に書いてよい", () => {
     assertLine(rules(), /public/i, /search/i, /notif/i, NOT);
-    assertLine(rules(), /project name/i, /notif/i, /\b(may|can|allowed|fine|OK)\b/i);
+    // 「書いてよいのはプロジェクト名だけ」と読めないように、通知に書かない決まりの例外だと書く
+    assertLine(rules(), /project name/i, /notif/i, /\b(may|can|allowed|fine|OK)\b/i, /\bexcept(ion)?\b/i);
   });
 });
 
@@ -239,7 +240,15 @@ describe("snpa-watch のスキル: 渡す全文と確認", () => {
   });
 
   it("確認を省けるのは、ダイアログを使わず文章で返事をしたときだけ", () => {
-    assertLine(section(CONFIRM), /\bonly\b/i, /dialog/i, TEXT_MODE, /confirm/i, /skip|not (need|require)|no need|without/i);
+    // 確認を省けると書いた行はすべて拾う。条件の緩い行が足されても気づけるようにする
+    const SKIP = /\b(may|can)( you)? (skip|omit)\b|\bskip(ping)? (the |a )?confirm|\bconfirm\w* (can|may) be (skipped|omitted)|\bconfirm\w* is (not (needed|required|necessary)|unnecessary|optional)|\bno need (to|for (a )?)confirm|\b(not|n't) need to confirm|\bwithout (a |the |any )?confirm/i;
+    const lines = skill().split("\n").filter((l) => SKIP.test(l));
+    assert.ok(lines.length > 0, "確認を省ける条件が書かれていません");
+    for (const line of lines) {
+      assert.match(line, /\bwithout (the |a |using the )?dialog\b/i);
+      assert.match(line, /\bonly\b/i);
+      assert.match(line, TEXT_MODE);
+    }
   });
 
   it("「Decide later」が 1 問でもあれば何も渡さず、resume にも abort にもしない", () => {
@@ -288,7 +297,8 @@ describe("snpa-watch のスキル: snpa のコマンドで動かす", () => {
     assert.ok(!existsSync(join(ROOT, ".claude/skills/snpa-watch/watch.mjs")), "watch.mjs が残っています");
   });
 
-  it("置き換えた後に残る packages/ の記述が無い", () => {
+  it("clone を前提にした文と、置き換えた後に残る packages/ の記述が無い", () => {
+    assert.doesNotMatch(skill(), /(root|top) of (this|the) repository|in this repository/i);
     assert.doesNotMatch(skill().replaceAll("node packages/cli/bin/snpa.mjs", "snpa"), /packages\//);
   });
 });

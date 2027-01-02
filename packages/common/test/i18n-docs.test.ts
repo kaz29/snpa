@@ -52,6 +52,12 @@ describe("多言語対応の文書", () => {
     assert.match(doc, /作り直/);
   });
 
+  it("/snpa-watch のコマンドに付ける言語は、SNPA_LANG=en と書く", () => {
+    const lines = read("docs/i18n.md").split("\n").filter((l) => l.includes("/snpa-watch"));
+    assert.ok(lines.some((l) => l.includes("SNPA_LANG=en")), lines.join("\n"));
+    for (const line of lines) assert.ok(!line.includes("SNPA_LANG=ja"), line);
+  });
+
   it("docs/README.md から案内し、決定は decisions/ の 1 ファイルに書く", () => {
     assert.match(read("docs/README.md"), /\]\(i18n\.md\)/);
     assert.ok(readdirSync(join(ROOT, "docs/decisions")).some((f) => /^D172-[a-z0-9-]+\.md$/.test(f)));

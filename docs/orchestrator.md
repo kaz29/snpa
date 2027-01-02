@@ -233,10 +233,10 @@ GITHUB_TOKEN=... snpa start --check [-f <path> | <config>]
 ## tick の処理順
 1 回の `tick()` は次を順に実行し、何か処理した件数を返す（0 なら静か）。
 
-1. **flushLabels / flushCompletions**: 前回までに反映できなかった状態ラベル（`pendingLabel`）と、完了の記録（`completion`）に残った Draft の解除とコメントをやり直す。続けて、起動時に `state.json` を読めなかった run を止める（`stopUnreadableRuns`、「`state.json` を読めないとき」）。起動時に停止が未解決だった run は、issue が閉じていれば停止を閉じ、`blocked` の回答案が無ければ作り直す列に積む（`checkRecoveredStops`。「回答案の作成」）。
+1. **retryRecovery / flushLabels / flushCompletions**: 起動時の復旧に失敗した run の復旧をやり直す（「再起動復旧」）。次に、前回までに反映できなかった状態ラベル（`pendingLabel`）と、完了の記録（`completion`）に残った Draft の解除とコメントをやり直す。続けて、起動時に `state.json` を読めなかった run を止める（`stopUnreadableRuns`、「`state.json` を読めないとき」）。起動時に停止が未解決だった run は、issue が閉じていれば停止を閉じ、`blocked` の回答案が無ければ作り直す列に積む（`checkRecoveredStops`。「回答案の作成」）。
 2. **drainFinished**: 終了した子プロセスの結果を振り分ける（`handleExit`）。shutdown で止めたもの（`cancelledByUs`）は何もしない。処理に失敗した結果（`state.json` を保存できないなど）は次の tick に残し、他の run の処理は続ける。人が止めた run の扱いは [stop-run.md](stop-run.md)「終了の結果との組み合わせ」。
 3. **stopRequested**: 実行中の run のうち、人が `ai:running` を外す・`ai:needs-human` を付ける・issue を閉じる、のどれかをしたものに SIGTERM を送る。間をあけて 2 回確かめてから止め、終わるのは待たない（[stop-run.md](stop-run.md)）。
-4. **startDueRetries**: 再試行待ちのうち時刻が来たものを `resume` で再起動（同時実行数の範囲内）。`pendingLabel` が無いのに、`ai:needs-human` が付いているか `ai:running` が無い（= 人が変えた）issue は再開せず、`needs_human` の停止を作る。閉じた issue は停止を作らず、state を `done` にしてラベルを外す。起動の失敗も再試行として数える（下記）。
+4. **startDueRetries**: 再試行待ちのうち時刻が来たものを `resume` で再起動（同時実行数の範囲内）。`pendingLabel` が無いのに、`ai:needs-human` が付いているか `ai:running` が無い（= 人が変えた）issue は再開せず、`needs_human` の停止を作る。閉じた issue は停止を作らず、state を `done` にしてラベルを外す。起動の失敗も再試行として数える（下記）。待つ間に `state.json` が無くなった run は、`needs_human` の停止にする（回答は `abort` のみ）。
 5. **processReplies**: 全 run の `replies/` を見て、未処理の回答を適用または却下する。
 6. **dispatchReady**: `ai:ready` の issue を事前点検し、空きがあれば起動する。
 
@@ -431,7 +431,7 @@ flowchart LR
 ### 再試行の起動に失敗したとき（startDueRetries）
 issue の取得（`getIssue`）に失敗したら、何も決めずに `retryBackoffMs` 後にやり直す。`retries` に数えず（間隔も伸びない）、`state.json` も変えないので、GitHub につながらない間が長くても停止にはならない。
 
-`syncBranch`、起動（`launch`）のどちらかに失敗したら、これも 1 回の再試行として `retries` に数え、同じバックオフで `retry_wait` に戻す。`retries` が `maxRetries` に達していれば、作業ブランチを push して `needs_human` の停止にする。`recover()` で拾った run と、着手時・回答の適用後の起動も同じ。1 件の失敗で他の run の処理は止めない。
+`syncBranch`、起動（`launch`）のどちらかに失敗したら、これも 1 回の再試行として `retries` に数え、同じバックオフで `retry_wait` に戻す。`retries` が `maxRetries` に達していれば、作業ブランチを push して `needs_human` の停止にする。`recover()` で拾った run と、着手時・回答の適用後の起動も同じ。`out/sandbox.pid` を書けないのも起動の失敗で、起動した sandbox を止め、終わったのを確かめてから数える。1 件の失敗で他の run の処理は止めない。
 
 着手時のワークスペースの準備（clone、fetch、作業ブランチの push など）に失敗したら、`ai:ready` のまま、同じ回数と間隔（`maxRetries`、`retryBackoffMs`）でやり直す。使い切ったら `needs_human` の停止にする。回数はメモリにだけ持ち、再起動するか `ai:ready` を外すと 0 に戻る。
 
@@ -440,7 +440,7 @@ GitHub の rate limit に達したら、応答が示す時刻（`retry-after` �
 ## 無応答検知（ProcessRunner）
 - `monitorIntervalMs`（既定 1 秒）ごとに `out/status.json` と `out/events.jsonl` の mtime を見て、最終更新から `stallTimeoutMs`（既定 5 分）経過で SIGTERM、`killGraceMs`（既定 10 秒）後に SIGKILL。
 - 起動前に前回の `status.json` を `status.prev.json` へ退避する（前回の最終状態を誤読しないため）。
-- 起動した子プロセスの PID を `out/sandbox.pid` に書き、終わったら消す。オーケストレーターが強制終了されて残った sandbox を、次の起動で止めるために使う（「再起動復旧」）。
+- 起動した子プロセスの PID を `out/sandbox.pid` に書き、終わったら消す。オーケストレーターが強制終了されて残った sandbox を、次の起動で止めるために使う（「再起動復旧」）。書けなければ、見失って二重に起動しないよう、その sandbox に SIGTERM を送り（`killGraceMs` 後に SIGKILL）、起動の失敗として扱う（[D246](decisions/D246-lost-run.md)）。
 - 子プロセスの stdout/stderr は `out/cli.log` に追記。環境変数 `SNPA_RUN_ID` を渡す。
 
 ## 停止と回答
@@ -549,6 +549,8 @@ flowchart TD
 
 ## 再起動復旧（recover）
 `listStates` で全 `state.json` を読み（読めないものは分けて扱い、他の run の復旧を止めない。上記）、`running`（プロセスは失われている）は即時、`retry_wait` は `retryAt` で再試行キューに積む。`waiting_human` と `done` は再開しない。`status` によらず、`lastClosed` と `receipts/` から `closed.json` などの不足を補い、`pendingLabel` と `completion` のやり直しを予約する。
+
+ある run の復旧が途中で失敗したら（記録を書けないなど）、ログに残して覚え、`tick` ごとに `state.json` を読み直してやり直す。済むまで、その run の着手、回答の適用、片付けをしない。他の run は進む。
 
 前回のオーケストレーターが強制終了され、sandbox が残っていることがある。`out/sandbox.pid` のプロセスが動いていて、コマンドラインにその run の `request.json` のパスがあれば（PID の使い回しと区別するため）、SIGTERM を送り、`killGraceMs` を過ぎたら SIGKILL する。消えるまで、その run の再開・着手・回答の適用をしない。確かめられないとき（`ps` が無いなど）も起動せず、ログに残して tick ごとにやり直す。同じ `runsRoot` を使う別の `snpa start` が動いている間は、ここまで進まない（下記）。
 

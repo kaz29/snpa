@@ -208,6 +208,8 @@ export class Orchestrator {
   private readonly reflectedReplies = new Set<string>();
   /** 起動時に停止が未解決だった run（次の tick で、issue が閉じていないかと、回答案の有無を確認する） */
   private readonly recoveredStops = new Set<string>();
+  /** 起動時の復旧に失敗した run（tick でやり直す。済むまで、着手、回答の適用、片付けをしない） */
+  private readonly unrecovered = new Set<string>();
   /** 起動時に state.json を読めなかった run（次の tick で issue を確認して引き渡す） */
   private readonly unreadableRuns = new Map<string, StateUnreadableError>();
   /** 前回のオーケストレーターが残した sandbox が、まだ動いている run。消えるまで起動しない */
@@ -276,10 +278,34 @@ export class Orchestrator {
       try {
         this.recoverRun(runId, byRun.get(runId) ?? null, unreadable.has(runId));
       } catch (e) {
-        this.log("error", "failed to recover run", { runId, error: (e as Error).message });
+        this.unrecovered.add(runId);
+        this.log("error", "failed to recover run; will try again", { runId, error: (e as Error).message });
       }
     }
     if (this.retryQueue.size) this.log("info", "recovered runs", { runs: [...this.retryQueue.keys()] });
+  }
+
+  /** 起動時の復旧に失敗した run を、読み直してやり直す。 */
+  private retryRecovery(): void {
+    for (const runId of [...this.unrecovered]) {
+      try {
+        let state: RunStateFile | null = null;
+        let unreadable = false;
+        try {
+          state = loadState(this.cfg.runsRoot, runId);
+        } catch (e) {
+          if (!(e instanceof StateUnreadableError)) throw e;
+          unreadable = true;
+          if (issueIdFrom(runId)) this.unreadableRuns.set(runId, e);
+        }
+        this.recoverRun(runId, state, unreadable);
+        this.unrecovered.delete(runId);
+        this.actions++;
+        this.log("info", "recovered run", { runId });
+      } catch (e) {
+        this.log("error", "failed to recover run; will try again", { runId, error: (e as Error).message });
+      }
+    }
   }
 
   /** 残っている sandbox に終了を求め、まだ動いているかを返す。確かめられなければ、二重に動かさないよう「動いている」とみなす。 */
@@ -335,6 +361,7 @@ export class Orchestrator {
   /** 起動時に停止が未解決だった run について、issue が閉じていれば停止を閉じ、回答案が無ければ作り直す。 */
   private async checkRecoveredStops(): Promise<void> {
     for (const runId of [...this.recoveredStops]) {
+      if (this.unrecovered.has(runId)) continue; // 停止の記録を続けてから確かめる
       try {
         const last = readStops(this.dir(runId)).at(-1);
         const state = this.loadStateOrNull(runId);
@@ -377,6 +404,7 @@ export class Orchestrator {
   private async runSteps(): Promise<void> {
     for (const runId of [...this.orphans]) if (!this.orphanAlive(runId)) this.orphans.delete(runId);
     for (const step of [
+      this.retryRecovery,
       this.flushLabels,
       this.flushCompletions,
       this.stopUnreadableRuns,
@@ -410,7 +438,7 @@ export class Orchestrator {
     this.nextCleanAt = this.now().getTime() + this.cfg.sandbox.cleanIntervalMs;
     for (const { runId, issueId, needsClean } of listStates(this.cfg.runsRoot).states) {
       if (this.stopping) return;
-      if (!needsClean || this.running.has(runId) || this.retryQueue.has(runId) || this.orphans.has(runId)) continue;
+      if (!needsClean || this.running.has(runId) || this.retryQueue.has(runId) || this.orphans.has(runId) || this.unrecovered.has(runId)) continue;
       try {
         if ((await this.d.tracker.getIssue(issueId)).state === "open") continue;
         await this.d.runner.clean(outDir(this.cfg.runsRoot, runId));
@@ -446,7 +474,7 @@ export class Orchestrator {
   }
 
   private async removeIfExpired(runId: string, retentionMs: number): Promise<void> {
-    if (this.running.has(runId) || this.retryQueue.has(runId) || this.orphans.has(runId)) return;
+    if (this.running.has(runId) || this.retryQueue.has(runId) || this.orphans.has(runId) || this.unrecovered.has(runId)) return;
     let state: RunStateFile | null;
     try {
       state = loadState(this.cfg.runsRoot, runId);
@@ -522,7 +550,7 @@ export class Orchestrator {
     for (const listed of ready) {
       if (this.denied || this.running.size >= this.cfg.concurrency) break;
       const runId = runIdFor(listed);
-      if (this.running.has(runId) || this.retryQueue.has(runId) || this.orphans.has(runId)) continue;
+      if (this.running.has(runId) || this.retryQueue.has(runId) || this.orphans.has(runId) || this.unrecovered.has(runId)) continue;
       if (this.pendingLabels.has(runId)) continue; // 残っていた ready で再開しないよう、ラベルの反映を先に済ませる
       if (Math.max(this.prepareRetries.get(runId)?.at ?? 0, this.htmlRetries.get(runId)?.at ?? 0) > this.now().getTime()) continue;
 
@@ -917,6 +945,13 @@ export class Orchestrator {
       await this.recordStop(issue, runId, { kind: "needs_human", resumable: false, message: `実行中に \`state.json\` が無くなりました。${result}` });
       return;
     }
+    // 止めた sandbox が status.json を書いていても、実行の結果ではない
+    if (exit.startError) {
+      if (stop) await this.stopByHuman(issue, state, stop);
+      else await this.startFailed(issue, state, exit.startError);
+      return;
+    }
+
     // 結果も、push してはいけない失敗かも分からないので、終了コードでは決めない。閉じた issue は停止を作らずに終える
     if (unreadable) {
       if (stop === "closed") {
@@ -1055,7 +1090,7 @@ export class Orchestrator {
     if (!loaded) return;
     const { state } = loaded;
     if (!state) {
-      this.retryQueue.delete(runId);
+      await this.recordStop({ id: issueIdFrom(runId) ?? runId }, runId, { kind: "needs_human", resumable: false, message: "再試行を待つ間に `state.json` が無くなりました。" });
       return;
     }
     let issue: Issue;
@@ -1298,6 +1333,7 @@ export class Orchestrator {
   private async processReplies(): Promise<void> {
     for (const runId of listRunIds(this.cfg.runsRoot)) {
       if (this.denied) return;
+      if (this.unrecovered.has(runId)) continue;
       try {
         await this.processRunReplies(runId);
       } catch (e) {

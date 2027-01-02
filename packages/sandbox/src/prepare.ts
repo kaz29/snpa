@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
-import { CREDENTIAL_URL, forgetSetup, RunId, RunRequest, readStatus, SCHEMA_VERSION, type Status } from "@snpa/common";
+import { CHECK_SNPA_VERSIONS, CREDENTIAL_URL, forgetSetup, loadStatus, RunId, RunRequest, SCHEMA_VERSION, StatusUnreadableError, type Status } from "@snpa/common";
 import { AUTH_ENV, selectAuth } from "./auth.js";
 import { composerCredentials } from "./composer-auth.js";
 import { RunFailure } from "./flow.js";
@@ -77,13 +77,14 @@ export async function prepareRun(o: SpecRunOptions): Promise<Prepared> {
   const [workdir, outputDir] = [join(runDir, "work"), join(runDir, "out")];
   const requestPath = join(outputDir, "request.json");
 
+  const last = lastStatus(outputDir); // 読めなければ、何も変える前に止める
   const isNew = !existsSync(workdir);
   let base: RunRequest["git"];
   let previous: Status | null = null;
   if (isNew) {
     base = await createClone({ origin, branch, base: o.base, runDir, ident, signal: o.signal });
   } else {
-    previous = readStatus(outputDir);
+    previous = last;
     if (previous && isAlive(previous)) throw fatal("RUN_ACTIVE", `この指示書の run は実行中です: ${runId}（強制終了した直後なら、2 分ほど待ってください）`);
     base = checkSameRun(readRequest(requestPath), { spec, github, base: o.base, runId });
   }
@@ -123,6 +124,15 @@ export async function prepareRun(o: SpecRunOptions): Promise<Prepared> {
     : await tree.commitSpec(spec.path, spec.text, `docs(spec): ${issueTitle(issue)}`);
   const changed = previous !== null && !sameText(await tree.readFile(previous.headSha ?? "HEAD", spec.path), spec.text);
   return { req: write(loopStartAfter(previous, changed)), ident, specCommit };
+}
+
+function lastStatus(outputDir: string): Status | null {
+  try {
+    return loadStatus(outputDir);
+  } catch (e) {
+    if (!(e instanceof StatusUnreadableError)) throw e;
+    throw fatal("STATUS_UNREADABLE", `前回の run の ${e.message}\n何も変更していません。${CHECK_SNPA_VERSIONS}`);
+  }
 }
 
 /** 前回の終わり方から、始めるループを決める。0 は仕様分析から。 */

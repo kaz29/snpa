@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { EVENT_COLOR, clockTime, colorLines, eventText, indentRest, isAlive, parseEventsJsonl, plainText, readStatus, shellQuote, type Blocker, type Phase, type RunEvent, type RunState, type Status } from "@snpa/common";
+import { EVENT_COLOR, clockTime, colorLines, eventText, indentRest, isAlive, parseEventsJsonl, loadStatus, plainText, shellQuote, CHECK_SNPA_VERSIONS, StatusUnreadableError, type Blocker, type Phase, type RunEvent, type RunState, type Status } from "@snpa/common";
 import type { Redact } from "./redact.js";
 
 /* status.json の人向けの表示（docs/human-cli.md） */
@@ -20,8 +20,15 @@ export interface RunReport {
 export function loadReport(dir: string): RunReport {
   const outputDir = [dir, join(dir, "out")].find((d) => existsSync(join(d, "status.json")));
   if (!outputDir) throw new Error(`status.json がありません: ${dir}`);
-  const status = readStatus(outputDir);
-  if (!status) throw new Error(`status.json が壊れているか、契約に合っていません: ${join(outputDir, "status.json")}`);
+  let status: Status | null = null;
+  let reason = "";
+  try {
+    status = loadStatus(outputDir);
+  } catch (e) {
+    if (!(e instanceof StatusUnreadableError)) throw e;
+    reason = `\n理由: ${e.reason}\n${CHECK_SNPA_VERSIONS}`;
+  }
+  if (!status) throw new Error(`status.json が壊れているか、契約に合っていません: ${join(outputDir, "status.json")}${reason}`);
   return { status, warnings: readWarnings(join(outputDir, "events.jsonl")) };
 }
 

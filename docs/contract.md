@@ -2,21 +2,24 @@
 
 正: `packages/common/src/schema.ts`（zod）。他言語向けに `packages/common/jsonschema/*.schema.json` を生成している。ファイルに書かれる JSON の形で、既定値のある項目は省け、知らない項目は受け付ける。項目どうしの関係（`loopStart` は `maxLoops` 以下など）は zod でだけ確かめる。サンプルは `packages/common/fixtures/`。
 
-- 契約バージョン: `schemaVersion: 1`（`SCHEMA_VERSION`）。破壊的変更時に上げる。全ファイル・全イベントに入る。
+- 契約バージョン: `schemaVersion: 1`（`SCHEMA_VERSION`）。破壊的変更時に上げる（値を足す場合は例外で上げない。「[版が混ざっても壊さないための決まり](#版が混ざっても壊さないための決まり)」）。全ファイル・全イベントに入る。
 - 日時はすべてオフセット付き ISO 8601。SHA は 7〜40 桁の小文字 16 進。
 - `runId` の許容文字は `[A-Za-z0-9._-]+`。オーケストレーターは `issue-<N>`（N は issue 番号。例 `issue-123`）を使う。
   - issue ごとに固定で、再開・再試行でも変わらない。issue 番号から `runs/<runId>/state.json` を引いて進行状態を復元するため、日時などの可変の値は含めない。
   - 許容文字を `issue-<N>` に限定しないのは、人用の `run --spec` で別の runId を使えるようにするため。
 
 ## CLI の呼び出し
-オーケストレーターは、設定 `sandbox.cli` のコマンドに次の引数を付けて起動する。別の実装に差し替えるときは、両方に対応すること。
+オーケストレーターは、設定 `sandbox.cli` のコマンドに次の引数を付けて起動する。別の実装に差し替えるときは、すべてに対応すること。
 
 | 引数 | いつ | 終了コード |
 |---|---|---|
 | `run --request <path>` | run の起動 | 下記の契約どおり |
 | `clean --output-dir <dir>` | issue が閉じた後の片付け。何度呼ばれてもよい | 0 = 完了。それ以外は失敗とみなし、後でやり直す |
+| `doctor [--stack <name>]` | `snpa start --check` の点検。設定の `defaultStack` があれば `--stack` で渡し、無ければすべてのスタックを見る | 0 = 通った（標準出力の `注意` で始まる行は、注意として表示する）。それ以外は NG で、標準出力をそのまま表示する |
 
-どちらも、カレントディレクトリは `outputDir`。対象リポジトリの中の設定ファイルが、ホストで動く CLI に影響しないようにするため。リポジトリの場所は、カレントディレクトリではなく `request.json` の `workdir` から取る。
+`clean` は、`status.json` があるのに読めなければ、実行中かどうかを確かめられないので、何も消さずに失敗する。`doctor` は、`run` と同じ環境変数で、起動した場所とは別のディレクトリで動かす。
+
+`run` と `clean` は、カレントディレクトリは `outputDir`。対象リポジトリの中の設定ファイルが、ホストで動く CLI に影響しないようにするため。リポジトリの場所は、カレントディレクトリではなく `request.json` の `workdir` から取る。
 
 ## 1. 入力: `request.json`（`RunRequest`）
 オーケストレーターが `<outputDir>/request.json` に書き、CLI に `run --request <path>` で渡す。起動のたびに上書きされる。
@@ -54,7 +57,7 @@
 - `maxLoops` を超える値は `maxLoops` に丸める。
 
 ## 2. 出力: `status.json`（`Status`）
-CLI が書く現在状態。**常に原子的に上書き**（tmp に書いて rename。`writeStatusAtomic`）。読み手は `readStatus`（壊れている・契約違反なら `null`）。
+CLI が書く現在状態。**常に原子的に上書き**（tmp に書いて rename。`writeStatusAtomic`）。読み手は `loadStatus`（無ければ `null`。読めない・壊れている・契約違反なら、理由を持つ `StatusUnreadableError`）。表示だけに使う `readStatus` は、どちらも `null`。「読めない」を「無い」と扱って、結果を決めたり、消したり、上書きしたりしない。
 
 | 項目 | 説明 |
 |---|---|
@@ -132,7 +135,9 @@ CLI が追記する 1 行 1 JSON。共通項目 `schemaVersion, runId, seq, ts`�
 
 **判定規則**: 終了コードはプロセス監視用の一次判定。`status.json` が最終状態（`running` 以外）を示していれば **status.json を正**とし、そうでなければ `stateFromExitCode` で決める。
 
-**再試行可否**: common の `isRetryable` で判定する。failed のうち、終了コードが 30 でなく、`status.error.retryable` が `false` でなければ再試行する（不明なら再試行する）。無応答で止めた場合は、この判定によらず再試行する。
+ただし、終わった run の `status.json` が**あるのに読めなければ**、終了コードでは決めない。作業ブランチを push せず（`TOKEN_IN_COMMIT` かどうかを確かめられないため）、自動の再試行もせず、`resume` できる `needs_human` の停止にする。オーケストレーターの再起動後の復旧で、実行中だった run に読めない `status.json` が残っているときも、sandbox を再開せず同じように止める。issue が閉じていれば、停止は作らず、理由をログに出して終える。
+
+**再試行可否**: common の `isRetryable` で判定する。failed のうち、終了コードが 30 でなく、`status.error.retryable` が `false` でなければ再試行する（不明なら再試行する）。無応答で止めた場合は、この判定によらず再試行する。ただし、`status.json` があるのに読めなければ再試行せず、無応答と読めない理由を出して `needs_human` で止める。
 
 ## 6. CLI 側の義務（契約上）
 - `status.json` は原子的に書く。running 中は `heartbeatAt` を約 30 秒ごとに更新する（オーケストレーターは status.json / events.jsonl の mtime で無応答を検知する。既定 5 分）。
@@ -144,7 +149,16 @@ CLI が追記する 1 行 1 JSON。共通項目 `schemaVersion, runId, seq, ts`�
 - `blockers[].id` に、回答済みの `resolutions[].blockerId` を使わない。
 
 ## 7. 変更手順
-1. `schema.ts` を変更（後方互換が無いなら `SCHEMA_VERSION` を上げる）
+
+### 版が混ざっても壊さないための決まり
+読む側と書く側の版は混ざりうる（`snpa start` と、差し替えた CLI や別に入れた `snpa`）。
+
+- 足してよいのは、**省ける項目**（古い読み手は無視する）と、**イベントの種類**（古い読み手はその行を飛ばす）
+- `phase`、`state`、`kind` などの**値を足すのは破壊的な変更**。古い読み手は、そのファイル全体を読めなくなる。**読む側を先に公開し、その後で書く側を公開する**
+- 値を足すときは、例外として `SCHEMA_VERSION` を上げない。`SCHEMA_VERSION` を上げると、今ある停止や回答も読めなくなる
+
+### 手順
+1. `schema.ts` を変更（後方互換が無いなら `SCHEMA_VERSION` を上げる。値を足すだけなら、上の決まりのとおり上げない）
 2. `pnpm gen:jsonschema`（忘れると `jsonschema.test.ts` が失敗する）→ `fixtures/` と `scripts/validate-fixtures.ts` を更新
 3. `fake-sandbox.ts` と本ドキュメントを更新
 4. `pnpm typecheck && pnpm test`

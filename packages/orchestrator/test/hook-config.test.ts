@@ -54,7 +54,7 @@ describe("hooks の設定", () => {
 });
 
 /** GitHub などは確かめないので、すぐ失敗する値にして、hooks の点検だけを見る */
-async function hookChecks(command?: string[]) {
+async function hookChecks(command?: string[], dropped?: string[]) {
   const root = mkdtempSync(join(tmpdir(), "hook-check-"));
   const config = Config.parse({
     repo: { owner: "o", name: "r", cloneUrl: join(root, "none.git") },
@@ -63,7 +63,7 @@ async function hookChecks(command?: string[]) {
     proposer: { command: ["true"] },
     ...(command === undefined ? {} : { hooks: { review: { command } } }),
   });
-  const checks = await diagnose({ config, token: undefined });
+  const checks = await diagnose({ config, token: undefined, env: { ...process.env, ALIAS: "x" }, dropped });
   return { checks, hooks: checks.filter((c) => c.name.startsWith("hooks.review")) };
 }
 
@@ -96,6 +96,12 @@ describe("起動前の点検: hooks", { concurrency: true }, () => {
       const { checks, hooks } = await hookChecks(command);
       assert.deepEqual(hooks.map((c) => c.level), ["ng"], formatChecks(checks));
     }
+  });
+
+  it("ほかの子プロセスに渡さない認証情報の別名が hook に渡るなら、認証情報の注意に書く", async () => {
+    const detail = async (command?: string[]) => (await hookChecks(command, ["ALIAS"])).checks.find((c) => c.name === "認証情報")!.detail;
+    assert.match(await detail(["true"]), /hooks\.review のコマンドには、ALIAS を渡します/);
+    assert.doesNotMatch(await detail(), /hooks\.review/);
   });
 
   it("設定が無ければ、hooks の点検は出ない", async () => {

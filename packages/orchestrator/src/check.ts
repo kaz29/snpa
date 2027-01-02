@@ -44,7 +44,7 @@ const ng = (name: string, detail: string): Check => ({ level: "ng", name, detail
 /** 設定の値が実際に使えるかを点検する。GitHub とリモートのリポジトリは変更しない。 */
 export async function diagnose({ config, token, env = process.env, hookEnv = env, missing = [], dropped = [], fetch: f = fetch }: CheckOptions): Promise<Check[]> {
   const auth = missing.map((e) => ng("認証情報", missingAuthMessage(e)));
-  if (dropped.length) auth.push(warn("認証情報", droppedAliasMessage(dropped)));
+  if (dropped.length) auth.push(warn("認証情報", droppedAliasMessage(dropped, config.hooks?.review && hookEnv)));
   // 専用のトークンが無ければ、GitHub は確かめられない（理由は「認証情報」の NG が示す）
   const noToken = missing.some((e) => e.field === "githubTokenEnv");
   // 渡せた値だけを、doctor の出力に書き添える

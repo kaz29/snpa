@@ -246,7 +246,7 @@ snpa start --all
 - 全プロジェクトが `githubTokenEnv` を書いていれば、共通の `GITHUB_TOKEN` は無くてよい
 - 子プロセス（sandbox、proposer、git、`--check` の点検）には、そのプロジェクトの値を `GITHUB_TOKEN` などのいつもの名前で渡す。どれかのプロジェクトの `auth` に書いた名前の変数は渡さない。`githubTokenEnv` を指定したプロジェクトには、`GH_TOKEN`、`GH_ENTERPRISE_TOKEN`、`GITHUB_ENTERPRISE_TOKEN` も渡さない
 - Claude の認証情報を指定したプロジェクトには、`claude` がそれより優先する `ANTHROPIC_AUTH_TOKEN` と、提供元を切り替える `CLAUDE_CODE_USE_BEDROCK` などの変数も渡さない
-- 渡さない認証情報と同じ値の変数は、別の名前でも渡さない。起動時と `--check` で、その名前を示す。git の credential helper からも見えなくなるので、clone や push の認証に使っているなら、helper が別の認証情報を読むように設定する
+- 渡さない認証情報と同じ値の変数は、別の名前でも渡さない。起動時と `--check` で、その名前を示す（`hooks.review` のコマンドには渡るので、そのことも示す）。git の credential helper からも見えなくなるので、clone や push の認証に使っているなら、helper が別の認証情報を読むように設定する
 - 取り除けるのは、一緒に起動したプロジェクトの `auth` に書いた名前だけ。1 件の `snpa start` では、同じシェルにある別のプロジェクト用の変数が、子プロセスから見える。見せたくなければ、その変数を設定していないシェルで起動するか、`--all` でまとめて起動する
 - clone と push は、今と同じくホストの git の認証を使う（[docs/orchestrator.md](https://github.com/kaz29/snpa/blob/main/docs/orchestrator.md)「認証情報」）
 - `snpa status --all` は認証情報を使わないので、環境変数が無くても動く

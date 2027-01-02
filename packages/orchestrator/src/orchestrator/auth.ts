@@ -89,8 +89,12 @@ export function projectEnv(auth: Auth, authNames: string[], base: NodeJS.Process
 export const droppedAliases = (auth: Auth, authNames: string[], base: NodeJS.ProcessEnv = process.env): string[] =>
   aliasesOf(namedEnv(auth, authNames, base), authNames, base);
 
-export const droppedAliasMessage = (names: string[]): string =>
-  `環境変数 ${names.join("、")} は、このプロジェクトでは使わない認証情報と同じ値なので、子プロセスに渡しません。git の credential helper からも見えません。clone や push の認証に使っているなら、helper が別の認証情報を読むように設定してください。スタックの registries や composerAuth で使うなら、読み取りだけができる別の認証情報を設定してください`;
+/** hook は、hooks.review があるときに、そのコマンドに渡す環境変数（hookEnv）。名前だけで除くので、別名が渡ることがある */
+export function droppedAliasMessage(names: string[], hook: NodeJS.ProcessEnv = {}): string {
+  const passed = names.filter((n) => hook[n] !== undefined);
+  const note = passed.length ? `。ただし、hooks.review のコマンドには、${passed.join("、")} を渡します。渡したくなければ、起動する環境から外してください` : "";
+  return `環境変数 ${names.join("、")} は、このプロジェクトでは使わない認証情報と同じ値なので、子プロセスに渡しません。git の credential helper からも見えません。clone や push の認証に使っているなら、helper が別の認証情報を読むように設定してください。スタックの registries や composerAuth で使うなら、読み取りだけができる別の認証情報を設定してください${note}`;
+}
 
 /** env に残った変数のうち、base にあって env では取り除いた認証情報と、同じ値のもの */
 function aliasesOf(env: NodeJS.ProcessEnv, authNames: string[], base: NodeJS.ProcessEnv): string[] {

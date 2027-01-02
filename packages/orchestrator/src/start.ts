@@ -275,7 +275,7 @@ async function serve(targets: Target[], { note, herdr, json, slots }: RunOptions
     // 常駐する前に、有無を確かめてある
     const token = env.GITHUB_TOKEN!;
     const projectLog = logger({ name, config });
-    if (dropped.length) projectLog("warn", droppedAliasMessage(dropped));
+    if (dropped.length) projectLog("warn", droppedAliasMessage(dropped, config.hooks?.review && hookEnv));
     const project = {
       name,
       config,

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it, type TestContext } from "node:test";
 import { HOOK_OUTPUT, addIssue, alive, completed, fakeHook, idle, logged, processed, until, waitFor, type FakeHook } from "./hook-helpers.js";
@@ -520,6 +520,53 @@ describe("完了の hook: ほかの処理と終了", { concurrency: 4 }, () => {
     assert.equal(hook.ids()[1], hook.ids()[0]);
     await processed(again, hook);
     assert.equal(hook.calls().length, 2);
+  });
+});
+
+describe("完了の hook: 閉じた issue の保持期間", { concurrency: 4 }, () => {
+  const DAY = 24 * 60 * 60_000;
+  const retention = { runsRetentionDays: 1, sandbox: { cleanIntervalMs: 1 }, retryBackoffMs: 10 * DAY };
+
+  it("まだ成功していない呼び出しがある run は、止まっている間に保持期間を過ぎても消さず、成功した後に消す", T, async (t) => {
+    const { hook, s, orch, restart, time } = env(t, { manual: true, over: { ...retention, maxRetries: 3 } });
+    hook.mode("fail");
+    addIssue(s, 1);
+    await until(orch, calledTimes(hook, 1), "1 回目");
+    await processed(orch, hook);
+    await orch.shutdown();
+    s.tracker.close("1");
+
+    time.ms += 5 * DAY;
+    const second = restart();
+    await idle(second, 5);
+    assert.equal(hook.calls().length, 1);
+    assert.ok(existsSync(dirOf(s, 1)), "やり直しの時刻の前に消さない");
+
+    time.ms += 5 * DAY;
+    await until(second, calledTimes(hook, 2), "2 回目");
+    time.ms += DAY;
+    await processed(second, hook);
+    assert.ok(existsSync(dirOf(s, 1)), "実行中にも、失敗した後にも消さない");
+
+    hook.mode("ok");
+    time.ms += 20 * DAY;
+    await until(second, calledTimes(hook, 3), "3 回目");
+    assert.equal(new Set(hook.ids()).size, 1);
+    await until(second, () => ((time.ms += DAY), !existsSync(dirOf(s, 1))), "成功した後に消す");
+    assert.equal(hook.calls().length, 3);
+  });
+
+  it("Draft を外せないまま保持期間を過ぎた run は消し、呼ばなかったことを runId と deliveryId でログに残す", T, async (t) => {
+    const { hook, s, orch, log, time } = env(t, { manual: true, over: retention });
+    s.tracker.readyFails = true;
+    addIssue(s, 1);
+    await until(orch, () => completed(s, 1) && s.tracker.readyCalls.length >= 1 && orch.runningCount === 0, "Draft の解除の失敗");
+    const { id } = (stateOf(s, 1) as unknown as { reviewHook: { id: string } }).reviewHook;
+    s.tracker.close("1");
+    await until(orch, () => ((time.ms += DAY), !existsSync(dirOf(s, 1))), "run の削除");
+    await idle(orch, 5);
+    assert.equal(hook.calls().length, 0);
+    assert.ok(log.about(id).some((l) => l.level === "warn" && l.meta?.runId === "issue-1"), log.text());
   });
 });
 

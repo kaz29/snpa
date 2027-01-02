@@ -69,8 +69,20 @@ export class ReviewHooks {
     else this.pending.delete(runId);
   }
 
+  /**
+   * まだ成功していない呼び出しがあり、run のファイルを消せない。Draft の解除を待つ分は含めない。
+   * 解除のやり直しは保持期間であきらめるので、待つと、いつまでも消えないことがある。
+   */
+  blocksRemoval(runId: string): boolean {
+    return this.pending.has(runId) && !this.d.waiting(runId);
+  }
+
+  /** run のファイルを消したので、残っていた呼び出しをあきらめる */
   forget(runId: string): void {
+    const p = this.pending.get(runId);
+    if (!p) return;
     this.pending.delete(runId);
+    this.d.log("warn", "Draft を外せないまま保持期間を過ぎて run を消したので、review hook を呼ぶのをやめました", { runId, deliveryId: p.id });
   }
 
   /**

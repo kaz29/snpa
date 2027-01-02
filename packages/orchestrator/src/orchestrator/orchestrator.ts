@@ -523,7 +523,7 @@ export class Orchestrator {
 
     const last = readStops(this.dir(runId)).at(-1);
     if (last && !last.closed) await this.closeForIssue(issueId, runId, last.stopId, state);
-    if (this.pendingLabels.has(runId) || this.completions.hasComment(runId)) return; // 消すと、やり直せなくなる
+    if (this.pendingLabels.has(runId) || this.completions.hasComment(runId) || this.hooks.blocksRemoval(runId)) return; // 消すと、やり直せなくなる
     const out = outDir(this.cfg.runsRoot, runId);
     // state.json が無いと、片付けたかどうか分からない
     if (!state && existsSync(out)) await this.d.runner.clean(out);

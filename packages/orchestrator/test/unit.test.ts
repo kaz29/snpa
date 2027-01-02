@@ -37,7 +37,7 @@ describe("issue本文の解釈", () => {
   });
 });
 
-describe("設定: repo.baseBranch（K1）", () => {
+describe("設定: repo.baseBranch（#4）", () => {
   const parse = (repo: Record<string, unknown>) =>
     Config.safeParse({ repo: { owner: "o", name: "r", cloneUrl: "/r.git", ...repo }, runsRoot: "runs", sandbox: { cli: ["x"] } });
 
@@ -105,7 +105,7 @@ describe("run の一覧", () => {
   });
 });
 
-describe("spec パスの検証（K9）", () => {
+describe("spec パスの検証", () => {
   it("リポジトリ内の相対パスだけを受け付ける", () => {
     for (const ok of ["docs/a.md", "./docs/a.md", "docs/../a.md", "a.md", "docs/.github/x.md"]) assert.ok(isSafeSpecPath(ok), ok);
     for (const ng of ["", "../a.md", "docs/../../a.md", "/etc/passwd", "C:/x.md", ".git/config", "docs/../.git/hooks/pre-commit", ".GIT/config", "a\0b"])
@@ -437,7 +437,7 @@ describe("GitHubTracker（fetchをモック）", () => {
     return { f, seen };
   };
 
-  it("labeledAt は 100 件を超えるイベントでも最新の時刻を返す（K8）", async () => {
+  it("labeledAt は 100 件を超えるイベントでも最新の時刻を返す", async () => {
     const base = "https://api.github.com/repos/o/r/issues/1/events";
     const filler = (n: number) => Array.from({ length: n }, () => ({ event: "commented", created_at: "2026-12-26T10:30:00Z" }));
     const { f, seen } = paged({

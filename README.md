@@ -75,7 +75,7 @@ snpa run --issue 12 --stack node-pnpm   # issue の本文を指示書にする
 - [設計ドキュメント](docs/README.md): 仕組みと、決定の理由
 
 ## 開発に参加する
-決まりとテストの流し方は [AGENTS.md](AGENTS.md)、残作業は [docs/roadmap.md](docs/roadmap.md) にあります。
+決まりとテストの流し方は [AGENTS.md](AGENTS.md)、残作業は [issue の一覧](https://github.com/kaz29/snpa/issues) にあります。
 
 ```bash
 pnpm install

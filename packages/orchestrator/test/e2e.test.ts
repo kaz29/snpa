@@ -7,7 +7,7 @@ import { fakeSandbox } from "./targets.js";
 defineE2e(fakeSandbox);
 
 describe("実 CLI では起こせない、契約に合わない出力（偽sandbox）", () => {
-  it("終了コード 10 でも retryable: false なら再試行しない（K4）", T, async () => {
+  it("終了コード 10 でも retryable: false なら再試行しない（#6）", T, async () => {
     const s = setup();
     s.tracker.add({ number: 51, title: "[fatal10]", body, labels: ["ai:ready"] });
     await settle(s.orch);

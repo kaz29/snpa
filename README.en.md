@@ -77,7 +77,7 @@ snpa run --spec docs/spec/paging.md --stack node-pnpm
 - [Design documents](docs/README.md): how it works and why it was built this way
 
 ## Contributing
-See [AGENTS.md](AGENTS.md) for the rules and how to run the tests, and [docs/roadmap.md](docs/roadmap.md) for remaining work.
+See [AGENTS.md](AGENTS.md) for the rules and how to run the tests, and the [open issues](https://github.com/kaz29/snpa/issues) for remaining work.
 
 ```bash
 pnpm install

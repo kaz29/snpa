@@ -1,6 +1,6 @@
 # sandbox CLI（snpa）仕様
 
-> **状態: 実装済み**。契約は [contract.md](contract.md)、残作業は [roadmap.md](roadmap.md)。
+> **状態: 実装済み**。契約は [contract.md](contract.md)、残作業は [issue の一覧](https://github.com/kaz29/snpa/issues)。
 
 ## 位置づけ
 1 issue 分の開発フローを、Docker コンテナ内の Claude CLI（headless）で実行する CLI。オーケストレーターからも人の手でも起動できる。

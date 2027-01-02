@@ -35,7 +35,7 @@ export const defineE2e = (target: E2eTarget) => describe(`orchestrator e2e（実
     assert.throws(() => s.remoteFile("main", "impl/1.txt"));
   });
 
-  test("repo.baseBranch が main 以外なら、そのブランチから作業ブランチを作り request.json に渡す（K1）", async (setup) => {
+  test("repo.baseBranch が main 以外なら、そのブランチから作業ブランチを作り request.json に渡す（#4）", async (setup) => {
     const s = setup({}, { repo: { baseBranch: "develop" } });
     // develop にだけあるコミットを積み、main と区別できるようにする
     const seed = join(s.root, "seed");
@@ -139,7 +139,7 @@ export const defineE2e = (target: E2eTarget) => describe(`orchestrator e2e（実
     assert.equal(attemptsOf(s, 5), 2);
   });
 
-  test("再試行可否が不明な失敗（最終状態を書かずに終了）は再試行する（K4）", async (setup) => {
+  test("再試行可否が不明な失敗（最終状態を書かずに終了）は再試行する（#6）", async (setup) => {
     const s = setup();
     s.tracker.add({ number: 50, title: "[crash]", body, labels: ["ai:ready"] });
     await settle(s.orch);
@@ -147,7 +147,7 @@ export const defineE2e = (target: E2eTarget) => describe(`orchestrator e2e（実
     assert.equal(attemptsOf(s, 50), 2);
   });
 
-  test("再試行しない失敗は、1 回で ai:failed（K4）", async (setup) => {
+  test("再試行しない失敗は、1 回で ai:failed（#6）", async (setup) => {
     const s = setup();
     s.tracker.add({ number: 51, title: "[fatal]", body, labels: ["ai:ready"] });
     await settle(s.orch);
@@ -223,7 +223,7 @@ export const defineE2e = (target: E2eTarget) => describe(`orchestrator e2e（実
     assert.match(lastStop(s, 6).message, /spec:/);
   });
 
-  test("spec がリポジトリの外を指す issue は needs-human に回し、外のファイルに触れない（K9）", async (setup) => {
+  test("spec がリポジトリの外を指す issue は needs-human に回し、外のファイルに触れない", async (setup) => {
     const s = setup();
     const secret = join(s.root, "secret.txt");
     writeFileSync(secret, "TOP SECRET\n");
@@ -238,7 +238,7 @@ export const defineE2e = (target: E2eTarget) => describe(`orchestrator e2e（実
     assert.equal(readFileSync(secret, "utf8"), "TOP SECRET\n");
   });
 
-  test("spec がシンボリックリンク経由で外を指す場合は、読まず、回答も反映しない（K9）", async (setup) => {
+  test("spec がシンボリックリンク経由で外を指す場合は、読まず、回答も反映しない", async (setup) => {
     const s = setup();
     const secret = join(s.root, "secret.txt");
     writeFileSync(secret, "TOP SECRET\n");

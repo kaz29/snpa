@@ -269,6 +269,8 @@ sequenceDiagram
 ## Claude に取り次がせる
 `/snpa-watch <runsRoot>`（`.claude/skills/snpa-watch/`）を使うと、手元の Claude Code が `runs/` を見張り、停止や完了を知らせる。人が会話で返事をすると、Claude が `snpa reply` で渡す。
 
+スキルは英語の手順書で、コマンドは `SNPA_LANG=en` で動かす。報告、質問、確認、通知は、利用者が会話で使っている言語（分からなければ英語）で書く。質問や回答案を訳して見せるときは原文も見せ、`snpa reply` に渡す文は原文か人の言葉にする（[D284](decisions/D284-english-skill.md)）。この図と下の説明の「あとで決める」などの言葉は、会話の言語で表示する。
+
 `snpa start --all` の run は、`/snpa-watch --all [--projects-dir <dir>]` でまとめて見張る。`snpa watch --all` と `snpa reply --all` を使い、run は `<プロジェクト>/issue-<N>` と書く。`reply --all` は表示だけで、回答は「答えるには」に出るプロジェクトの `runsRoot` に書く（[D236](decisions/D236-watch-reply-all.md)）。
 
 npm の `@snpa/cli` を使うなら、`snpa skill install` でスキルを書き出す（[packages/cli/README.md](../packages/cli/README.md)）。このリポジトリの中では、書き出しも `snpa` のインストールも要らない。

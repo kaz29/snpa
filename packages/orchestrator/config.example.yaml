@@ -15,6 +15,11 @@ sandbox:
 # 停止したときに、回答案を作るコマンド
 proposer:
   command: [snpa, propose, claude]
+# 完了して ai:review を付けた後に呼ぶコマンド。stdin に JSON を渡す
+# hooks:
+#   review:
+#     command: [/path/to/request-review.sh]
+#     timeoutMs: 60000
 # コミットの作者。書かなければ agent-orchestrator になる
 git:
   userName: Your Name

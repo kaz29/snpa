@@ -83,6 +83,13 @@ export const Config = known("", {
   }),
   /** ブロッカー解消案を作る AI。stdin に JSON、stdout に JSON 配列。 */
   proposer: known("proposer", { command: z.array(z.string()).min(1), timeoutMs: z.number().int().default(PROPOSER_TIMEOUT_MS) }).optional(),
+  /** 出来事に応じてホストで呼ぶコマンド（hooks.ts）。review は、run が完了して ai:review を付けた後 */
+  hooks: known("hooks", {
+    review: known("hooks.review", {
+      command: z.array(z.string().min(1)).min(1),
+      timeoutMs: z.number().int().positive().default(60_000),
+    }).optional(),
+  }).optional(),
   /** このプロジェクトだけで使う認証情報（auth.ts）。書かなければ、起動した環境の共通の値を使う */
   auth: Auth.optional(),
   labels: Labels.prefault({}),

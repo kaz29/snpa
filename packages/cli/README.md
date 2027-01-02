@@ -298,6 +298,61 @@ snpa reply ./runs issue-12 abort                # 中止する
 
 `b1` は、表示された質問の ID。質問への回答は、指示書に追記されて PR に入る。
 
+### 完了したらコマンドを呼ぶ（hook）
+設定に `hooks.review` を書くと、`snpa start` は run が完了して `ai:review` を付けた後に、コマンドをホストで実行し、stdin に JSON を渡す。レビューの依頼などを自動でつなげられる。書かなければ何もしない。`snpa run` からは呼ばない。
+
+```yaml
+hooks:
+  review:
+    command: [/path/to/request-review.sh] # シェルを通さずに起動する。相対パスは、起動した場所から見る
+    timeoutMs: 60000 # 省略でき、既定は 60000
+```
+
+渡す JSON は次の形。`pr` は、PR の URL を取得できなかったとき `null`。題名や本文は入らないので、必要なら GitHub から読む。
+
+```json
+{
+  "schemaVersion": 1,
+  "event": "review",
+  "deliveryId": "0b0e6c1e-6f0b-4c39-9d55-0a4b8f6f7a11",
+  "runId": "issue-12",
+  "repo": { "owner": "your-org", "name": "your-repo", "apiBase": "https://api.github.com" },
+  "issue": { "number": 12 },
+  "branch": "ai/issue-12",
+  "baseBranch": "main",
+  "pr": { "number": 34, "url": "https://github.com/your-org/your-repo/pull/34" }
+}
+```
+
+- 0 以外の終了、時間切れ、起動の失敗は、`maxRetries` 回まで、`retryBackoffMs` から倍々に待ってやり直す。未完了の分は、再起動の後も続ける
+- 同じ `deliveryId` で 2 回呼ぶことがある（成功を記録する前に `snpa start` が落ちた場合）。受け手は `deliveryId` で重複を見分ける
+- 権限の不足で PR の Draft を外せなかったときは、Draft のまま呼ぶ。Draft の PR を扱わないなら、GitHub から PR の状態を確かめて対処する
+- `ai:ready` を付け直すと、まだ成功していない前の完了の分は取りやめる
+- コマンドの環境変数からは、`GITHUB_TOKEN`、`GH_TOKEN`、`GITHUB_ENTERPRISE_TOKEN`、`GH_ENTERPRISE_TOKEN`、`CLAUDE_CODE_OAUTH_TOKEN`、`ANTHROPIC_API_KEY`、`ANTHROPIC_AUTH_TOKEN` と、`auth.*Env` に指定した変数を除く。hook 用の認証は別の名前で渡す。除くのは名前だけなので、snpa と同じトークンを別の名前で置くと hook に渡る
+- コマンドの出力はログに載せない。調べるときは、コマンドの側でファイルに残す
+- `snpa start --check` は、コマンドが見つかって実行できるかだけを確かめる（実行はしない）
+
+レビューを頼むスクリプトの例（`jq` と `gh` を使う。本物の GitHub では動かして確かめていない。実行の権限を付けて置く）。
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+input=$(cat)
+delivery=$(jq -r .deliveryId <<<"$input")
+url=$(jq -r '.pr.url // empty' <<<"$input")
+[ -n "$url" ] || exit 0
+
+export GH_TOKEN="$REVIEW_GITHUB_TOKEN" # GHES では GH_ENTERPRISE_TOKEN
+# Draft のまま呼ばれることがあるので、PR の状態を確かめる
+[ "$(gh pr view "$url" --json isDraft --jq .isDraft)" = false ] || exit 0
+# 2 回呼ばれても、コメントは 1 件にする
+marker="<!-- snpa-delivery:$delivery -->"
+bodies=$(gh pr view "$url" --json comments --jq '.comments[].body')
+if [[ "$bodies" != *"$marker"* ]]; then
+  gh pr comment "$url" --body "レビューをお願いします。 $marker"
+fi
+```
+
 ### Claude に見張りと取り次ぎを任せる
 Claude Code のスキル `/snpa-watch` は、run の停止や完了を知らせ、人の返事を `snpa reply` で渡す。回答を決めるのは人。
 

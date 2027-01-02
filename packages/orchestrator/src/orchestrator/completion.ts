@@ -3,6 +3,7 @@ import { z } from "zod";
 import { IsoDateTime } from "@snpa/common";
 import type { Config } from "./config.js";
 import { TrackerPermissionError, type Logger, type Tracker } from "./ports.js";
+import { relabeledSince } from "./relabel.js";
 import type { RunStateFile } from "./state.js";
 
 /*
@@ -52,6 +53,8 @@ export class Completions {
       denied: () => boolean;
       /** tick の処理件数に数える */
       acted: () => void;
+      /** ai:ready の付け直しに気づいた */
+      onRelabeled: (runId: string) => void;
     },
   ) {}
 
@@ -64,6 +67,11 @@ export class Completions {
 
   hasComment(runId: string): boolean {
     return this.pending.get(runId)?.comment !== undefined;
+  }
+
+  /** Draft の解除が残っている */
+  hasReady(runId: string): boolean {
+    return this.pending.get(runId)?.ready !== undefined;
   }
 
   forget(runId: string): void {
@@ -107,6 +115,7 @@ export class Completions {
       if (await this.relabeled(p)) {
         this.d.log("info", `${this.d.config.labels.ready} が付け直されたので、PR #${p.ready} の Draft の解除を取りやめました。次に完了したときに外します`, { runId, pr: p.ready });
         this.cancelReady(runId);
+        this.d.onRelabeled(runId);
         return;
       }
     } catch (e) {
@@ -133,14 +142,8 @@ export class Completions {
   }
 
   /** 完了した後に、人が ai:ready を付け直したか */
-  private async relabeled({ issueId, since }: Pending): Promise<boolean> {
-    const { ready } = this.d.config.labels;
-    if (!(await this.d.tracker.getIssue(issueId)).labels.includes(ready)) return false;
-    if (since === undefined) return true;
-    // 完了のラベルを付けるときに外した ai:ready が、直後の読み取りにはまだ残っていることがあるので、付いた時刻で見分ける
-    const at = await this.d.tracker.labeledAt(issueId, ready);
-    if (!at) throw new Error(`${ready} が付いた時刻を取得できません`);
-    return Date.parse(at) > Date.parse(since);
+  private relabeled({ issueId, since }: Pending): Promise<boolean> {
+    return relabeledSince(this.d.tracker, this.d.config.labels.ready, issueId, since);
   }
 
   /** 投稿してから state に記録するまでに落ちると 2 回投稿するが、伝わらないよりよい。 */

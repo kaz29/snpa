@@ -187,6 +187,7 @@ GITHUB_TOKEN=... snpa start --check [-f <path> | <config>]
 | runsRoot | 一時ディレクトリを作れる（すぐ消す）。まだ無ければ、作れる親があるか。別のリポジトリのものでないか（「runsRoot の占有と持ち主」） | 同じ `runsRoot` を使う `snpa start` が動いていれば、注意に留める |
 | sandbox.cli | `doctor` が通る。`defaultStack` があれば `--stack` で渡し、無ければすべてのスタックを見る | `doctor` の注意は、そのまま注意として表示する |
 | proposer.command | `--check` を付けて実行すると 0 で終わる | AI の認証 |
+| hooks.review.command | コマンドが見つかり、実行の権限がある。設定が無ければ項目を出さない | 依頼が飛ばないよう、コマンドは実行しない（表示にも書く） |
 
 - `cloneUrl` と `push` は、run の clone と同じく `runsRoot` の下で点検する。`includeIf "gitdir:..."` でディレクトリごとに認証（`core.sshCommand` など）を切り替えていても、同じ設定が選ばれるようにするため
   - `runsRoot` の下に一時リポジトリを作り、`--git-dir` に指定して動かす。点検の後に消す。cwd は変えないので、相対パスの `cloneUrl` は起動した場所から見る
@@ -235,10 +236,11 @@ GITHUB_TOKEN=... snpa start --check [-f <path> | <config>]
 
 1. **retryRecovery / flushLabels / flushCompletions**: 起動時の復旧に失敗した run の復旧をやり直す（「再起動復旧」）。次に、前回までに反映できなかった状態ラベル（`pendingLabel`）と、完了の記録（`completion`）に残った Draft の解除とコメントをやり直す。続けて、起動時に `state.json` を読めなかった run を止める（`stopUnreadableRuns`、「`state.json` を読めないとき」）。起動時に停止が未解決だった run は、issue が閉じていれば停止を閉じ、`blocked` の回答案が無ければ作り直す列に積む（`checkRecoveredStops`。「回答案の作成」）。
 2. **drainFinished**: 終了した子プロセスの結果を振り分ける（`handleExit`）。shutdown で止めたもの（`cancelledByUs`）は何もしない。処理に失敗した結果（`state.json` を保存できないなど）は次の tick に残し、他の run の処理は続ける。人が止めた run の扱いは [stop-run.md](stop-run.md)「終了の結果との組み合わせ」。
-3. **stopRequested**: 実行中の run のうち、人が `ai:running` を外す・`ai:needs-human` を付ける・issue を閉じる、のどれかをしたものに SIGTERM を送る。間をあけて 2 回確かめてから止め、終わるのは待たない（[stop-run.md](stop-run.md)）。
-4. **startDueRetries**: 再試行待ちのうち時刻が来たものを `resume` で再起動（同時実行数の範囲内）。`pendingLabel` が無いのに、`ai:needs-human` が付いているか `ai:running` が無い（= 人が変えた）issue は再開せず、`needs_human` の停止を作る。閉じた issue は停止を作らず、state を `done` にしてラベルを外す。起動の失敗も再試行として数える（下記）。待つ間に `state.json` が無くなった run は、`needs_human` の停止にする（回答は `abort` のみ）。ただし、閉じた issue はラベルを外すだけにし、`ai:ready` が付け直されていれば dispatchReady に任せる。
-5. **processReplies**: 全 run の `replies/` を見て、未処理の回答を適用または却下する。
-6. **dispatchReady**: `ai:ready` の issue を事前点検し、空きがあれば起動する。
+3. **flushHooks**: 完了の hook のうち、終わったコマンドの結果を記録し、呼ぶ時が来たものを起動する（終わるのは待たない。「完了の hook」）。
+4. **stopRequested**: 実行中の run のうち、人が `ai:running` を外す・`ai:needs-human` を付ける・issue を閉じる、のどれかをしたものに SIGTERM を送る。間をあけて 2 回確かめてから止め、終わるのは待たない（[stop-run.md](stop-run.md)）。
+5. **startDueRetries**: 再試行待ちのうち時刻が来たものを `resume` で再起動（同時実行数の範囲内）。`pendingLabel` が無いのに、`ai:needs-human` が付いているか `ai:running` が無い（= 人が変えた）issue は再開せず、`needs_human` の停止を作る。閉じた issue は停止を作らず、state を `done` にしてラベルを外す。起動の失敗も再試行として数える（下記）。待つ間に `state.json` が無くなった run は、`needs_human` の停止にする（回答は `abort` のみ）。ただし、閉じた issue はラベルを外すだけにし、`ai:ready` が付け直されていれば dispatchReady に任せる。
+6. **processReplies**: 全 run の `replies/` を見て、未処理の回答を適用または却下する。
+7. **dispatchReady**: `ai:ready` の issue を事前点検し、空きがあれば起動する。
 
 ## ラベル遷移
 
@@ -309,6 +311,7 @@ push できなくても、しなくても、停止は記録し、`message` に�
 | `needsClean` | 起動した後、まだ片付けていない。issue が閉じて `clean` が成功したら `false` に戻す |
 | `pendingLabel` | issue にまだ反映できていない状態ラベル。`label: null` は「すべて外す」 |
 | `completion` | 完了の記録。`id`、完了した時刻の `since` と、残っている用事の `ready`（Draft を外す PR の番号）と `comment`（issue に投稿する本文）。下記「完了の記録」 |
+| `reviewHook` | まだ成功していない完了の hook。`id`（`deliveryId`）、完了した時刻の `since`、`pr`、失敗した回数の `failures`、次に呼ぶ時刻の `retryAt`（「完了の hook」） |
 | `issueSpec` | 指示書としてコミットした issue の本文（[issue-spec.md](issue-spec.md)）。`spec:` の行で指定した run には無い |
 | `issueTitle` | 着手したときの issue の題名（下記「issue の書き換え」） |
 | `branch`, `baseSha`, `specPath`, `stack`, `issueId`, `issueNumber` | |
@@ -440,6 +443,99 @@ flowchart LR
 - 外し終わる前に `ai:ready` が付け直されたら、取りやめる。次に完了したときに外す。外した後は、Draft に戻さない
 - PR の番号を取得できていない run、完了以外で止まった run、人が手で `ai:review` を付けた issue、`snpa run` で作った PR は、対象外
 
+### 完了の hook（`hooks.review`）
+run が完了して `ai:review` を付けた後に、利用者のコマンドをホストで実行し、stdin に JSON を渡す（`hooks.ts`。[D193](decisions/D193-review-hook.md)）。レビューの依頼などにつなげるためのもの。設定が無ければ何もしない。`snpa start` だけで、`snpa run` からは呼ばない。
+
+```json
+"hooks": {
+  "review": { "command": ["/path/to/request-review.sh"], "timeoutMs": 60000 }
+}
+```
+
+- `command` は必須で、シェルを通さずに起動する。相対パスは、`proposer.command` と同じく、起動した場所から見る
+- `timeoutMs` は省略でき、既定は 60000
+- `hooks` と `hooks.review` の知らない名前は、起動時にエラーになる
+- 設定ファイルにだけ書ける。対象リポジトリや issue からは指定できない
+
+#### 渡す JSON
+```json
+{
+  "schemaVersion": 1,
+  "event": "review",
+  "deliveryId": "0b0e6c1e-6f0b-4c39-9d55-0a4b8f6f7a11",
+  "runId": "issue-12",
+  "repo": { "owner": "your-org", "name": "your-repo", "apiBase": "https://api.github.com" },
+  "issue": { "number": 12 },
+  "branch": "ai/issue-12",
+  "baseBranch": "main",
+  "pr": { "number": 34, "url": "https://github.com/your-org/your-repo/pull/34" }
+}
+```
+
+- `pr` は、PR の URL を取得できなかったとき `null`
+- 題名、本文、AI の要約は入れない。信用できない文なので、必要なら受け手が GitHub から読む
+- `deliveryId` は完了ごとに変わり、やり直しでは変わらない。受け手が重複を見分けるために使う
+
+#### 呼ぶとき
+```mermaid
+flowchart LR
+  S([run が完了]) --> L[ai:review を付ける]
+  L -- 失敗の間は待つ --> L
+  L -- 付けられた --> D[Draft を外す]
+  D -- 一時的な失敗の間は待つ --> D
+  D -- 外せた<br/>権限の不足でやめた<br/>PR の番号が無い --> R[コマンドを実行]
+  R -- 終了コード 0 --> E([終わり])
+  R -- 0 以外、時間切れ、起動できない --> C{maxRetries 回<br/>やり直した?}
+  C -- いいえ --> W[retryBackoffMs から<br/>倍々に待つ] --> R
+  C -- はい --> G([エラーのログを出して終わり])
+```
+
+- 呼ばないもの: 人が手で `ai:review` を付けた issue、質問や失敗で止まった run、hook を設定する前に完了した run
+- 権限の不足で Draft を外せなかったときは、Draft のまま呼ぶ。後から人が手で外しても、もう一度は呼ばない。Draft の PR を扱わない受け手は、GitHub から PR の状態を確かめて対処する
+- 未完了の呼び出しは `state.json` の `reviewHook` に残し、再起動の後も続ける。失敗の回数と次の時刻も引き継ぐ
+- コマンドの成功を記録する前に `snpa start` が落ちると、同じ `deliveryId` で 2 回呼ぶことがある。漏れるよりよいので許容する。受け手は `deliveryId` で重複を見分ける
+- 失敗しても、run の結果、`ai:review`、完了のコメントは変えない
+- 設定から `hooks.review` を消して起動し直すと、残っている呼び出しは取りやめてログに残す
+
+#### `ai:ready` を付け直したとき
+前の完了の呼び出しがまだ成功していなければ、取りやめて、runId と `deliveryId` をログに残す。
+
+- 未実行の分と、やり直し待ちの分は、以後呼ばない（再起動の後も）
+- 実行中のコマンドは止めず、終了か時間切れまで動かす。失敗してもやり直さない。実行中に `snpa start` を終了して止めた分も、やり直さない
+- 次の完了は、新しい `deliveryId` で別に扱う。前のコマンドが実行中でも呼ぶ
+- 付け直しに気づくのは、次の run の着手のときか、呼ぶ直前（付いた時刻が完了より後かを確かめる）
+
+#### 実行のしかた
+- `tick` はコマンドを起動するだけで、終わるのを待たない。ほかの run の処理は止まらない。結果は後の `tick` で記録する
+- コマンドは別のプロセスグループで動かす。時間切れと `snpa start` の終了では、起動した子プロセスもまとめて止める。終了で止めた分は回数に数えず、次の起動でやり直す
+- 環境変数は、`snpa start` のものから、次の名前を除いて渡す: `GITHUB_TOKEN`、`GH_TOKEN`、`GITHUB_ENTERPRISE_TOKEN`、`GH_ENTERPRISE_TOKEN`、`CLAUDE_CODE_OAUTH_TOKEN`、`ANTHROPIC_API_KEY`、`ANTHROPIC_AUTH_TOKEN`、一緒に動かすプロジェクトの `auth.*Env` に指定した変数
+- 除くのは名前だけで、値は比べない。hook 用の認証は別の名前で渡せる。snpa と同じトークンを別の名前で置くと、hook に渡る
+- 標準出力と標準エラーは、認証情報が混ざることがあるので、読まずに捨てる。ログに出すのは runId、`deliveryId`、終了コードか時間切れ（起動できなければ、そのこと）だけ。原因を調べるときは、コマンドの側でファイルに残す
+
+#### レビューを頼むスクリプトの例
+PR にコメントしてレビューを頼む例。`jq` と `gh` を使う。トークンは `REVIEW_GITHUB_TOKEN` のように別の名前で渡す。この例は、本物の GitHub では動かして確かめていない。
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+input=$(cat)
+delivery=$(jq -r .deliveryId <<<"$input")
+url=$(jq -r '.pr.url // empty' <<<"$input")
+[ -n "$url" ] || exit 0
+
+export GH_TOKEN="$REVIEW_GITHUB_TOKEN"
+# Draft のまま呼ばれることがあるので、PR の状態を確かめる
+[ "$(gh pr view "$url" --json isDraft --jq .isDraft)" = false ] || exit 0
+# 2 回呼ばれても、コメントは 1 件にする
+marker="<!-- snpa-delivery:$delivery -->"
+bodies=$(gh pr view "$url" --json comments --jq '.comments[].body')
+if [[ "$bodies" != *"$marker"* ]]; then
+  gh pr comment "$url" --body "レビューをお願いします。 $marker"
+fi
+```
+
+GHES では、`GH_TOKEN` の代わりに `GH_ENTERPRISE_TOKEN` に設定する。
+
 ### 再試行の起動に失敗したとき（startDueRetries）
 issue の取得（`getIssue`）に失敗したら、何も決めずに `retryBackoffMs` 後にやり直す。`retries` に数えず（間隔も伸びない）、`state.json` も変えないので、GitHub につながらない間が長くても停止にはならない。
 
@@ -561,7 +657,7 @@ flowchart TD
 - 消した後に issue を開き直して `ai:ready` を付けると、新しい run になる。リモートに作業ブランチがあれば、その続きから始まる
 
 ## 再起動復旧（recover）
-`listStates` で全 `state.json` を読み（読めないものは分けて扱い、他の run の復旧を止めない。上記）、`running`（プロセスは失われている）は即時、`retry_wait` は `retryAt` で再試行キューに積む。`waiting_human` と `done` は再開しない。`status` によらず、`lastClosed` と `receipts/` から `closed.json` などの不足を補い、`pendingLabel` と `completion` のやり直しを予約する。
+`listStates` で全 `state.json` を読み（読めないものは分けて扱い、他の run の復旧を止めない。上記）、`running`（プロセスは失われている）は即時、`retry_wait` は `retryAt` で再試行キューに積む。`waiting_human` と `done` は再開しない。`status` によらず、`lastClosed` と `receipts/` から `closed.json` などの不足を補い、`pendingLabel`、`completion`、`reviewHook` のやり直しを予約する。
 
 ある run の復旧が途中で失敗したら（記録を書けないなど）、ログに残して覚え、`tick` ごとに `state.json` を読み直してやり直す。済むまで、その run の着手、回答の適用、片付けをしない。他の run は進む。
 
@@ -594,7 +690,7 @@ flowchart TD
 ## 設定（`Config`）
 `request.json` にそのまま渡す項目（`repo.owner` / `repo.name` / `repo.apiBase` / `defaultStack` / `maxLoops`）は、契約（`RunRequest`）の定義で検証する。合わなければ、起動時も `--check` でも 2 で終わる。
 
-直下と、`repo`、`sandbox`、`proposer`、`labels`、`git` の知らない項目はエラーにする（書き間違いを黙って捨てて、既定値で動かさないため）。起動時も `--check` でも、項目の場所（例: `repo.baseBrnach`）と、そこに書ける項目の一覧を示して 2 で終わる。書かれた値は出さない。`auth` の知らない項目もエラーだが、項目名も出さない（値をキーに書いた場合に備える）。
+直下と、`repo`、`sandbox`、`proposer`、`hooks`、`hooks.review`、`labels`、`git` の知らない項目はエラーにする（書き間違いを黙って捨てて、既定値で動かさないため）。起動時も `--check` でも、項目の場所（例: `repo.baseBrnach`）と、そこに書ける項目の一覧を示して 2 で終わる。書かれた値は出さない。`auth` の知らない項目もエラーだが、項目名も出さない（値をキーに書いた場合に備える）。
 
 | キー | 既定 | 説明 |
 |---|---|---|
@@ -609,6 +705,7 @@ flowchart TD
 | `sandbox.cleanIntervalMs` | 600000 | 片付けと、保持期間が過ぎた run を調べる間隔 |
 | `sandbox.stallTimeoutMs` / `killGraceMs` / `monitorIntervalMs` | 300000 / 10000 / 1000 | |
 | `proposer.command` / `timeoutMs` | （`snpa start` では必須）/ 300000 | stdin JSON → stdout JSON 配列。同梱のものは `["snpa", "propose", "claude"]`。先頭の `snpa` は `sandbox.cli` と同じ扱い（下記「差し替え可能なポート」） |
+| `hooks.review.command` / `timeoutMs` | なし / 60000 | 完了して `ai:review` を付けた後に呼ぶコマンド（「完了の hook」） |
 | `auth.githubTokenEnv` / `claudeOauthTokenEnv` / `anthropicApiKeyEnv` | なし | このプロジェクトで使う認証情報の入った環境変数の名前。Claude の 2 つは片方だけ（「認証情報」） |
 | `labels.*` | `ai:ready` 等 | |
 | `concurrency` | 3 | 同時実行数。`--all` では、`--max-runs` の合計の上限も効く |
@@ -648,6 +745,7 @@ flowchart TD
   - `test/human-loop.e2e.test.ts`: 停止ごとの `resume` / `abort`、不正な回答、適用の途中で落ちた場合、ラベルの更新漏れ、壊れた停止、仕切り直し、`instructions`、反映の失敗の上限、反映済みの回答の訂正、停止の記録の途中で落ちた場合、閉じた issue、`ai:ready` が付いた時刻
   - `test/shutdown.e2e.test.ts`: `snpa start` を別プロセスで動かし、SIGINT / SIGTERM / SIGHUP / SIGKILL で止めてすぐ再起動しても sandbox が同時に 2 つ動かないこと。ラベルの更新を待つ間に shutdown されたら起動しないこと。残った sandbox の停止
 - `test/herdr.e2e.test.ts`: `snpa start` を別プロセスで動かし、偽の herdr に伝える状態、呼ばない条件、コマンドの失敗や無応答、環境変数
+- `test/hook.e2e.test.ts` / `test/hook-start.e2e.test.ts` / `test/hook-config.test.ts`: 完了の hook の呼び出し、やり直し、取りやめ、終了、環境変数、設定と `--check`
 - `test/clean.e2e.test.ts` / `test/retention.e2e.test.ts`: 閉じた issue の volume の片付けと、`runs/` の保持期間。SIGTERM を無視する `clean` の打ち切り
 - `test/draft-queue.e2e.test.ts` / `test/draft-shutdown.e2e.test.ts`: 回答案を `tick` の外で作ることと、終了で proposer を子プロセスごと止めること
 - `test/check.test.ts`: 起動前の点検（モック fetch、偽の sandbox CLI、`snpa start --check` の実プロセス）。`test/start.test.ts`: `snpa` の置き換え

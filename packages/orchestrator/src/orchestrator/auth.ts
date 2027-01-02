@@ -45,6 +45,12 @@ export function withoutCredentials(base: NodeJS.ProcessEnv, names: string[], kee
   return Object.fromEntries(Object.entries(base).filter(([name, value]) => keep.includes(name) || (!names.includes(name) && !values.has(value?.trim() ?? ""))));
 }
 
+/** 完了の hook に渡す環境変数。認証情報は名前だけで除き、値は比べない（同じ値でも、別の名前なら hook 用に渡せる） */
+export function hookEnv(authNames: string[], base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const removed = new Set([...CREDENTIALS, ...authNames]);
+  return Object.fromEntries(Object.entries(base).filter(([name]) => !removed.has(name)));
+}
+
 export interface AuthEntry {
   field: Field;
   /** auth に書かれた、値の入った環境変数の名前 */

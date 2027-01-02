@@ -10,7 +10,7 @@ import { DEFAULT_CONFIG, isDefaultConfigTracked, printable, repositoryRoot } fro
 import { Config } from "./orchestrator/config.js";
 import { reportToHerdr, takeHerdrPane } from "./herdr.js";
 import { createLogView } from "./log-view.js";
-import { authEntries, droppedAliases, droppedAliasMessage, missingAuth, missingAuthMessage, projectEnv } from "./orchestrator/auth.js";
+import { authEntries, droppedAliases, droppedAliasMessage, hookEnv, missingAuth, missingAuthMessage, projectEnv } from "./orchestrator/auth.js";
 import { GitOps } from "./orchestrator/git.js";
 import { Orchestrator } from "./orchestrator/orchestrator.js";
 import type { Logger } from "./orchestrator/ports.js";
@@ -181,12 +181,13 @@ export async function start(argv: string[], { self }: { self?: string[] } = {}):
 }
 
 /** 一緒に動かすプロジェクトのそれぞれに、子プロセスに渡す環境変数を付ける */
-function withEnv<T extends { config: Config }>(projects: T[]): (T & Pick<Target, "env" | "dropped">)[] {
+function withEnv<T extends { config: Config }>(projects: T[]): (T & Pick<Target, "env" | "hookEnv" | "dropped">)[] {
   const names = projects.flatMap((p) => authEntries(p.config.auth).map((e) => e.variable));
-  return projects.map((p) => ({ ...p, env: projectEnv(p.config.auth, names), dropped: droppedAliases(p.config.auth, names) }));
+  const forHooks = hookEnv(names);
+  return projects.map((p) => ({ ...p, env: projectEnv(p.config.auth, names), hookEnv: forHooks, dropped: droppedAliases(p.config.auth, names) }));
 }
 
-const check = ({ config, env, dropped }: Target) => diagnose({ config, env, dropped, token: env.GITHUB_TOKEN, missing: missingAuth(config.auth, process.env) });
+const check = ({ config, env, hookEnv, dropped }: Target) => diagnose({ config, env, hookEnv, dropped, token: env.GITHUB_TOKEN, missing: missingAuth(config.auth, process.env) });
 
 /** プロジェクトごとに、見出しを付けて順に点検する。NG が 1 件でもあれば 1 */
 async function checkAll(projects: (Project & Target)[], shim: Check[]): Promise<number> {
@@ -207,6 +208,8 @@ interface Target {
   config: Config;
   /** このプロジェクトの子プロセスに渡す環境変数。GitHub のトークンは GITHUB_TOKEN */
   env: NodeJS.ProcessEnv;
+  /** 完了の hook に渡す環境変数 */
+  hookEnv: NodeJS.ProcessEnv;
   /** 使わない認証情報と同じ値なので、env から除いた変数の名前 */
   dropped: string[];
 }
@@ -268,7 +271,7 @@ async function serve(targets: Target[], { note, herdr, json, slots }: RunOptions
   let finish = (_code: number) => {};
   const stopped = new Promise<number>((resolve) => (finish = resolve));
 
-  const projects = targets.map(({ name, config, env, dropped }) => {
+  const projects = targets.map(({ name, config, env, hookEnv, dropped }) => {
     // 常駐する前に、有無を確かめてある
     const token = env.GITHUB_TOKEN!;
     const projectLog = logger({ name, config });
@@ -290,6 +293,7 @@ async function serve(targets: Target[], { note, herdr, json, slots }: RunOptions
         git: new GitOps(config.git, { env }),
         runner: new ProcessRunner({ ...config.sandbox, git: config.git, env }),
         log: projectLog,
+        hookEnv,
         slots: slots?.queue(name!),
         onPermissionDenied: () => {
           project.denied = failed = true;

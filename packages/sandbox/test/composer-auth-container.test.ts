@@ -19,11 +19,15 @@ function buildImage() {
   writeFileSync(join(dir, "Dockerfile"), [
     "FROM composer:2",
     `COPY --from=${HELPER_IMAGE} /usr/local/bin/node /usr/local/bin/node`,
-    `RUN apk add --no-cache libstdc++ openssl && mkdir -p /opt/fake && cd /opt/fake && openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=fake -addext "subjectAltName=${names.map((n) => `DNS:${n}`).join(",")}" -keyout key.pem -out cert.pem && chmod 644 key.pem cert.pem`,
+    "RUN apk add --no-cache libstdc++ openssl",
+    // 証明書の期限は 2 日。キャッシュに残った古いものを使わないように、日付が変わったら作り直す
+    "ARG CERT_DATE",
+    `RUN mkdir -p /opt/fake && cd /opt/fake && openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=fake -addext "subjectAltName=${names.map((n) => `DNS:${n}`).join(",")}" -keyout key.pem -out cert.pem && chmod 644 key.pem cert.pem`,
     "ENV SSL_CERT_FILE=/opt/fake/cert.pem",
     "COPY fake-composer.mjs /opt/fake/",
   ].join("\n"));
-  execFileSync("docker", ["build", "-q", "-t", COMPOSER_IMAGE, dir], { stdio: "pipe" });
+  const today = new Date().toISOString().slice(0, 10);
+  execFileSync("docker", ["build", "-q", "--build-arg", `CERT_DATE=${today}`, "-t", COMPOSER_IMAGE, dir], { stdio: "pipe" });
 }
 
 // キャッシュに残ったもので、認証なしに取得できたように見えないようにする

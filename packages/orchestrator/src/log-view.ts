@@ -95,6 +95,7 @@ const RULES = new Map<string, Rule>([
   ["run failed to start", rule("sandbox を起動できませんでした")],
   ["reply rejected", rule((m) => `回答を受け付けられませんでした: ${str(m.reason)}`)],
   ["recovered runs", rule((m) => `前回の run を引き継ぎました: ${Array.isArray(m.runs) ? m.runs.map(str).join("、") : str(m.runs)}`)],
+  ["recovered run", rule("run を引き継ぎました")],
   ["sandbox from a previous orchestrator is still running; stopping it", rule("前回起動した sandbox が残っているので、止めます")],
   ["continued recording stop", rule("途中だった停止の記録を続けました")],
   ["cleaned up run of closed issue", rule("閉じた issue の run を後始末しました")],
@@ -109,7 +110,6 @@ const RULES = new Map<string, Rule>([
   ["state is unreadable; not recovering", rule("状態ファイルを読めないので、引き継ぎません")],
   ["state is unreadable", rule("状態ファイルを読めません")],
   ["status is unreadable", rule("実行の結果を確かめられません")],
-  ["failed to recover run", rule("run を引き継げませんでした")],
   ["failed to record stop", rule((m) => {
     const reason = firstLine(m.message);
     return `停止を記録できませんでした${reason ? `（理由: ${reason}）` : ""}`;
@@ -127,6 +127,7 @@ const RULES = new Map<string, Rule>([
   ["tick failed", repeated("issue の確認に失敗しました")],
   ["cannot tell whether a previous sandbox is still running; not starting", repeated("前回の sandbox が動いているかを確かめられないので、起動しません")],
   ["cannot confirm whether reply is reflected", repeated("回答が反映されたかを確かめられません")],
+  ["failed to recover run; will try again", retried("run を引き継げません")],
   ["failed to check recovered stop; will try again", retried("引き継いだ停止を確認できません")],
   ["failed to clean up run; will try again", retried("run を後始末できません")],
   ["failed to delete leftover run files; will try again", retried("消し残した run のファイルを削除できません")],

@@ -104,3 +104,24 @@ flowchart LR
 - HTTP の webhook。必要なら hook のコマンドから `curl` などで送る
 - 外部の仕組みから結果を受け取り、run を再開すること
 - `snpa run` からの呼び出し
+
+
+## 確定事項（Issue #193 / 承認: kaz）
+
+### relabel-after-hook-attempt: `ai:ready` を付け直した時点で、前の完了の hook が「1 回以上実行して失敗し、やり直し待ち」または「実行中」だった場合、前の完了の分をどう扱いますか？
+
+`ai:ready` の付け直しに気づいた時点で、前の完了の hook がまだ成功していなければ、次のように扱う。
+
+- 未実行の分と、やり直し待ちの分は取りやめ、以後呼ばない。取りやめたことを runId と `deliveryId` とともにログに残す
+- 実行中のコマンドは止めず、終了か時間切れまで動かす。失敗や時間切れで終わっても、やり直さない
+- 取りやめたことは `state.json` に反映し、再起動の後も前の完了の分を呼ばない。実行中に `snpa start` が終了して止めた場合も、付け直した後の分は次の起動でやり直さない
+- 前の完了のコマンドが実行中のまま次の完了に達したときは、新しい `deliveryId` の呼び出しを別に扱い、前の結果で上書きしない
+
+### hook-env-credential-scope: hook の環境変数から認証情報を除くとき、指示書の 6 つの名前だけを除きますか？ それとも、同じ値を持つ別名の変数や `ANTHROPIC_AUTH_TOKEN` も除きますか？（`auth.*Env` に指定した変数は、ほかの子プロセスと同じく除く前提です）
+
+hook の環境変数からは、次の変数を名前で除く。
+
+- `GITHUB_TOKEN`、`GH_TOKEN`、`GITHUB_ENTERPRISE_TOKEN`、`GH_ENTERPRISE_TOKEN`、`CLAUDE_CODE_OAUTH_TOKEN`、`ANTHROPIC_API_KEY`、`ANTHROPIC_AUTH_TOKEN`
+- 設定の `auth.*Env` に指定した変数
+
+値の比較はしない。同じ値でも、上に当たらない名前の変数は hook に渡す。hook 用の認証は別の名前で渡せること、snpa と同じトークンを別の名前で置くと hook に渡ることを、文書に書く。

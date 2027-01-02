@@ -2,7 +2,6 @@
  * コマンドを別のプロセスグループで動かし、打ち切るときは、そのコマンドが起動したプロセスごと止める。
  */
 import { spawn } from "node:child_process";
-import { retrySignaled } from "@snpa/common";
 
 /** 打ち切るとき、コマンドが後始末（作りかけの clone の削除など）をするのを待つ時間。過ぎたら SIGKILL */
 export const KILL_GRACE_MS = 2_000;
@@ -43,8 +42,6 @@ export interface GroupOptions {
   signal?: AbortSignal;
   /** このプロセスが終わるときに、まだ動いていれば送るシグナル */
   exitSignal?: NodeJS.Signals;
-  /** 端末のシグナルで落ちたらやり直す。起動し直しても安全なコマンドだけに指定する */
-  retrySignaled?: boolean;
 }
 
 export interface GroupResult {
@@ -56,11 +53,6 @@ export interface GroupResult {
 
 /** コマンドを動かし、終了コードと出力を返す。起動の失敗と打ち切り（時間切れ、出力が多すぎる、中断）は例外。 */
 export function runGroup(command: string, args: string[], o: GroupOptions): Promise<GroupResult> {
-  // 打ち切ったものは例外になるので、やり直さない
-  return retrySignaled(() => runOnce(command, args, o), (r) => (o.retrySignaled ? r.signal : null));
-}
-
-function runOnce(command: string, args: string[], o: GroupOptions): Promise<GroupResult> {
   return new Promise((resolve, reject) => {
     if (o.signal?.aborted) return reject(o.signal.reason);
     const child = spawn(command, args, { cwd: o.cwd, env: o.env, stdio: [o.input === undefined ? "ignore" : "pipe", "pipe", "pipe"], detached: true });

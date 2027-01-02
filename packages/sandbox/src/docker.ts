@@ -1,5 +1,4 @@
 import { spawn } from "node:child_process";
-import { retrySignaled } from "@snpa/common";
 import { RunFailure } from "./flow.js";
 import { createRedactor, fragmentLength } from "./redact.js";
 
@@ -35,14 +34,19 @@ const DEFAULT_TAIL_LINES = 20;
 /** これより長い行は途中で切る。改行の無い大量の出力でメモリを使い切らないため */
 export const MAX_LINE = 8_192;
 
+/** 端末の Ctrl-C、端末を閉じたとき、停止の依頼で届くシグナル */
+const TERMINAL_SIGNALS: readonly (NodeJS.Signals | null)[] = ["SIGHUP", "SIGINT", "SIGTERM"];
+
+/** シグナルが届き続けても、いつかは諦める。端末を閉じたときに続けて落ちる回数より、十分に多くする */
+const MAX_ATTEMPTS = 100;
+
 /** docker を実行する。0 以外で終わっても例外にしない。 */
 export async function docker(args: string[], opts: DockerOptions = {}): Promise<DockerResult> {
-  // signal を渡さないものは止めてはいけないので、起動の途中に端末のシグナルで落ちたらやり直す
-  const { result } = await retrySignaled(
-    () => dockerOnce(args, opts),
-    ({ result, killedBy }) => (opts.signal || result.timedOut ? null : killedBy),
-  );
-  return result;
+  for (let i = 1; ; i++) {
+    const { result, killedBy } = await dockerOnce(args, opts);
+    // signal を渡さないものは止めてはいけない。別のグループに分かれる前に届いた端末のシグナルで落ちたら、まだ何もしていないので、やり直す
+    if (opts.signal || result.timedOut || i >= MAX_ATTEMPTS || !TERMINAL_SIGNALS.includes(killedBy)) return result;
+  }
 }
 
 function dockerOnce(args: string[], opts: DockerOptions): Promise<{ result: DockerResult; killedBy: NodeJS.Signals | null }> {

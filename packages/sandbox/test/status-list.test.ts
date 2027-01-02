@@ -83,6 +83,7 @@ describe("status: run の一覧（run の探し方）", () => {
     const root = tmp();
     mkdirSync(join(root, "cloned", "work", ".git"), { recursive: true });
     mkdirSync(join(root, "your-org", "your-repo", "cloning", "work.tmp", ".git"), { recursive: true });
+    mkdirSync(join(root, "starting", "work.tmp-0a1b2c3d", ".git"), { recursive: true });
     write(join(root, "requested", "out", "request.json"), "{}");
     write(join(root, "retired", "out", "status.prev.json"), "{}");
     write(join(root, "stated", "state.json"), "{}");
@@ -91,8 +92,8 @@ describe("status: run の一覧（run の探し方）", () => {
       putStop(join(root, run, "work", "ghost-stops"));
     }
     const out = list(root);
-    for (const name of ["cloned", "your-org/your-repo/cloning", "requested", "retired", "stated"]) assert.match(row(out, name), /準備中/);
-    assert.match(out, /準備中 5/);
+    for (const name of ["cloned", "starting", "your-org/your-repo/cloning", "requested", "retired", "stated"]) assert.match(row(out, name), /準備中/);
+    assert.match(out, /準備中 6/);
     absent(out, "ghost");
     assert.doesNotMatch(out, /記録を読めません|回答待ち|実行中/);
   });

@@ -235,7 +235,7 @@ $ snpa status ./runs
 🍺 issue-9   完了                    https://github.com/your-org/your-repo/pull/41
 ```
 
-**run の探し方**: `<dir>/<runId>`（`snpa start`）と `<dir>/<owner>/<repo>/<runId>`（`snpa run`）。次のどれかがあるディレクトリを run とし、その中（`work/` の clone など）は探さない: `out/status.json`、`stops/` の停止のファイル、`out/request.json`、`out/status.prev.json`、`state.json`（有無だけを見る）、`work/` か `work.tmp/` の clone。`.` で始まるディレクトリとシンボリックリンクはたどらない。
+**run の探し方**: `<dir>/<runId>`（`snpa start`）と `<dir>/<owner>/<repo>/<runId>`（`snpa run`）。次のどれかがあるディレクトリを run とし、その中（`work/` の clone など）は探さない: `out/status.json`、`stops/` の停止のファイル、`out/request.json`、`out/status.prev.json`、`state.json`（有無だけを見る）、`work/`、`work.tmp/`（`snpa run` の作りかけ）、`work.tmp-*/`（`snpa start` の作りかけ）のどれかの clone。`.` で始まるディレクトリとシンボリックリンクはたどらない。
 
 **区分**: 上から順に当てはめ、この順に並べる。
 

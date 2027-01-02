@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, rmSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { runGroup } from "./process-group.js";
 
 /** 1 行 1 コミットで「SHA Reply-Key の値…」を出す git log の書式 */
@@ -119,17 +119,7 @@ export class GitOps {
    */
   async prepareWorkspace(opts: { cloneUrl: string; workdir: string; baseBranch: string; branch: string; onLeft?: OnLeft }): Promise<string> {
     const cloned = existsSync(join(opts.workdir, ".git"));
-    if (!cloned) {
-      mkdirSync(dirname(opts.workdir), { recursive: true });
-      const fresh = !existsSync(opts.workdir);
-      try {
-        await runGit(["clone", "--", opts.cloneUrl, opts.workdir], { timeoutMs: this.timeoutMs, env: this.env });
-      } catch (e) {
-        // 作りかけが残ると、次は clone を省いて、壊れた clone で進んでしまう
-        if (fresh) rmSync(opts.workdir, { recursive: true, force: true });
-        throw e;
-      }
-    }
+    if (!cloned) await this.clone(opts.cloneUrl, opts.workdir);
     await this.git(opts.workdir, ["fetch", "origin"]);
     if (cloned) await this.discardLeftovers(opts.workdir, opts.onLeft);
     const baseSha = await this.git(opts.workdir, ["rev-parse", `origin/${opts.baseBranch}`]);
@@ -140,6 +130,35 @@ export class GitOps {
       await this.git(opts.workdir, ["push", "-u", "origin", opts.branch]);
     }
     return baseSha;
+  }
+
+  /**
+   * 一時ディレクトリに clone し、終わってから workdir に名前を変える。
+   * 強制終了されると git が残り、後で書き込むことがあるので、一時ディレクトリの名前は毎回変える。
+   */
+  private async clone(cloneUrl: string, workdir: string): Promise<void> {
+    if (existsSync(workdir) && readdirSync(workdir).length > 0) {
+      throw new Error(`${workdir} は空ではなく、git の clone でもありません。中身を確かめて、移すか消してください`);
+    }
+    const parent = dirname(workdir);
+    const prefix = `${basename(workdir)}.tmp-`;
+    mkdirSync(parent, { recursive: true });
+    const discard = (path: string) => {
+      try {
+        rmSync(path, { recursive: true, force: true, maxRetries: 3 });
+      } catch {
+        // 残った git が書き込んでいると消せないことがある。使わないので、次の clone でまた試す
+      }
+    };
+    for (const name of readdirSync(parent)) if (name.startsWith(prefix)) discard(join(parent, name));
+    const tmp = join(parent, `${prefix}${randomUUID().slice(0, 8)}`);
+    try {
+      await runGit(["clone", "--", cloneUrl, tmp], { timeoutMs: this.timeoutMs, env: this.env });
+      renameSync(tmp, workdir);
+    } catch (e) {
+      discard(tmp);
+      throw e;
+    }
   }
 
   /** 書きかけが残っていると checkout が失敗する。秘密情報を含みうるので、stash にも git の中にも残さない。 */

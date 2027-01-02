@@ -746,13 +746,16 @@ export class Orchestrator {
   private prepareRun(state: RunStateFile, issue: Issue, start: "restart" | "continue"): void {
     const out = outDir(this.cfg.runsRoot, state.runId);
     if (start === "continue") {
-      // status.json は起動のたびに退避するので、あれば直前の attempt のもの。書かずに落ちたなら state の値のまま
+      // status.json は下で退避するので、あれば直前の attempt のもの。書かずに落ちたなら state の値のまま
       state.loopStart = Math.max(state.loopStart, readStatus(out)?.loop.current ?? 0);
+      // 退避した後、呼び出し側が保存する前に落ちても失わないよう、ループ番号だけ先に保存する
+      const saved = loadState(this.cfg.runsRoot, state.runId);
+      if (saved) saveState(this.cfg.runsRoot, { ...saved, loopStart: state.loopStart });
     } else {
-      // state の保存より先に退避する。保存後・起動前に落ちても、復旧時に古いループ番号を引き継がないため
-      retireStatus(out);
       state.loopStart = 0;
     }
+    // running を保存するより先に退避する。running の run に残っている最終の状態は、まだ扱っていない結果とみなすため
+    retireStatus(out);
     state.issueTitle ??= issue.title;
     state.status = "running";
     state.needsClean = true;
@@ -1073,10 +1076,19 @@ export class Orchestrator {
 
   private async startDueRetries(): Promise<void> {
     for (const [runId, at] of [...this.retryQueue]) {
-      if (this.denied || this.running.size >= this.cfg.concurrency) return;
+      if (this.denied || this.stopping) return;
       if (at > this.now().getTime() || this.orphans.has(runId)) continue;
+      // 終わっている run の結果を扱うのに、sandbox の枠は要らない
+      try {
+        if (await this.handleLeftResult(runId)) continue;
+      } catch (e) {
+        this.retryQueue.set(runId, this.now().getTime() + this.cfg.retryBackoffMs);
+        this.log("error", "retry could not be processed; will try again", { runId, error: (e as Error).message });
+        continue;
+      }
+      if (this.running.size >= this.cfg.concurrency) continue;
       const release = this.reserveSlot();
-      if (!release) return;
+      if (!release) continue;
       // 1 件の失敗で他の run を止めない。キューから外すのは、起動・終了・停止のいずれかが済んでから
       try {
         await this.startRetry(runId, release);
@@ -1087,6 +1099,39 @@ export class Orchestrator {
         if (!this.running.has(runId)) release();
       }
     }
+  }
+
+  /**
+   * 前のオーケストレーターが扱う前に止まった結果が残っていれば、sandbox を起動せずに扱う。扱う結果が無ければ false。
+   * 中断（cancelled）は結果ではないので、起動し直す。
+   */
+  private async handleLeftResult(runId: string): Promise<boolean> {
+    const state = this.loadStateOrNull(runId);
+    if (state?.status !== "running") return false;
+    const { status } = this.checkStatus(runId);
+    if (!status || status.state === "running" || status.state === "cancelled") return false;
+    let issue: Issue;
+    try {
+      issue = await this.d.tracker.getIssue(state.issueId);
+    } catch (e) {
+      this.retryQueue.set(runId, this.now().getTime() + this.cfg.retryBackoffMs);
+      this.log("error", "failed to get issue; will try again", { runId, error: (e as Error).message });
+      return true;
+    }
+    try {
+      // pendingLabel が残っていれば、ラベルは更新漏れなので、人の操作とはみなさない
+      const signal = this.stopSignal(issue);
+      const stop = signal && (signal === "closed" || !state.pendingLabel) ? signal : undefined;
+      this.retryQueue.delete(runId); // 扱った結果、再試行になれば積み直される
+      this.actions++;
+      this.log("info", "handling result of finished run", { runId, state: status.state });
+      await this.handleExit(issue, { runId, exitCode: status.exitCode, signal: null, stalled: false, cancelledByUs: false }, stop);
+    } catch (e) {
+      // 再試行を予約済みなら、そちらに任せる
+      if (!this.retryQueue.has(runId)) this.retryQueue.set(runId, this.now().getTime() + this.cfg.retryBackoffMs);
+      this.log("error", "failed to handle exit; will try again", { runId, error: (e as Error).message });
+    }
+    return true;
   }
 
   private async startRetry(runId: string, release: () => void): Promise<void> {
@@ -1111,7 +1156,7 @@ export class Orchestrator {
     try {
       // pendingLabel が残っていれば、ラベルは再開した後の更新漏れなので、人の操作とはみなさない
       const signal = this.stopSignal(issue);
-      // 再起動後の復旧。起動すると status.json は退避されるので、その前に確かめる
+      // 再起動後の復旧。起動の準備で status.json は退避されるので、その前に確かめる
       if (signal !== "closed" && state.status === "running") {
         const { unreadable } = this.checkStatus(runId);
         if (unreadable) {

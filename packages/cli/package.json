@@ -1,6 +1,6 @@
 {
   "name": "@snpa/cli",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "type": "module",
   "description": "GitHub Issues を起点に、Docker サンドボックスの中の Claude に実装させ、人のレビューへ引き渡す CLI とオーケストレーター",
   "license": "MIT",

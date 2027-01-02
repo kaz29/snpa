@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { t } from "@snpa/common";
 import { docker, dockerOk, seconds } from "./docker.js";
 import { RunFailure } from "./flow.js";
 import { ensureImage } from "./image.js";
@@ -57,23 +58,23 @@ export async function startHelper(opts: Helper): Promise<() => void> {
       return await startOnce(opts, timeoutMs);
     } catch (e) {
       if (!(e instanceof NotReady) || i === readyTimeoutsMs.length - 1) throw e;
-      for (const line of [...e.message.split("\n"), `${what}コンテナを作り直します`]) onLine(line);
-      await dockerOk(`${what}コンテナの削除`, ["rm", "-f", name]);
+      for (const line of [...e.message.split("\n"), t(`${what}コンテナを作り直します`, `Recreating the ${what} container`)]) onLine(line);
+      await dockerOk(t(`${what}コンテナの削除`, `Removing the ${what} container`), ["rm", "-f", name]);
     }
   }
-  throw new Error("readyTimeoutsMs が空です");
+  throw new Error(t("readyTimeoutsMs が空です", "readyTimeoutsMs is empty"));
 }
 
 async function startOnce(opts: Helper, timeoutMs: number): Promise<() => void> {
   const { what, name, network, signal, onLine, onDown } = opts;
   signal.throwIfAborted();
   // 途中で docker コマンドだけを止めると、後からコンテナができて残るので、signal は渡さない
-  await dockerOk(`${what}コンテナの作成`, [
+  await dockerOk(t(`${what}コンテナの作成`, `Creating the ${what} container`), [
     "create", "-i", "--init", "--name", name, "--network", EXTERNAL, ...opts.labels,
     "--user", "65534:65534", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", ...limitArgs(HELPER_LIMITS),
     "--entrypoint", "node", HELPER_IMAGE, "--input-type=module", "-e", opts.source,
   ]);
-  await dockerOk(`${what}コンテナのネットワークへの接続`, ["network", "connect", "--alias", opts.alias, network, name]);
+  await dockerOk(t(`${what}コンテナのネットワークへの接続`, `Connecting the ${what} container to the network`), ["network", "connect", "--alias", opts.alias, network, name]);
   const child = spawn("docker", ["start", "-ai", name], { stdio: ["pipe", "pipe", "pipe"] });
   let stopped = false;
   const stop = () => {
@@ -82,15 +83,16 @@ async function startOnce(opts: Helper, timeoutMs: number): Promise<() => void> {
   };
   child.stdin.on("error", () => {}); // 先に終わった場合。理由は close で分かる
   // 内部のネットワークのアドレスだけで待つ。EXTERNAL には無関係のコンテナもいて、すべてで待つと中継を使われる
-  child.stdin.write(`${JSON.stringify({ host: opts.alias, port: HELPER_PORT, ...opts.config })}\n`);
+  child.stdin.write(`${JSON.stringify({ host: opts.alias, port: HELPER_PORT, lang: t("ja", "en"), ...opts.config })}\n`);
 
   let output = "";
   await new Promise<void>((resolve, reject) => {
-    const message = (why: string) => `${what}コンテナを用意できません: ${why}\n${output.slice(-2_000)}`.trim();
+    const message = (why: string) => t(`${what}コンテナを用意できません: ${why}\n${output.slice(-2_000)}`, `Cannot prepare the ${what} container: ${why}\n${output.slice(-2_000)}`).trim();
     const failed = (why: string) => reject(new RunFailure("PROXY_FAILED", message(why), true));
     const timer = setTimeout(async () => {
       const state = await docker(["inspect", "-f", "{{json .State}}", name], { timeoutMs: 5_000 }).then((r) => r.tail, (e: Error) => e.message);
-      reject(new NotReady("PROXY_FAILED", `${message(`${seconds(timeoutMs)} 秒以内に起動しませんでした`)}\nコンテナの状態: ${state}`, true));
+      const why = message(t(`${seconds(timeoutMs)} 秒以内に起動しませんでした`, `it did not start within ${seconds(timeoutMs)} seconds`));
+      reject(new NotReady("PROXY_FAILED", t(`${why}\nコンテナの状態: ${state}`, `${why}\nContainer state: ${state}`), true));
       signal.removeEventListener("abort", onAbort);
     }, timeoutMs);
     const onAbort = () => reject(signal.reason);
@@ -116,8 +118,8 @@ async function startOnce(opts: Helper, timeoutMs: number): Promise<() => void> {
     child.on("error", (e) => (settled(), failed(e.message)));
     child.on("close", (code) => {
       settled();
-      if (!ready) failed(`終了コード ${code}`);
-      else if (!stopped) onDown(new RunFailure("PROXY_FAILED", `${what}コンテナが、実行中に止まりました（終了コード ${code}）\n${last}`.trim(), true));
+      if (!ready) failed(t(`終了コード ${code}`, `exit code ${code}`));
+      else if (!stopped) onDown(new RunFailure("PROXY_FAILED", t(`${what}コンテナが、実行中に止まりました（終了コード ${code}）\n${last}`, `The ${what} container stopped while running (exit code ${code})\n${last}`).trim(), true));
     });
   }).catch((e) => {
     stop();

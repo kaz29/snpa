@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import {
-  EXIT_CODES, JsonlEventWriter, RunEvent, SCHEMA_VERSION, writeStatusAtomic,
+  EXIT_CODES, JsonlEventWriter, RunEvent, SCHEMA_VERSION, t, writeStatusAtomic,
   type RunRequest, type RunState, type Status,
 } from "@snpa/common";
 import { RunFailure, type Flow, type FlowContext, type Outcome } from "./flow.js";
@@ -73,7 +73,7 @@ export async function executeRun(req: RunRequest, opts: RunOptions): Promise<num
       write({ updatedAt: status.updatedAt });
     } catch (e) {
       // 一時的な書き込みの失敗で run を落とさない。続けば無応答として検知される
-      console.error(redact(`heartbeat を書けません: ${(e as Error).message}`));
+      console.error(redact(t(`heartbeat を書けません: ${(e as Error).message}`, `Cannot write the heartbeat: ${(e as Error).message}`)));
     }
   }, opts.heartbeatMs ?? 30_000);
 
@@ -121,7 +121,7 @@ export async function executeRun(req: RunRequest, opts: RunOptions): Promise<num
     if (result.state === "failed") emit({ type: "error", error: result.error });
     emit({ type: "run_finished", state: result.state satisfies RunState, exitCode });
   } catch (e) {
-    console.error(redact(`イベントを書けません: ${(e as Error).message}`)); // 正である status.json は必ず書く
+    console.error(redact(t(`イベントを書けません: ${(e as Error).message}`, `Cannot write events: ${(e as Error).message}`))); // 正である status.json は必ず書く
   }
   write({
     state: result.state,
@@ -146,7 +146,7 @@ async function settle(run: () => Promise<Outcome>, signal: AbortSignal, graceMs:
     else signal.addEventListener("abort", onAbort, { once: true });
   });
   const flow = run().then<Finish, Finish>(
-    (o) => (o.state === "blocked" && o.blockers.length === 0 ? failure(new RunFailure("EMPTY_BLOCKERS", "blocked なのに blockers が空です", false)) : o),
+    (o) => (o.state === "blocked" && o.blockers.length === 0 ? failure(new RunFailure("EMPTY_BLOCKERS", t("blocked なのに blockers が空です", "The state is blocked but blockers is empty"), false)) : o),
     failure,
   );
   const result = await Promise.race([flow, giveUp]);
@@ -181,9 +181,9 @@ function checkWorkdir(req: RunRequest): void {
   try {
     branch = git(req.workdir, "symbolic-ref", "--short", "HEAD");
   } catch (e) {
-    throw new RunFailure("WORKDIR_INVALID", `workdir のブランチを確認できません: ${req.workdir}: ${(e as Error).message}`, false);
+    throw new RunFailure("WORKDIR_INVALID", t(`workdir のブランチを確認できません: ${req.workdir}: ${(e as Error).message}`, `Cannot check the branch of workdir: ${req.workdir}: ${(e as Error).message}`), false);
   }
   if (branch !== req.git.branch) {
-    throw new RunFailure("BRANCH_MISMATCH", `作業ブランチが違います: 期待 ${req.git.branch} / 実際 ${branch}`, false);
+    throw new RunFailure("BRANCH_MISMATCH", t(`作業ブランチが違います: 期待 ${req.git.branch} / 実際 ${branch}`, `Wrong working branch: expected ${req.git.branch} / actual ${branch}`), false);
   }
 }

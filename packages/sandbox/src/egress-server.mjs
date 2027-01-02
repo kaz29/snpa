@@ -1,9 +1,13 @@
 /* 外への出口になるコンテナの中で動く本体（docs/egress.md）。`node -e` で渡すので、1 ファイルで依存なしに保つ。
- * 標準入力の 1 行目で設定 { host, port, allowHosts } を受け取り、標準入力が閉じたら終わる。
+ * 標準入力の 1 行目で設定 { host, port, lang, allowHosts } を受け取り、標準入力が閉じたら終わる。
  * HTTP プロキシの CONNECT だけを受け、許可した名前の 443 番につなぐ。暗号は解かないので、中身は見えない。 */
 import dns from "node:dns";
 import http from "node:http";
 import net from "node:net";
+
+/** 設定の lang で決まる。@snpa/common は import できない */
+let lang = "ja";
+const t = (ja, en) => (lang === "en" ? en : ja);
 
 /** 外の宛先として認めない IPv4。ホスト、LAN、Docker のネットワークなど */
 const INTERNAL = new net.BlockList();
@@ -26,7 +30,7 @@ const lookup = (host, opts, callback) =>
   dns.lookup(host, { ...opts, all: true }, (e, found) => {
     if (e) return callback(e);
     const usable = found.filter(isPublic);
-    if (usable.length === 0) return callback(Object.assign(new Error("外のアドレスではありません"), { code: "NOT_PUBLIC" }));
+    if (usable.length === 0) return callback(Object.assign(new Error(t("外のアドレスではありません", "not a public address")), { code: "NOT_PUBLIC" }));
     if (opts.all) callback(null, usable);
     else callback(null, usable[0].address, usable[0].family);
   });
@@ -67,7 +71,7 @@ function serve({ host: listenHost, port, allowHosts, targetPort = 443, testLooku
     });
     out.on("error", (e) => {
       if (connected || client.destroyed) return client.destroy();
-      console.log(`${target} に接続できません: ${e.code ?? e.message}`);
+      console.log(t(`${target} に接続できません: ${e.code ?? e.message}`, `Cannot connect to ${target}: ${e.code ?? e.message}`));
       refuse("502 Bad Gateway", "cannot connect");
     });
     client.on("close", () => out.destroy());
@@ -88,6 +92,8 @@ process.stdin.on("data", (chunk) => {
   if (end < 0) return;
   started = true;
   console.log("configured");
-  serve(JSON.parse(text.slice(0, end)));
+  const config = JSON.parse(text.slice(0, end));
+  lang = config.lang;
+  serve(config);
 });
 process.stdin.on("end", () => process.exit(0));

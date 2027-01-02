@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { t } from "@snpa/common";
 import { docker, dockerOk } from "./docker.js";
 import { RunFailure } from "./flow.js";
 
@@ -53,9 +54,9 @@ const imageId = async (ref: string, signal: AbortSignal) => {
 export async function ensureImage(ref: string, { signal, onLine, timeoutMs = IMAGE_TIMEOUT_MS }: Pick<ImageRequest, "signal" | "onLine" | "timeoutMs">): Promise<string> {
   const id = await imageId(ref, signal);
   if (id) return id;
-  await dockerOk(`イメージの取得（${ref}）`, ["pull", ref], { signal, onLine, timeoutMs });
+  await dockerOk(t(`イメージの取得（${ref}）`, `Pulling the image (${ref})`), ["pull", ref], { signal, onLine, timeoutMs });
   const pulled = await imageId(ref, signal);
-  if (!pulled) throw new RunFailure("DOCKER_FAILED", `取得したイメージが見つかりません: ${ref}`, true);
+  if (!pulled) throw new RunFailure("DOCKER_FAILED", t(`取得したイメージが見つかりません: ${ref}`, `The pulled image is not found: ${ref}`), true);
   return pulled;
 }
 
@@ -68,7 +69,7 @@ export const prepareClaudeImage: PrepareImage = async (req) => {
 
   const buildArgs = { BASE: req.base, CLAUDE_VERSION, AGENT_UID: req.uid, AGENT_GID: req.gid };
   await dockerOk(
-    "派生イメージの作成（元のイメージに bash と curl が必要）",
+    t("派生イメージの作成（元のイメージに bash と curl が必要）", "Building the derived image (the base image needs bash and curl)"),
     ["build", "--progress", "plain", "--label", "snpa.kind=image", "-t", tag, ...Object.entries(buildArgs).flatMap(([k, v]) => ["--build-arg", `${k}=${v}`]), "-"],
     { signal: req.signal, onLine: req.onLine, input: DOCKERFILE, timeoutMs: req.timeoutMs ?? IMAGE_TIMEOUT_MS },
   );

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { forgetSetup, TOKEN_IN_COMMIT } from "@snpa/common";
+import { forgetSetup, t, TOKEN_IN_COMMIT } from "@snpa/common";
 import { AUTH_ENV, selectAuth } from "./auth.js";
 import { askClaude } from "./claude.js";
 import { composerCredentials } from "./composer-auth.js";
@@ -44,23 +44,23 @@ export function containerFlow(opts: ContainerFlowOptions): Flow {
     const onLine = (line: string) => opts.onLine(redactLine(line));
     const stackFile = (key: keyof typeof files) => (files[key] === undefined ? undefined : readFileSync(files[key], "utf8"));
     const selected = selectAuth(process.env);
-    if (!selected) throw new RunFailure("AUTH_MISSING", `Claude の認証情報がありません。${AUTH_ENV.join(" か ")} を設定してください`, false);
+    if (!selected) throw new RunFailure("AUTH_MISSING", t(`Claude の認証情報がありません。${AUTH_ENV.join(" か ")} を設定してください`, `Claude credentials are missing. Set ${AUTH_ENV.join(" or ")}`), false);
     const auth = selected;
     const github = selectGitHub(req, process.env);
     const log = (message: string) => ctx.emit({ type: "log", level: "info", message });
     const warn = (message: string) => ctx.emit({ type: "log", level: "warn", message });
-    log(`スタック ${source.name}: ${originLabel(source)} ${source.dir}`);
+    log(t(`スタック ${source.name}: ${originLabel(source)} ${source.dir}`, `Stack ${source.name}: ${originLabel(source)} ${source.dir}`));
     // 時間のかかるコンテナの用意より先に確かめる
     const tree = await WorkTree.open(req.workdir, opts.ident ?? (await resolveIdent(req.workdir)), tokens);
     await tree.checkSpecCommitted(req.specPath);
     /** コミットされなかった変更を残すと、オーケストレーターが人の変更を取り込むときに失敗しうる */
     const stash = async () => {
-      const done = await tree.stashLeftovers(`snpa: ${req.runId} の書きかけ`);
+      const done = await tree.stashLeftovers(t(`snpa: ${req.runId} の書きかけ`, `snpa: unfinished work of ${req.runId}`));
       if (!done) return done;
       forgetSetup(req.outputDir); // setup が作ったファイルも退避したかもしれない
       warn(done === true
-        ? "コミットされていない変更を git stash に退避しました"
-        : "コミットされていない変更にレジストリのトークンや Composer の認証情報があるので、退避せずに、すべて捨てました");
+        ? t("コミットされていない変更を git stash に退避しました", "Stashed uncommitted changes with git stash")
+        : t("コミットされていない変更にレジストリのトークンや Composer の認証情報があるので、退避せずに、すべて捨てました", "The uncommitted changes contain a registry token or Composer credential, so all of them were discarded instead of stashed"));
       if (done === "not-erased") warn(`${NOT_ERASED}: ${req.workdir}`);
       return done;
     };
@@ -68,7 +68,7 @@ export function containerFlow(opts: ContainerFlowOptions): Flow {
     const erased = (await stash()) === "not-erased" ? null : await tree.finishErase();
     if (erased !== null) {
       forgetSetup(req.outputDir); // 前の起動は、変更を捨てた直後に止まったかもしれない
-      warn(erased ? "前に捨てた変更にあったレジストリのトークンや Composer の認証情報を、git の中から消しました" : `${NOT_ERASED}: ${req.workdir}`);
+      warn(erased ? t("前に捨てた変更にあったレジストリのトークンや Composer の認証情報を、git の中から消しました", "Erased from git the registry token or Composer credential in changes discarded earlier") : `${NOT_ERASED}: ${req.workdir}`);
     }
     const specText = readSpec(req);
     checkResolutions(req, specText, warn);
@@ -84,7 +84,7 @@ export function containerFlow(opts: ContainerFlowOptions): Flow {
         } catch (e) {
           signal.throwIfAborted();
           if (wait === null || !(e instanceof RunFailure && e.retryable)) throw e;
-          warn(`${e.message}\n${wait / 1000} 秒後にやり直します`);
+          warn(t(`${e.message}\n${wait / 1000} 秒後にやり直します`, `${e.message}\nRetrying in ${wait / 1000} seconds`));
           await sleep(wait, undefined, { signal });
         }
       }
@@ -93,14 +93,14 @@ export function containerFlow(opts: ContainerFlowOptions): Flow {
     let opened = false;
     const approved = await approvedBefore();
     if (approved) {
-      log("この内容は承認済みなので、push から続けます");
+      log(t("この内容は承認済みなので、push から続けます", "This content is already approved, so continuing from push"));
       ctx.update({ lastReview: toReview(approved.review.summary, approved.review.findings) });
       return finalize(approved);
     }
     clearApproval(req.outputDir); // 今回の指示や回答を反映しないまま、後の再試行で使わないようにする
     const result = await runInContainer().finally(async () => {
       // 退避できなくても結果は変えない。次の起動でやり直す
-      await stash().catch((e: Error) => warn(`書きかけを退避できません: ${e.message}`));
+      await stash().catch((e: Error) => warn(t(`書きかけを退避できません: ${e.message}`, `Cannot stash the unfinished work: ${e.message}`)));
     }).catch(async (e) => {
       if (e instanceof RunFailure && e.code === TOKEN_IN_COMMIT) {
         forgetSetup(req.outputDir); // 変更を捨てたので、setup が作ったファイルも消えたかもしれない
@@ -122,7 +122,7 @@ export function containerFlow(opts: ContainerFlowOptions): Flow {
         const approval = loadApproval(req.outputDir);
         return approval?.headSha === (await tree.head()) ? approval : null;
       } catch (e) {
-        warn(`前回の承認を確かめられないので、ループからやり直します: ${(e as Error).message}`);
+        warn(t(`前回の承認を確かめられないので、ループからやり直します: ${(e as Error).message}`, `Cannot verify the previous approval, so starting over from the loop: ${(e as Error).message}`));
         return null;
       }
     }
@@ -144,7 +144,7 @@ export function containerFlow(opts: ContainerFlowOptions): Flow {
       const { number, url, created } = await ensurePullRequest(github, input, signal, warn);
       ctx.update({ pr: { number, url } });
       if (created) ctx.emit({ type: "pr_created", number, url });
-      else log(`開いている PR を使います: ${url}`);
+      else log(t(`開いている PR を使います: ${url}`, `Using the open PR: ${url}`));
     }
 
     /**
@@ -156,7 +156,7 @@ export function containerFlow(opts: ContainerFlowOptions): Flow {
       try {
         await push(waits);
       } catch (e) {
-        return warn(`途中までのコミットを push できません: ${(e as Error).message}`);
+        return warn(t(`途中までのコミットを push できません: ${(e as Error).message}`, `Cannot push the commits made so far: ${(e as Error).message}`));
       }
       const { baseSha, baseBranch, branch, draftPr } = req.git;
       if (!draftPr || opened) return; // 承認の前に、普通の PR は開かない
@@ -166,14 +166,14 @@ export function containerFlow(opts: ContainerFlowOptions): Flow {
         await openPullRequest({ ...text, branch, baseBranch, draft: true, draftOnly: true });
         opened = true;
       } catch (e) {
-        warn(`途中の Draft PR を開けません: ${(e as Error).message}`);
+        warn(t(`途中の Draft PR を開けません: ${(e as Error).message}`, `Cannot open the in-progress draft PR: ${(e as Error).message}`));
       }
     }
 
     async function runInContainer(): Promise<Outcome | { state: "approved"; approval: Approval }> {
       const sandbox = await Sandbox.start({ req, stack, auth, signal, onLine, log, warn, prepareImage: opts.prepareImage, commandTimeoutMs: opts.commandTimeoutMs });
       try {
-        log("コンテナの準備ができました");
+        log(t("コンテナの準備ができました", "The container is ready"));
         const conventions = stackFile("conventions");
         const loop = new ImplLoop({
           ctx, sandbox, tree, stack, auth, specText, conventions, protect, log, warn,
@@ -198,7 +198,7 @@ export function containerFlow(opts: ContainerFlowOptions): Flow {
           if (blockers.length > 0) return { state: "blocked", blockers: renameAnswered(blockers, req.resolutions) };
         } else {
           // 仕様分析は済んでいる。書きかけの実装を見て、再開のたびに新しい質問で止まらないようにする
-          log(`ループ ${req.loopStart} から再開するため、仕様分析を省きます`);
+          log(t(`ループ ${req.loopStart} から再開するため、仕様分析を省きます`, `Resuming from loop ${req.loopStart}, so skipping spec analysis`));
         }
         const result = await loop.run();
         if (result.state !== "approved") return result;

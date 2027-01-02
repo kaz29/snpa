@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
+import { t } from "@snpa/common";
 import { docker, dockerOk } from "./docker.js";
 import { RunFailure } from "./flow.js";
 import { ensureImage } from "./image.js";
@@ -50,8 +51,8 @@ export class Services {
     if (this.entries.length === 0) return;
     const { signal, log } = this.o;
     signal.throwIfAborted();
-    const names = this.entries.map(([name]) => name).join("、");
-    log(`サービスを起動します: ${names}`);
+    const names = this.entries.map(([name]) => name).join(t("、", ", "));
+    log(t(`サービスを起動します: ${names}`, `Starting services: ${names}`));
     const at = Date.now();
     // 1 つが失敗したら、残りは待たない。後からコンテナができないよう、すべて終わってから投げる
     const others = new AbortController();
@@ -65,7 +66,8 @@ export class Services {
     signal.throwIfAborted();
     if (failures.length > 0) throw failures[0];
     this.unused = true;
-    log(`サービスの準備ができました: ${names}（${((Date.now() - at) / 1000).toFixed(1)} 秒）`);
+    const took = ((Date.now() - at) / 1000).toFixed(1);
+    log(t(`サービスの準備ができました: ${names}（${took} 秒）`, `Services are ready: ${names} (${took} s)`));
   }
 
   /** 作業用コンテナで何かを実行する前に呼ぶ。データが変わりうるので、次の reset で作り直す */
@@ -76,7 +78,7 @@ export class Services {
   /** コンテナごと作り直し、データを空に戻す。起動してから何も実行していなければ、空のままなので省く。 */
   async reset(): Promise<void> {
     if (this.entries.length === 0 || this.unused) return;
-    await dockerOk("サービスの削除", ["rm", "-f", "-v", ...this.entries.map(([name]) => this.container(name))], { signal: this.o.signal });
+    await dockerOk(t("サービスの削除", "Removing services"), ["rm", "-f", "-v", ...this.entries.map(([name]) => this.container(name))], { signal: this.o.signal });
     await this.start();
   }
 
@@ -84,7 +86,7 @@ export class Services {
   async assertRunning(): Promise<void> {
     for (const [name] of this.entries) {
       const exit = await this.exitCode(name);
-      if (exit !== null) throw await this.failure(name, `テストの間に止まりました（終了コード ${exit}）`);
+      if (exit !== null) throw await this.failure(name, t(`テストの間に止まりました（終了コード ${exit}）`, `it stopped during the tests (exit code ${exit})`));
     }
   }
 
@@ -96,7 +98,7 @@ export class Services {
     const { network, labels, readyTimeoutMs = READY_TIMEOUT_MS } = this.o;
     const container = this.container(name);
     // 途中で docker コマンドだけを止めると、後からコンテナができて残るので、signal は渡さない
-    await dockerOk(`サービス ${name} の起動`, [
+    await dockerOk(t(`サービス ${name} の起動`, `Starting service ${name}`), [
       "run", "-d", "--name", container, "--network", network, "--network-alias", name, ...labels,
       "--cap-drop", "ALL", ...CAPS.flatMap((c) => ["--cap-add", c]), "--security-opt", "no-new-privileges", ...limitArgs(limits),
       ...Object.entries(env).flatMap(([k, v]) => ["-e", `${k}=${v}`]),
@@ -109,9 +111,9 @@ export class Services {
       if (r.code === 0 && !r.timedOut) return;
       last = r.tail || last;
       const exit = await this.exitCode(name, signal);
-      if (exit !== null) throw await this.failure(name, `ready が成功する前に止まりました（終了コード ${exit}）`);
+      if (exit !== null) throw await this.failure(name, t(`ready が成功する前に止まりました（終了コード ${exit}）`, `it stopped before ready succeeded (exit code ${exit})`));
       if (Date.now() >= deadline) {
-        throw await this.failure(name, `${readyTimeoutMs / 1000} 秒以内に使えるようになりませんでした。ready: ${ready}\n${last}`);
+        throw await this.failure(name, t(`${readyTimeoutMs / 1000} 秒以内に使えるようになりませんでした。ready: ${ready}\n${last}`, `it did not become ready within ${readyTimeoutMs / 1000} seconds. ready: ${ready}\n${last}`));
       }
       await sleep(READY_INTERVAL_MS, undefined, { signal });
     }
@@ -119,7 +121,7 @@ export class Services {
 
   /** 止まっていれば終了コード、動いていれば null */
   private async exitCode(name: string, signal = this.o.signal): Promise<string | null> {
-    const state = await dockerOk(`サービス ${name} の確認`, ["inspect", "--format", "{{.State.Running}} {{.State.ExitCode}}", this.container(name)], { signal });
+    const state = await dockerOk(t(`サービス ${name} の確認`, `Checking service ${name}`), ["inspect", "--format", "{{.State.Running}} {{.State.ExitCode}}", this.container(name)], { signal });
     const [running, code] = state.split(" ");
     return running === "true" ? null : code!;
   }
@@ -130,7 +132,7 @@ export class Services {
     const [oom, code] = state.stdout.split(" ");
     // メモリ不足の記録は、終了より後に届くか、届かないことがある
     const message = oom === "true" ? memoryMessage : code === "137" ? maybeMemoryMessage : null;
-    if (message) why += `\n${message(`サービス ${name} `, this.o.services[name]!.limits, `services.${name}.limits`)}`;
-    return new RunFailure("SERVICE_FAILED", `サービス ${name}: ${why}\nログの末尾:\n${logs.tail}`, true);
+    if (message) why += `\n${message(t(`サービス ${name} `, `Service ${name}`), this.o.services[name]!.limits, `services.${name}.limits`)}`;
+    return new RunFailure("SERVICE_FAILED", t(`サービス ${name}: ${why}\nログの末尾:\n${logs.tail}`, `Service ${name}: ${why}\nEnd of the log:\n${logs.tail}`), true);
   }
 }

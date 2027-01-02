@@ -1,10 +1,11 @@
 import { z } from "zod";
+import { t } from "./lang.js";
 import { Blocker, IsoDateTime, RunError, RunId, SCHEMA_VERSION, Status } from "./schema.js";
 
 /* 人とのやり取り（runs/<runId>/ の stops / replies / receipts）。仕様: docs/human-loop.md */
 
 /** stops / replies の連番。3 桁以上で、ファイル名と一致する（"001", "1000"）。 */
-export const SeqId = z.string().regex(/^(00[1-9]|0[1-9]\d|[1-9]\d{2,})$/, "連番（001 からの 3 桁以上）");
+export const SeqId = z.string().regex(/^(00[1-9]|0[1-9]\d|[1-9]\d{2,})$/, t("連番（001 からの 3 桁以上）", "Sequence number (3 or more digits, starting at 001)"));
 
 export const StopKind = z.enum(["blocked", "loop_exceeded", "failed", "needs_human"]);
 export type StopKind = z.infer<typeof StopKind>;
@@ -32,7 +33,7 @@ export const Stop = z
     lastReview: Status.shape.lastReview.default(null),
     error: RunError.nullable().default(null),
   })
-  .refine((s) => s.kind !== "blocked" || s.blockers.length > 0, { path: ["blockers"], message: "kind=blocked では 1 件以上必要" });
+  .refine((s) => s.kind !== "blocked" || s.blockers.length > 0, { path: ["blockers"], message: t("kind=blocked では 1 件以上必要", "At least one is required when kind=blocked") });
 export type Stop = z.infer<typeof Stop>;
 
 /** stops/<stopId>.draft.json — AI の回答案。推測を含む提案であり、確定ではない */
@@ -57,7 +58,7 @@ export const StopClosed = z
   })
   .refine((c) => (c.reason !== "resumed" && c.reason !== "aborted") || c.replyId !== undefined, {
     path: ["replyId"],
-    message: "reason=resumed / aborted では必須",
+    message: t("reason=resumed / aborted では必須", "Required when reason=resumed / aborted"),
   });
 export type StopClosed = z.infer<typeof StopClosed>;
 
@@ -76,7 +77,7 @@ export const Reply = z.object({
   /** 進め方の指示。仕様の変更は仕様ドキュメントに書く */
   instructions: z.string().min(1).optional(),
   /** 回答者（自己申告）。コミットの trailer に入れるため改行や空白は不可 */
-  repliedBy: z.string().regex(/^[A-Za-z0-9._@-]{1,64}$/, "repliedBy は [A-Za-z0-9._@-] の 1〜64 文字"),
+  repliedBy: z.string().regex(/^[A-Za-z0-9._@-]{1,64}$/, t("repliedBy は [A-Za-z0-9._@-] の 1〜64 文字", "repliedBy must be 1 to 64 characters of [A-Za-z0-9._@-]")),
 });
 export type Reply = z.infer<typeof Reply>;
 
@@ -92,5 +93,5 @@ export const Receipt = z
     /** rejected の理由。人が直せるように書く */
     reason: z.string().min(1).optional(),
   })
-  .refine((r) => r.result !== "rejected" || r.reason !== undefined, { path: ["reason"], message: "result=rejected では必須" });
+  .refine((r) => r.result !== "rejected" || r.reason !== undefined, { path: ["reason"], message: t("result=rejected では必須", "Required when result=rejected") });
 export type Receipt = z.infer<typeof Receipt>;

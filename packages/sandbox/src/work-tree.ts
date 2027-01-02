@@ -1,7 +1,7 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { TOKEN_IN_COMMIT, type RunRequest } from "@snpa/common";
+import { t, TOKEN_IN_COMMIT, type RunRequest } from "@snpa/common";
 import { RunFailure } from "./flow.js";
 
 /* ホスト側で行う git の操作（docs/impl-loop.md「ホスト側のコミット」）。作業ツリーの中身は、コンテナ内の AI が書き換えられる。 */
@@ -29,7 +29,11 @@ const run = (cwd: string, args: string[], opts: { env?: NodeJS.ProcessEnv; input
     const { env, signal, timeout } = opts;
     const child = execFile("git", args, { cwd, env, signal, timeout, maxBuffer: 256 * 1024 * 1024 }, (e, stdout, stderr) => {
       running.delete(child);
-      if (e) reject(new GitError(`git ${args.find((a) => /^[a-z][a-z-]*$/.test(a))} に失敗しました: ${stderr.trim() || e.message}`, stdout, typeof e.code === "number" ? e.code : null));
+      if (e) {
+        const command = args.find((a) => /^[a-z][a-z-]*$/.test(a));
+        const detail = stderr.trim() || e.message;
+        reject(new GitError(t(`git ${command} に失敗しました: ${detail}`, `git ${command} failed: ${detail}`), stdout, typeof e.code === "number" ? e.code : null));
+      }
       else done(stdout);
     });
     running.add(child);
@@ -52,7 +56,7 @@ export async function resolveIdent(workdir: string, env: NodeJS.ProcessEnv = pro
   const name = env.GIT_COMMITTER_NAME || (await config("user.name"));
   const email = env.GIT_COMMITTER_EMAIL || (await config("user.email"));
   if (!name || !email) {
-    throw new RunFailure("GIT_IDENT_MISSING", "コミットする人の名前が決まりません。git config --global user.name と user.email を設定してください", false);
+    throw new RunFailure("GIT_IDENT_MISSING", t("コミットする人の名前が決まりません。git config --global user.name と user.email を設定してください", "Cannot determine who commits. Set user.name and user.email with git config --global"), false);
   }
   return { name, email };
 }
@@ -105,7 +109,7 @@ export interface Diff {
 /** 差分の表示に、リポジトリの設定にあるコマンドを使わせない */
 const DIFF_ARGS = ["--no-ext-diff", "--no-textconv", "--no-color", "--no-renames"];
 
-export const NOT_ERASED = "git の中に残った認証情報を消せませんでした。この clone で git gc --prune=now を実行してください";
+export const NOT_ERASED = t("git の中に残った認証情報を消せませんでした。この clone で git gc --prune=now を実行してください", "Could not erase the credentials left inside git. Run git gc --prune=now in this clone");
 
 /** 消し終わっていない中身の SHA の一覧。`.git` の中に置く。コンテナからは書き換えられない */
 const UNERASED_FILE = "snpa-unerased";
@@ -164,7 +168,7 @@ export class WorkTree {
     this.checkNested();
     const path = this.inner(specPath);
     if (path && (await this.git(["ls-files", "--others", "-z", "--", path]))) {
-      throw new RunFailure("SPEC_INVALID", `指示書がコミットされていません: ${specPath}`, false);
+      throw new RunFailure("SPEC_INVALID", t(`指示書がコミットされていません: ${specPath}`, `The spec is not committed: ${specPath}`), false);
     }
   }
 
@@ -222,10 +226,11 @@ export class WorkTree {
     this.checkNested();
     if (!(await this.git(["diff", "--cached", "--name-only", "HEAD"]))) return null;
     const message = commitMessage(info);
-    const leaks = [...(await this.stagedLeaks()), ...this.textLeaks("コミットメッセージ", `${info.issue.title}\n${info.summary}\n${message}`)];
+    const leaks = [...(await this.stagedLeaks()), ...this.textLeaks(t("コミットメッセージ", "commit message"), `${info.issue.title}\n${info.summary}\n${message}`)];
     if (leaks.length > 0) {
       const erased = await this.discardAll(leaks);
-      throw this.leakFailure(leaks, `コミットも push もせずに、変更をすべて捨てました${erased ? "" : `。ただし、${NOT_ERASED}: ${this.workdir}`}`);
+      const rest = erased ? "" : t(`。ただし、${NOT_ERASED}: ${this.workdir}`, `. However: ${NOT_ERASED}: ${this.workdir}`);
+      throw this.leakFailure(leaks, t(`コミットも push もせずに、変更をすべて捨てました${rest}`, `All changes were discarded without committing or pushing${rest}`));
     }
     await this.git(["commit", "--quiet", "--no-verify", "--cleanup=whitespace", "-F", "-"], message);
     return this.head();
@@ -270,7 +275,7 @@ export class WorkTree {
     const sha = await this.head();
     const remote = (await this.git(["for-each-ref", "--format=%(objectname)", `refs/remotes/origin/${branch}`])).trim();
     if (remote === sha) return { sha, pushed: false };
-    if (!(await this.git(["remote"])).split("\n").includes("origin")) throw new RunFailure("PUSH_REJECTED", "push できません: origin がありません", false);
+    if (!(await this.git(["remote"])).split("\n").includes("origin")) throw new RunFailure("PUSH_REJECTED", t("push できません: origin がありません", "Cannot push: there is no origin"), false);
     const args = ["-c", "push.gpgSign=false", "push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no", "origin", `HEAD:refs/heads/${branch}`];
     try {
       await hostGit(this.workdir, args, { signal, timeout: PUSH_TIMEOUT_MS });
@@ -279,7 +284,7 @@ export class WorkTree {
       const refused = stdout.split("\n").find((l) => l.startsWith("!"));
       // 権限が無いときは、参照ごとの結果が出る前に終わる
       if (refused || /\b40[13]\b|Authentication failed|could not read Username|Permission .*denied/i.test(message)) {
-        throw new RunFailure("PUSH_REJECTED", `push を拒否されました。人が先に push していれば、取り込んでから再開してください: ${refused?.trim() ?? message}`, false);
+        throw new RunFailure("PUSH_REJECTED", t(`push を拒否されました。人が先に push していれば、取り込んでから再開してください: ${refused?.trim() ?? message}`, `The push was rejected. If someone pushed first, merge their changes and then resume: ${refused?.trim() ?? message}`), false);
       }
       throw new RunFailure("PUSH_FAILED", message, true);
     }
@@ -292,7 +297,7 @@ export class WorkTree {
     const prefix = "refs/remotes/origin/";
     const ref = base === undefined ? (await tree.git(["symbolic-ref", `${prefix}HEAD`]).catch(() => "")).trim() : `${prefix}${base}`;
     const baseSha = ref && (await tree.git(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]).catch(() => "")).trim();
-    if (!baseSha) throw new RunFailure("BASE_MISSING", base === undefined ? "リモートの既定のブランチが分かりません。--base で指定してください" : `リモートに起点のブランチがありません: ${base}`, false);
+    if (!baseSha) throw new RunFailure("BASE_MISSING", base === undefined ? t("リモートの既定のブランチが分かりません。--base で指定してください", "Cannot tell the default branch of the remote. Specify it with --base") : t(`リモートに起点のブランチがありません: ${base}`, `The base branch does not exist on the remote: ${base}`), false);
     await tree.git(["checkout", "--quiet", "--no-track", "-b", branch, baseSha]);
     return { baseBranch: ref.slice(prefix.length), baseSha };
   }
@@ -314,24 +319,24 @@ export class WorkTree {
       await hostGit(this.workdir, ["fetch", "--quiet", "--prune", "--no-recurse-submodules", "origin"], { signal });
     } catch (e) {
       signal.throwIfAborted();
-      throw new RunFailure("FETCH_FAILED", `リモートの変更を取得できません: ${(e as Error).message}`, true);
+      throw new RunFailure("FETCH_FAILED", t(`リモートの変更を取得できません: ${(e as Error).message}`, `Cannot fetch remote changes: ${(e as Error).message}`), true);
     }
     const remote = `refs/remotes/origin/${branch}`;
     if (!(await this.git(["for-each-ref", "--format=%(objectname)", remote]))) return;
     await this.git(["merge", "--quiet", "--ff-only", remote]).catch((e: Error) => {
-      throw new RunFailure("BRANCH_DIVERGED", `作業ブランチ ${branch} がリモートと分岐しています。${this.workdir} で統合してから、もう一度実行してください: ${e.message}`, false);
+      throw new RunFailure("BRANCH_DIVERGED", t(`作業ブランチ ${branch} がリモートと分岐しています。${this.workdir} で統合してから、もう一度実行してください: ${e.message}`, `The working branch ${branch} has diverged from the remote. Merge it in ${this.workdir} and run again: ${e.message}`), false);
     });
   }
 
   /** 人の指示書を書き込んでコミットし、SHA を返す。git から見て変更が無ければ null */
   async commitSpec(path: string, text: string, message: string): Promise<string | null> {
     this.checkNested();
-    const leaks = [...this.textLeaks(path, `${path}\n${text}`), ...this.textLeaks("コミットメッセージ", message)];
-    if (leaks.length > 0) throw this.leakFailure(leaks, "指示書をコミットせずに止めました。認証情報を取り除いてください");
+    const leaks = [...this.textLeaks(path, `${path}\n${text}`), ...this.textLeaks(t("コミットメッセージ", "commit message"), message)];
+    if (leaks.length > 0) throw this.leakFailure(leaks, t("指示書をコミットせずに止めました。認証情報を取り除いてください", "Stopped without committing the spec. Remove the credentials"));
     // ブランチには AI の作ったリンクもありうる。clone の外に書き込まないようにする
     const parts = path.split("/");
     const link = parts.map((_, i) => parts.slice(0, i + 1).join("/")).find((p) => lstatSync(join(this.workdir, p), { throwIfNoEntry: false })?.isSymbolicLink());
-    if (link) throw new RunFailure("SPEC_INVALID", `作業ブランチでは、指示書のパスがシンボリックリンクです: ${link}`, false);
+    if (link) throw new RunFailure("SPEC_INVALID", t(`作業ブランチでは、指示書のパスがシンボリックリンクです: ${link}`, `On the working branch, the spec path is a symbolic link: ${link}`), false);
     mkdirSync(dirname(join(this.workdir, path)), { recursive: true });
     writeFileSync(join(this.workdir, path), text);
     await this.git(["add", "--force", "--", path]);
@@ -375,7 +380,7 @@ export class WorkTree {
       child.on("error", reject);
       child.on("close", (code) => {
         if (code === 0) done([...found].map(({ tokenEnv }) => ({ where: path, tokenEnv, blob: sha })));
-        else reject(new GitError(`git cat-file に失敗しました: ${stderr.trim()}`, ""));
+        else reject(new GitError(t(`git cat-file に失敗しました: ${stderr.trim()}`, `git cat-file failed: ${stderr.trim()}`), ""));
       });
     });
   }
@@ -387,8 +392,8 @@ export class WorkTree {
   /** 該当する行の内容は出さず、場所の名前に含まれる値は伏せる */
   private leakFailure(leaks: Leak[], done: string): RunFailure {
     const mask = (s: string) => this.secrets.reduce((t, { token }) => t.replaceAll(token, "***"), s);
-    const lines = [...new Set(leaks.map((l) => `- ${mask(l.where)}（${l.tokenEnv}）`))];
-    return new RunFailure(TOKEN_IN_COMMIT, `コミットする内容に、レジストリのトークンや Composer の認証情報があります。${done}\n${lines.join("\n")}`, false);
+    const lines = [...new Set(leaks.map((l) => t(`- ${mask(l.where)}（${l.tokenEnv}）`, `- ${mask(l.where)} (${l.tokenEnv})`)))];
+    return new RunFailure(TOKEN_IN_COMMIT, t(`コミットする内容に、レジストリのトークンや Composer の認証情報があります。${done}\n${lines.join("\n")}`, `The content to commit contains a registry token or Composer credential. ${done}\n${lines.join("\n")}`), false);
   }
 
   /**
@@ -450,20 +455,20 @@ export class WorkTree {
 
   private checkNested(): void {
     const path = findNestedGit(this.workdir);
-    if (path) throw new RunFailure("NESTED_GIT", `作業ツリーの中に別の .git があります。確かめて消してください: ${path}`, false);
+    if (path) throw new RunFailure("NESTED_GIT", t(`作業ツリーの中に別の .git があります。確かめて消してください: ${path}`, `There is another .git in the work tree. Check it and remove it: ${path}`), false);
   }
 
   /** submodule と、git の外のプログラムで変換するファイル（LFS など）は、安全に扱えない。 */
   private async checkSupported(): Promise<void> {
-    const bad = (why: string) => new RunFailure("REPO_UNSUPPORTED", `このリポジトリは扱えません: ${why}`, false);
+    const bad = (why: string) => new RunFailure("REPO_UNSUPPORTED", t(`このリポジトリは扱えません: ${why}`, `This repository is not supported: ${why}`), false);
     const entries = (await this.git(["ls-tree", "-r", "-z", "HEAD"])).split("\0").filter(Boolean);
     for (const e of entries) {
       const [mode, , sha] = e.slice(0, e.indexOf("\t")).split(" ");
       const path = e.slice(e.indexOf("\t") + 1);
-      if (mode === "160000") throw bad(`submodule があります: ${path}`);
+      if (mode === "160000") throw bad(t(`submodule があります: ${path}`, `it has a submodule: ${path}`));
       if (!ATTRIBUTES.test(path)) continue;
       const filter = findFilter(await this.git(["cat-file", "blob", sha!]));
-      if (filter) throw bad(`Git LFS などの filter を使っています: ${path}: ${filter.trim()}`);
+      if (filter) throw bad(t(`Git LFS などの filter を使っています: ${path}: ${filter.trim()}`, `it uses a filter such as Git LFS: ${path}: ${filter.trim()}`));
     }
   }
 }

@@ -1,4 +1,4 @@
-import { EXIT_CODES } from "./schema.js";
+import { EXIT_CODES } from "./exit-codes.js";
 
 /* 言語の決定と、利用者に見える文の切り替え（docs/i18n.md） */
 

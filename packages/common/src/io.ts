@@ -1,6 +1,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { z } from "zod";
+import { t } from "./lang.js";
 import { SCHEMA_VERSION, Status } from "./schema.js";
 
 /** setup が成功したときのハッシュ。コンテナから書き換えられないよう、マウントしない outputDir に置く */
@@ -15,12 +16,15 @@ export class StatusUnreadableError extends Error {
     readonly path: string,
     readonly reason: string,
   ) {
-    super(`status.json を読めません: ${path}: ${reason}`);
+    super(t(`status.json を読めません: ${path}: ${reason}`, `Cannot read status.json: ${path}: ${reason}`));
   }
 }
 
 /** status.json を読めないときに、人に確かめてもらうこと */
-export const CHECK_SNPA_VERSIONS = "snpa の版が混ざっていないかを確かめてください（status.json を書いた CLI が読む側より新しいと、読めないことがあります）。";
+export const CHECK_SNPA_VERSIONS = t(
+  "snpa の版が混ざっていないかを確かめてください（status.json を書いた CLI が読む側より新しいと、読めないことがあります）。",
+  "Check that you are not mixing snpa versions (status.json may be unreadable if the CLI that wrote it is newer than the one reading it).",
+);
 
 /** status.json を読む。無ければ null、読めない・壊れている・契約違反なら StatusUnreadableError。 */
 export function loadStatus(outputDir: string): Status | null {
@@ -32,11 +36,11 @@ export function loadStatus(outputDir: string): Status | null {
     const { code } = e as NodeJS.ErrnoException;
     if (code === "ENOENT") return null;
     // JSON.parse の文は中身の一部を含むので、出さない
-    throw new StatusUnreadableError(p, code ? `ファイルを読めません（${code}）` : "JSON ではありません");
+    throw new StatusUnreadableError(p, code ? t(`ファイルを読めません（${code}）`, `cannot read the file (${code})`) : t("JSON ではありません", "not JSON"));
   }
   const r = Status.safeParse(value);
   if (r.success) return r.data;
-  throw new StatusUnreadableError(p, r.error.issues.slice(0, 5).map((i) => `${i.path.join(".") || "(全体)"}: ${i.message}`).join("、"));
+  throw new StatusUnreadableError(p, r.error.issues.slice(0, 5).map((i) => `${i.path.join(".") || t("(全体)", "(root)")}: ${i.message}`).join(t("、", ", ")));
 }
 
 /** 表示など、読めなくても何も決めないところで使う。無い場合も読めない場合も null。 */

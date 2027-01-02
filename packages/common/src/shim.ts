@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { basename } from "node:path";
+import { t } from "./lang.js";
 import { shellQuote } from "./terminal.js";
 
 /* Volta などの shim は、本物の node を子として起動する。shim に送った終了の合図は、本体に届かない */
@@ -31,5 +32,10 @@ export function launchedByShim(): boolean {
 }
 
 /** shim 経由のときの注意。entry は、この CLI の入口 */
-export const shimNote = (entry: string): string =>
-  `Volta などの shim を経由して起動しています。終了の合図（SIGTERM）が届かず、止めても本体が残ります。代わりに次のコマンドで起動してください: ${shellQuote(process.execPath)} ${shellQuote(realpathSync(entry))} start [-f <path>]`;
+export const shimNote = (entry: string): string => {
+  const command = `${shellQuote(process.execPath)} ${shellQuote(realpathSync(entry))} start [-f <path>]`;
+  return t(
+    `Volta などの shim を経由して起動しています。終了の合図（SIGTERM）が届かず、止めても本体が残ります。代わりに次のコマンドで起動してください: ${command}`,
+    `Started through a shim such as Volta. The termination signal (SIGTERM) does not reach it, so the process itself survives a stop. Start it with this command instead: ${command}`,
+  );
+};

@@ -1,7 +1,7 @@
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { isTty, parseEventsJsonl, readStatus, useColor, type Phase, type RunEvent, type Status } from "@snpa/common";
+import { isTty, parseEventsJsonl, readStatus, t, useColor, type Phase, type RunEvent, type Status } from "@snpa/common";
 import type { Redact } from "./redact.js";
 import { createEventFormatter, duration, formatReport, isAlive, loadReport, PHASE, staleLine } from "./status.js";
 
@@ -39,8 +39,10 @@ function tail(path: string): () => RunEvent[] {
 
 function progress({ phase, loop, startedAt }: Status, started: { phase: Phase; ts: string } | null): string {
   const since = started && started.phase === phase ? started.ts : startedAt;
-  const round = loop.current > 0 ? `ループ ${loop.current}/${loop.max}、` : "";
-  return `${phase ? PHASE[phase] : "準備"}中（${round}${duration(Date.now() - Date.parse(since))}経過）`;
+  const round = loop.current > 0 ? t(`ループ ${loop.current}/${loop.max}、`, `loop ${loop.current}/${loop.max}, `) : "";
+  const name = phase ? PHASE[phase] : t("準備", "preparation");
+  const elapsed = duration(Date.now() - Date.parse(since));
+  return t(`${name}中（${round}${elapsed}経過）`, `In progress: ${name} (${round}${elapsed} elapsed)`);
 }
 
 /** 折り返すと行を消しきれず残骸がたまるので、端末の幅に収める。幅が分からなければ切らない */

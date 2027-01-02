@@ -1,4 +1,4 @@
-import { shellQuote } from "@snpa/common";
+import { shellQuote, t } from "@snpa/common";
 import { defaultProjectsDir, readProjects, type ProjectRoots } from "@snpa/orchestrator/projects";
 import { withSelf } from "@snpa/orchestrator/start";
 import { findOverlaps } from "@snpa/sandbox";
@@ -15,13 +15,13 @@ export function projectRoots(self: string[]): ProjectRoots {
     const check = `snpa start --all --check${projectsDir === undefined ? "" : ` --projects-dir ${shellQuote(projectsDir)}`}`;
     for (const { name, config, errors } of read.entries) {
       if (config && !errors.length) roots.push({ name, dir: config.runsRoot });
-      else notes.push(`⚠️ ${name}  設定を読めません（理由は ${check} で確認できます）`);
+      else notes.push(t(`⚠️ ${name}  設定を読めません（理由は ${check} で確認できます）`, `⚠️ ${name}  Cannot read the config (see the reason with ${check})`));
     }
 
     const overlaps = findOverlaps(roots);
     if (overlaps.length) {
-      const lines = overlaps.map(([a, b]) => `  ${a.name}（${a.dir}）と ${b.name}（${b.dir}）`);
-      return { error: `runsRoot が重なっています。プロジェクトごとに分けてください\n${lines.join("\n")}` };
+      const lines = overlaps.map(([a, b]) => t(`  ${a.name}（${a.dir}）と ${b.name}（${b.dir}）`, `  ${a.name} (${a.dir}) and ${b.name} (${b.dir})`));
+      return { error: t(`runsRoot が重なっています。プロジェクトごとに分けてください\n${lines.join("\n")}`, `runsRoot overlaps. Separate it for each project\n${lines.join("\n")}`) };
     }
     return { roots, notes };
   };

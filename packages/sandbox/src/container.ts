@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { forgetSetup, SETUP_HASH_FILE, type RunRequest } from "@snpa/common";
+import { forgetSetup, SETUP_HASH_FILE, t, type RunRequest } from "@snpa/common";
 import type { AuthEnv } from "./auth.js";
 import { COMPOSER_AUTH_DIR, COMPOSER_AUTH_FILE, composerAuthHint, composerCredentials, withComposerAuth } from "./composer-auth.js";
 import { docker, dockerOk, isSupportedDocker, MIN_DOCKER, seconds, type DockerResult } from "./docker.js";
@@ -41,10 +41,10 @@ export const cacheVolume = (repo: string, stack: string) => `snpa-cache-${stack.
 
 /** run のコンテナとネットワークをすべて消す。中のプロセスも止まる。サービスのデータ（匿名 volume）も消える。 */
 export async function removeRunContainers(key: string): Promise<void> {
-  const ids = await dockerOk("コンテナの確認", ["ps", "-aq", "--filter", `label=${RUN_LABEL}=${key}`]);
-  if (ids) await dockerOk("コンテナの削除", ["rm", "-f", "-v", ...ids.split("\n")]);
-  const networks = await dockerOk("ネットワークの確認", ["network", "ls", "-q", "--filter", `label=${RUN_LABEL}=${key}`]);
-  if (networks) await dockerOk("ネットワークの削除", ["network", "rm", ...networks.split("\n")]);
+  const ids = await dockerOk(t("コンテナの確認", "Listing containers"), ["ps", "-aq", "--filter", `label=${RUN_LABEL}=${key}`]);
+  if (ids) await dockerOk(t("コンテナの削除", "Removing containers"), ["rm", "-f", "-v", ...ids.split("\n")]);
+  const networks = await dockerOk(t("ネットワークの確認", "Listing networks"), ["network", "ls", "-q", "--filter", `label=${RUN_LABEL}=${key}`]);
+  if (networks) await dockerOk(t("ネットワークの削除", "Removing networks"), ["network", "rm", ...networks.split("\n")]);
 }
 
 interface Volume {
@@ -131,11 +131,11 @@ export class Sandbox {
     const { req, stack, signal } = opts;
     const uid = process.getuid?.() ?? 0;
     const gid = process.getgid?.() ?? 0;
-    if (uid === 0) throw new RunFailure("ROOT_USER", "root では実行できません（Claude CLI が root での自動実行を拒否します）", false);
+    if (uid === 0) throw new RunFailure("ROOT_USER", t("root では実行できません（Claude CLI が root での自動実行を拒否します）", "Cannot run as root (Claude CLI refuses to run automatically as root)"), false);
     const repo = inspectClone(req.workdir);
-    const version = await dockerOk("Docker への接続", ["version", "--format", "{{.Server.Version}}"], { signal });
+    const version = await dockerOk(t("Docker への接続", "Connecting to Docker"), ["version", "--format", "{{.Server.Version}}"], { signal });
     // 古い版は設定を無視し、ホストに届くまま動くことがある
-    if (!isSupportedDocker(version)) throw new RunFailure("DOCKER_UNSUPPORTED", `Docker ${version} では外への通信を制限できません。${MIN_DOCKER} 以上にしてください`, false);
+    if (!isSupportedDocker(version)) throw new RunFailure("DOCKER_UNSUPPORTED", t(`Docker ${version} では外への通信を制限できません。${MIN_DOCKER} 以上にしてください`, `Docker ${version} cannot restrict outbound traffic. Use ${MIN_DOCKER} or later`), false);
 
     const tokens = registryTokens(stack);
     const composerAuth = composerCredentials(stack).json;
@@ -175,7 +175,7 @@ export class Sandbox {
     const helper = { network, signal, onLine: opts.onLine, onDown: (e: RunFailure) => sandbox.down.abort(e) };
     try {
       signal.throwIfAborted();
-      await dockerOk("ネットワークの作成", ["network", "create", ...ISOLATED, ...sandbox.labels("network"), network]);
+      await dockerOk(t("ネットワークの作成", "Creating the network"), ["network", "create", ...ISOLATED, ...sandbox.labels("network"), network]);
       // 同時に起動して待ち時間を減らす。1 つが失敗しても、後から残りができないよう、すべて終わるのを待ってから片付ける
       const started = await Promise.allSettled([
         startEgress({
@@ -183,7 +183,7 @@ export class Sandbox {
         }).then((stop) => (sandbox.stopEgress = stop)),
         startProxy({ ...helper, auth: opts.auth, name: `snpa-proxy-${key}`, labels: sandbox.labels("proxy") }).then((stop) => (sandbox.stopProxy = stop)),
         // 途中で docker コマンドだけを止めると、後からコンテナができて残るので、signal は渡さない
-        dockerOk("コンテナの起動", [
+        dockerOk(t("コンテナの起動", "Starting the container"), [
           "run", "-d", "--init", "--name", sandbox.name, "--network", network, ...sandbox.labels("container"),
           "--user", `${uid}:${gid}`, "--workdir", WORK, "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
           ...limitArgs(stack.limits),
@@ -200,8 +200,12 @@ export class Sandbox {
       const failed = await sandbox.setup({ timeoutMs });
       if (failed) {
         const names = Object.keys(stack.services);
-        const hint = names.length ? `\nサービス（${names.join("、")}）は setup の後に起動します。テーブルの作成などは test に含めてください` : "";
-        const why = failed.timedOut ? `setup が ${seconds(timeoutMs)} 秒以内に終わりませんでした` : `setup に失敗しました（終了コード ${failed.code}）`;
+        const hint = names.length
+          ? t(`\nサービス（${names.join("、")}）は setup の後に起動します。テーブルの作成などは test に含めてください`, `\nServices (${names.join(", ")}) start after setup. Put table creation and the like in test`)
+          : "";
+        const why = failed.timedOut
+          ? t(`setup が ${seconds(timeoutMs)} 秒以内に終わりませんでした`, `setup did not finish within ${seconds(timeoutMs)} seconds`)
+          : t(`setup に失敗しました（終了コード ${failed.code}）`, `setup failed (exit code ${failed.code})`);
         throw new RunFailure("SETUP_FAILED", `${why}: ${failed.command}\n${failed.tail}${hint}`, true);
       }
       await sandbox.services.start();
@@ -263,7 +267,7 @@ export class Sandbox {
     const before = await readLimitHits(this.name, signal);
     const r = await run();
     if (r.code === 0 && !r.timedOut) return r;
-    const messages = await limitMessages(this.name, before, "作業用コンテナ", stack.limits, "limits", signal);
+    const messages = await limitMessages(this.name, before, t("作業用コンテナ", "The work container"), stack.limits, "limits", signal);
     return messages.length ? { ...r, tail: [r.tail, ...messages].join("\n") } : r;
   }
 
@@ -279,7 +283,7 @@ export class Sandbox {
 
   /** 作業用コンテナを再起動し、裏に残ったプロセスも含めてすべて止める。volume、作業ファイル、サービスは残る。 */
   async restart(): Promise<void> {
-    await dockerOk("コンテナの再起動", ["restart", "-t", "1", this.name], { signal: this.opts.signal });
+    await dockerOk(t("コンテナの再起動", "Restarting the container"), ["restart", "-t", "1", this.name], { signal: this.opts.signal });
     await this.writeCredentials();
   }
 
@@ -287,8 +291,8 @@ export class Sandbox {
   private async writeCredentials(): Promise<void> {
     const write = (what: string, path: string, input: string) =>
       dockerOk(what, ["exec", "-i", this.name, SHELL, "-c", `/bin/cat > ${path}`], { input, signal: this.opts.signal });
-    if (this.tokens.length) await write("レジストリの認証の設定", REGISTRY_PRELOAD, preloadScript(this.tokens));
-    if (this.composerAuth) await write("Composer の認証の設定", COMPOSER_AUTH_FILE, this.composerAuth);
+    if (this.tokens.length) await write(t("レジストリの認証の設定", "Writing registry authentication settings"), REGISTRY_PRELOAD, preloadScript(this.tokens));
+    if (this.composerAuth) await write(t("Composer の認証の設定", "Writing Composer authentication settings"), COMPOSER_AUTH_FILE, this.composerAuth);
   }
 
   /** この run のコンテナとネットワークをすべて消す。中のプロセスも止まる。中断の後始末で使うので、中断されていても実行する。 */
@@ -306,17 +310,17 @@ export class Sandbox {
   /** 足りない volume を作り、所有者を実行ユーザーに合わせる（作った直後は root のもの）。 */
   private async ensureVolumes(volumes: Volume[], image: string, uid: number, gid: number): Promise<void> {
     const { signal } = this.opts;
-    const existing = new Set((await dockerOk("volume の確認", ["volume", "ls", "-q"], { signal })).split("\n"));
+    const existing = new Set((await dockerOk(t("volume の確認", "Listing volumes"), ["volume", "ls", "-q"], { signal })).split("\n"));
     const created = volumes.filter((v) => !existing.has(v.name));
     // 空の volume に、前の volume での成功の記録を使わせない。作った後だと、その間に落ちたときに記録が残るので、作る前に消す
     if (created.some((v) => v.kind !== "cache")) forgetSetup(this.opts.req.outputDir);
     for (const v of created) {
       // 共通キャッシュは run のものではないので、run のラベルを付けない（run の掃除で消さないため）
       const labels = v.kind === "cache" ? ["--label", `${LABEL}.kind=cache`] : this.labels(v.kind);
-      await dockerOk("volume の作成", ["volume", "create", ...labels, v.name], { signal });
+      await dockerOk(t("volume の作成", "Creating a volume"), ["volume", "create", ...labels, v.name], { signal });
     }
     // 前回、作成と所有者の変更の間で落ちていることがあるので、毎回合わせる
-    await dockerOk("volume の所有者の変更", [
+    await dockerOk(t("volume の所有者の変更", "Changing the owner of volumes"), [
       "run", "--rm", "--network", "none", "--user", "0:0", "--cap-drop", "ALL", "--cap-add", "CHOWN", "--security-opt", "no-new-privileges",
       ...this.labels("chown"),
       ...volumes.flatMap((v, i) => ["--mount", mountArg({ type: "volume", source: v.name, target: `/snpa/${i}` })]),
@@ -331,7 +335,7 @@ export class Sandbox {
     const path = join(req.outputDir, SETUP_HASH_FILE);
     const hash = () => setupHash(req.workdir, stack.lockfiles, [this.image, stack.setup, stack.env, this.depDirs]);
     if (stack.lockfiles.length > 0 && readOrNull(path) === hash()) {
-      log("依存は前回のままなので、setup を省略します");
+      log(t("依存は前回のままなので、setup を省略します", "Dependencies are unchanged, so skipping setup"));
       return null;
     }
     forgetSetup(req.outputDir); // 途中で失敗したら、次回やり直す
@@ -349,7 +353,10 @@ export class Sandbox {
 }
 
 const deniedMessage = (targets: string[]) =>
-  `許可していない宛先への通信を断りました: ${targets.join(", ")}（必要なら、stack.yaml の allowHosts に足してください。通せるのは HTTPS の 443 番だけです）`;
+  t(
+    `許可していない宛先への通信を断りました: ${targets.join(", ")}（必要なら、stack.yaml の allowHosts に足してください。通せるのは HTTPS の 443 番だけです）`,
+    `Refused traffic to a destination that is not allowed: ${targets.join(", ")} (if needed, add it to allowHosts in stack.yaml. Only HTTPS on port 443 can pass)`,
+  );
 
 function readOrNull(path: string): string | null {
   try {

@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { t } from "@snpa/common";
 import { HELPER_PORT, startHelper, type HelperOptions } from "./helper-container.js";
 import { PROXY_ALIAS } from "./proxy.js";
 
@@ -27,7 +28,7 @@ export const EGRESS_DEFAULTS: Record<string, string> = { NODE_USE_ENV_PROXY: "1"
 export const startEgress = ({ allowHosts, onDenied, ...opts }: HelperOptions & { allowHosts: string[]; onDenied: (target: string) => void }) =>
   startHelper({
     ...opts,
-    what: "外への出口の",
+    what: t("外への出口の", "egress"),
     alias: EGRESS_ALIAS,
     source: EGRESS_SOURCE,
     config: { allowHosts },

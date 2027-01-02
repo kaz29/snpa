@@ -1,5 +1,5 @@
 import { parseArgs } from "node:util";
-import { EXIT_CODES } from "@snpa/common";
+import { EXIT_CODES, t } from "@snpa/common";
 import { createRedactor, listRuns } from "@snpa/sandbox";
 import { projectRoots } from "./project-roots.js";
 
@@ -18,13 +18,13 @@ export async function statusAll(args: string[], { self, usage }: { self: string[
       options: { all: { type: "boolean" }, follow: { type: "boolean" }, help: { type: "boolean", short: "h" }, "projects-dir": { type: "string" } },
     }));
   } catch {
-    return fail(`--all は、<dir> やほかのオプションと一緒に使えません\n\n${usage}`);
+    return fail(t(`--all は、<dir> やほかのオプションと一緒に使えません\n\n${usage}`, `--all cannot be used with <dir> or other options\n\n${usage}`));
   }
   if (values.help) {
     console.log(usage);
     return 0;
   }
-  if (!values.all) return fail(`--projects-dir は、--all と一緒に指定してください\n\n${usage}`);
+  if (!values.all) return fail(t(`--projects-dir は、--all と一緒に指定してください\n\n${usage}`, `--projects-dir must be used with --all\n\n${usage}`));
 
   const read = projectRoots(self)(values["projects-dir"]);
   if ("error" in read) return fail(read.error);

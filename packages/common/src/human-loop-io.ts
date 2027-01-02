@@ -3,6 +3,7 @@ import { closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readFi
 import { join } from "node:path";
 import { z } from "zod";
 import { Receipt, Reply, SeqId, Stop, StopClosed, StopDraft } from "./human-loop.js";
+import { t } from "./lang.js";
 import { OrchestratorEvent, SCHEMA_VERSION } from "./schema.js";
 
 /* stops / replies / receipts の読み書き。runDir は runs/<runId>。書いたファイルは変更も上書きもしない。 */
@@ -120,7 +121,7 @@ function readJson(path: string): Loaded<unknown> {
   try {
     return { ok: true, value: JSON.parse(readFileSync(path, "utf8")) };
   } catch (e) {
-    return { ok: false, error: `読み取れません: ${(e as Error).message}` };
+    return { ok: false, error: t(`読み取れません: ${(e as Error).message}`, `Cannot read: ${(e as Error).message}`) };
   }
 }
 
@@ -133,7 +134,7 @@ function validate<S extends z.ZodType>(raw: Loaded<unknown>, schema: S): Loaded<
 /** 中身の連番がファイル名と違うものは不正とする。 */
 function matching<T>(loaded: Loaded<T>, key: string, actual: (v: T) => string, id: string): Loaded<T> {
   if (!loaded.ok || actual(loaded.value) === id) return loaded;
-  return { ok: false, error: `${key} がファイル名と一致しません（ファイル名: ${id}、中身: ${actual(loaded.value)}）` };
+  return { ok: false, error: t(`${key} がファイル名と一致しません（ファイル名: ${id}、中身: ${actual(loaded.value)}）`, `${key} does not match the file name (file name: ${id}, content: ${actual(loaded.value)})`) };
 }
 
 /** 停止を連番順に読む。停止の本体が無く、回答案や解決の記録だけがある番号も、不正な停止として返す。 */
@@ -146,7 +147,7 @@ export function readStops(runDir: string): StopEntry[] {
       matching(validate(readJson(join(dir, name)), schema), "stopId", (v) => v.stopId, stopId);
     return {
       stopId,
-      stop: has.has("main") ? load(`${stopId}.json`, Stop) : { ok: false, error: `${stopId}.json がありません` },
+      stop: has.has("main") ? load(`${stopId}.json`, Stop) : { ok: false, error: t(`${stopId}.json がありません`, `${stopId}.json does not exist`) },
       draft: has.has("draft") ? load(`${stopId}.draft.json`, StopDraft) : null,
       closed: has.has("closed") ? load(`${stopId}.closed.json`, StopClosed) : null,
     };

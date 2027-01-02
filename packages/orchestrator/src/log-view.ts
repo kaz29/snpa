@@ -82,6 +82,7 @@ const retryScheduled = (what: string) =>
 const RULES = new Map<string, Rule>([
   ["started; waiting for issues", rule((m) => `issue を待っています: ${str(m.repo)}（ラベル ${str(m.label)}）`, WAITING)],
   ["run started", rule((m) => (m.mode === "resume" ? "再開しました" : "開始しました"), STARTED)],
+  ["handling result of finished run", rule("前回終わっていた run の結果を処理します")],
   ["run succeeded", rule((m) => (m.pr ? `完了しました: ${str(m.pr)}` : "完了しました（PR の URL を取得できていません）"), SUCCEEDED)],
   ["stopped; waiting for human", rule(stopText, STOPPED)],
   ["drafting answers", rule("回答案を作成しています", DRAFTING)],

@@ -371,6 +371,8 @@ flowchart LR
 | 指示書が前提とする API が、コードに無い | `spec_analysis` |
 
 ## 終了時の振り分け（handleExit）
+sandbox が終わった後、結果を扱う前に `snpa start` が止まった場合は、次の起動で `status.json` を見て、同じ振り分けをする（「再起動時に残っていた結果」）。
+
 `status.json` があるのに読めなければ、下の表によらず、push も再試行もせずに `needs_human` の停止にする（理由と、snpa の版の確認、push していないコミットの扱いを出す。閉じた issue は停止を作らず終える。[contract.md](contract.md)、[D245](decisions/D245-unreadable-status.md)）。
 
 状態の決定: 無応答で止めた → `failed`。`status.json` が `running` 以外 → その state。それ以外 → `stateFromExitCode`。
@@ -384,6 +386,16 @@ flowchart LR
 | failed | 再試行可能なら `retry_wait`（バックオフ `retryBackoffMs × 2^(retries-1)`、上限 `maxRetries`）。不可なら、作業ブランチを push して `failed` の停止（理由と `cli.log` の場所） |
 
 再試行可否: 無応答なら可（`status.json` があるのに読めない場合を除く）。それ以外は common の `isRetryable`（終了コードが 30 でなく、`status.error.retryable` が `false` でなければ可。不明なら可）。
+
+### 再起動時に残っていた結果
+`running` の run の `status.json` が最終の状態（`cancelled` を除く）なら、まだ扱っていない結果なので、sandbox を起動せずに上の表で扱う（[D254](decisions/D254-keep-finished-result.md)）。
+
+- 終了コードは `status.json` の `exitCode` を使う。無応答では打ち切っていないものとする
+- sandbox の枠（`concurrency`、`--all` の全体の上限）は使わない
+- 人が issue を閉じたか、ラベルを変えていれば、実行中に終わりと重なった場合と同じく扱う
+- issue を取得できなければ、`retryBackoffMs` 後にやり直す
+
+例: 質問で終わった直後に強制終了しても、再起動すると同じ質問の `blocked` の停止になる。
 
 ### 完了の記録
 完了したときの反映（Draft の解除とコメント）は、`state.json` の `completion` にまとめて持つ（`completion.ts`。[D243](decisions/D243-completion-record.md)）。ラベルは最新の値だけに意味があるので、別の `pendingLabel` に持つ。
@@ -439,7 +451,8 @@ GitHub の rate limit に達したら、応答が示す時刻（`retry-after` �
 
 ## 無応答検知（ProcessRunner）
 - `monitorIntervalMs`（既定 1 秒）ごとに `out/status.json` と `out/events.jsonl` の mtime を見て、最終更新から `stallTimeoutMs`（既定 5 分）経過で SIGTERM、`killGraceMs`（既定 10 秒）後に SIGKILL。
-- 起動前に前回の `status.json` を `status.prev.json` へ退避する（前回の最終状態を誤読しないため）。
+- 前の確認からの間が、`monitorIntervalMs` より 30 秒以上長く空いていたら、そこから数え直す。スリープから戻った直後に、動いている run を止めないため。
+- `state.json` に `running` を保存する前に、前回の `status.json` を `status.prev.json` へ退避する（前回の最終状態を、今回の結果と取り違えないため）。
 - 起動した子プロセスの PID を `out/sandbox.pid` に書き、終わったら消す。オーケストレーターが強制終了されて残った sandbox を、次の起動で止めるために使う（「再起動復旧」）。書けなければ、見失って二重に起動しないよう、その sandbox に SIGTERM を送り（`killGraceMs` 後に SIGKILL）、起動の失敗として扱う（[D246](decisions/D246-lost-run.md)）。
 - 子プロセスの stdout/stderr は `out/cli.log` に追記。環境変数 `SNPA_RUN_ID` を渡す。
 

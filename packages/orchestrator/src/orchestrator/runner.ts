@@ -36,6 +36,9 @@ export interface SandboxRunner {
 /** 片付けのコマンドを待つ上限。tick を止め続けないため */
 const CLEAN_TIMEOUT_MS = 60_000;
 
+/** 無応答の確認が予定よりこれ以上遅れたら、そこから数え直す */
+const CLOCK_GAP_MS = 30_000;
+
 export interface RunnerOptions {
   /** sandbox CLI の起動コマンド */
   cli: string[];
@@ -123,8 +126,6 @@ export class ProcessRunner implements SandboxRunner {
     const requestPath = requestPathOf(req.outputDir);
     writeFileSync(requestPath, JSON.stringify(req, null, 2));
 
-    retireStatus(req.outputDir);
-
     const { cli: [cmd, ...rest], git } = this.opts;
     const logFd = openSync(join(req.outputDir, "cli.log"), "a");
     const child = spawn(cmd!, [...rest, "run", "--request", requestPath], {
@@ -144,6 +145,9 @@ export class ProcessRunner implements SandboxRunner {
     }
 
     const startedAt = Date.now();
+    let checkedAt = startedAt;
+    /** 時計が飛んだ後は、ここから無応答を数え直す */
+    let countFrom = startedAt;
     let stalled = false;
     let cancelledByUs = false;
     let killTimer: NodeJS.Timeout | undefined;
@@ -155,7 +159,7 @@ export class ProcessRunner implements SandboxRunner {
     };
 
     const lastActivity = (): number => {
-      let t = startedAt;
+      let t = countFrom;
       for (const f of ["status.json", "events.jsonl"]) {
         try {
           t = Math.max(t, statSync(join(req.outputDir, f)).mtimeMs);
@@ -167,7 +171,11 @@ export class ProcessRunner implements SandboxRunner {
     };
 
     const monitor = setInterval(() => {
-      if (!stalled && Date.now() - lastActivity() > this.opts.stallTimeoutMs) {
+      const now = Date.now();
+      // 確認の間が大きく空いたのは、スリープなどでこちらも sandbox も止まっていたためで、無応答とは言えない
+      if (now - checkedAt - this.opts.monitorIntervalMs >= CLOCK_GAP_MS) countFrom = now;
+      checkedAt = now;
+      if (!stalled && now - lastActivity() > this.opts.stallTimeoutMs) {
         stalled = true;
         terminate();
       }

@@ -67,14 +67,14 @@ function hasStops(dir: string): boolean {
 
 /** status.json も停止もまだ無い run にあるもの。work は、同じ名前のリポジトリと区別するため、clone かどうかまで見る */
 const PREPARING = [["out", "request.json"], ["out", "status.prev.json"], ["state.json"]];
-const CLONES = ["work", "work.tmp"];
+const isClone = (name: string) => name === "work" || name === "work.tmp" || name.startsWith("work.tmp-"); // work.tmp- は snpa start の clone
 
 /** それ自体が run か */
 function isRunDir(dir: string): boolean {
   try {
     return (
       isFile(join(dir, "out", "status.json")) || hasStops(dir) ||
-      PREPARING.some((path) => isFile(join(dir, ...path))) || CLONES.some((name) => existsSync(join(dir, name, ".git")))
+      PREPARING.some((path) => isFile(join(dir, ...path))) || readdirSync(dir).some((name) => isClone(name) && existsSync(join(dir, name, ".git")))
     );
   } catch {
     return false; // たどれない場所は、中を読むときに「記録を読めません」になる

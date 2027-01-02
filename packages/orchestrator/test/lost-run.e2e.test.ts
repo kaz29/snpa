@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, rmSync, rmdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, rmSync, rmdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { readStops, writeReceipt } from "@snpa/common";
 import { saveState } from "../src/orchestrator/state.js";
-import { T, attemptsOf, body, clock, closings, dirOf, lastStop, reply, settle, setup, sleep, stateOf, switchScenario, type Setup } from "./helpers.js";
+import { T, attemptsOf, body, clock, closings, dirOf, lastStop, receiptOf, reply, settle, setup, sleep, stateOf, switchScenario, type Setup } from "./helpers.js";
 
 /* 拾われない run と、sandbox の二重の起動を無くす（docs/specs/issue-246.md） */
 
@@ -21,7 +21,7 @@ describe("起動時の復旧の途中で書き込みに失敗した run", { conc
    * 回答を受け付けて再開した直後に落ちた run を作り、停止を解決した記録を書けないようにする。
    * 復旧は、その書き込みで失敗する。戻り値を呼ぶと、書けるようになる。
    */
-  async function unwritableClosing(s: Setup, n: number, over: { status: "running" | "retry_wait"; retryAt?: string }) {
+  async function unwritableClosing(s: Setup, n: number, over: { status: "running" | "retry_wait" | "done"; retryAt?: string; needsClean?: boolean }) {
     await stoppedRun(s, n);
     const { stopId } = lastStop(s, n);
     const replyId = reply(s, n);
@@ -136,6 +136,79 @@ describe("起動時の復旧の途中で書き込みに失敗した run", { conc
       restore();
     }
   });
+
+  it("復旧が済むまで、ai:ready を付け直しても着手しない", T, async () => {
+    const s = setup();
+    const restore = await unwritableClosing(s, 1, { status: "done" });
+    try {
+      const orch = s.make();
+      orch.recover();
+      s.tracker.issues.get("1")!.labels = [];
+      s.tracker.humanLabels("1", "ai:ready");
+      for (let i = 0; i < 3; i++) await orch.tick();
+      assert.deepEqual([orch.runningCount, attemptsOf(s, 1)], [0, 1]);
+      assert.deepEqual(s.tracker.labelsOf("1"), ["ai:ready"]);
+
+      restore();
+      await settle(orch);
+      assert.deepEqual(s.tracker.labelsOf("1"), ["ai:review"]);
+      assert.equal(attemptsOf(s, 1), 2);
+    } finally {
+      restore();
+    }
+  });
+
+  it("復旧が済むまで、届いている回答を仕様に反映しない", T, async () => {
+    const s = setup();
+    s.tracker.add({ number: 1, title: "[blocked]", body, labels: ["ai:ready"] });
+    await settle(s.orch);
+    // 停止を書いた後、state に記録する前に落ちた想定
+    saveState(s.config.runsRoot, { ...stateOf(s, 1), status: "running", currentStopId: undefined });
+    const replyId = reply(s, 1);
+    const obstacle = join(dirOf(s, 1), "state.json.tmp");
+    mkdirSync(obstacle);
+    const before = s.remoteLog("ai/issue-1");
+
+    const orch = s.make();
+    orch.recover();
+    for (let i = 0; i < 3; i++) await orch.tick();
+    assert.equal(s.remoteLog("ai/issue-1"), before);
+    assert.equal(receiptOf(s, 1, replyId), null);
+
+    rmdirSync(obstacle);
+    await settle(orch);
+    assert.equal(receiptOf(s, 1, replyId)?.result, "accepted");
+    assert.deepEqual(s.tracker.labelsOf("1"), ["ai:review"]);
+  });
+
+  for (const { what, needsClean } of [
+    { what: "volume を片付けない", needsClean: true },
+    { what: "保持期間を過ぎたファイルを消さない", needsClean: false },
+  ]) {
+    it(`復旧が済むまで、閉じた issue の${what}`, T, async () => {
+      const c = clock();
+      const s = setup({ sandbox: { cleanIntervalMs: 60_000 }, runsRetentionDays: 1 }, { now: c.now });
+      const restore = await unwritableClosing(s, 1, { status: "done", needsClean });
+      const done = () => (needsClean ? existsSync(join(dirOf(s, 1), "clean.log")) : !existsSync(dirOf(s, 1)));
+      try {
+        const orch = s.make();
+        orch.recover();
+        s.tracker.close("1");
+        c.ms += needsClean ? 60_000 : 2 * 24 * 60 * 60_000;
+        for (let i = 0; i < 3; i++) {
+          await orch.tick();
+          c.ms += 60_000;
+        }
+        assert.equal(done(), false);
+
+        restore();
+        await settle(orch);
+        assert.equal(done(), true, "復旧できたら行う");
+      } finally {
+        if (existsSync(dirOf(s, 1))) restore();
+      }
+    });
+  }
 
   it("やり直す間に state.json が無くなれば、停止にする", T, async () => {
     const s = setup();

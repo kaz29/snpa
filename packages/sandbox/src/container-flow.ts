@@ -56,14 +56,20 @@ export function containerFlow(opts: ContainerFlowOptions): Flow {
     /** コミットされなかった変更を残すと、オーケストレーターが人の変更を取り込むときに失敗しうる */
     const stash = async () => {
       const done = await tree.stashLeftovers(`snpa: ${req.runId} の書きかけ`);
-      if (!done) return;
+      if (!done) return done;
       forgetSetup(req.outputDir); // setup が作ったファイルも退避したかもしれない
       warn(done === true
         ? "コミットされていない変更を git stash に退避しました"
         : "コミットされていない変更にレジストリのトークンや Composer の認証情報があるので、退避せずに、すべて捨てました");
       if (done === "not-erased") warn(`${NOT_ERASED}: ${req.workdir}`);
+      return done;
     };
-    await stash();
+    // 消せないことを知らせたばかりなら、続けて試さない
+    const erased = (await stash()) === "not-erased" ? null : await tree.finishErase();
+    if (erased !== null) {
+      forgetSetup(req.outputDir); // 前の起動は、変更を捨てた直後に止まったかもしれない
+      warn(erased ? "前に捨てた変更にあったレジストリのトークンや Composer の認証情報を、git の中から消しました" : `${NOT_ERASED}: ${req.workdir}`);
+    }
     const specText = readSpec(req);
     checkResolutions(req, specText, warn);
     const protect = await tree.specFiles(req.specPath);

@@ -226,6 +226,42 @@ describe("snpa CLI（実プロセス）", () => {
     assert.ok(s.events().some((e) => e.type === "log"), "後始末を待っている");
   });
 
+  for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+    it(`後始末が終わってからプロセスが終わるまでの間に ${sig} が届いても、130 で終わる`, async () => {
+      const s = setup();
+      const p = start(process.execPath, ["--import", "tsx", HANGING, "run", "--request", s.requestPath], here, { LATE_SIGNAL: sig });
+      for (let i = 0; i < 200 && readStatus(s.req.outputDir)?.phase !== "test_impl"; i++) await sleep(50);
+      p.child.kill(sig);
+      const { code, output } = await p.done;
+      assert.equal(code, 130, output);
+      assert.equal(s.status().state, "cancelled");
+    });
+  }
+
+  it("SIGHUP が何回届いても、出力の error のリスナーは 1 回だけ足す", async () => {
+    const s = setup();
+    const dir = dirname(s.requestPath);
+    const log = join(dir, "listeners");
+    const release = join(dir, "release");
+    const counter = new URL("count-listeners.mjs", import.meta.url).href;
+    const p = start(process.execPath, ["--import", "tsx", "--import", counter, HANGING, "run", "--request", s.requestPath], here, { LISTENER_LOG: log, CLEANUP_UNTIL: release });
+    for (let i = 0; i < 200 && readStatus(s.req.outputDir)?.phase !== "test_impl"; i++) await sleep(50);
+    const lines = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : []);
+    try {
+      for (let n = 1; n <= 15; n++) {
+        p.child.kill("SIGHUP");
+        for (let i = 0; i < 500 && lines().length < n; i++) await sleep(20);
+        assert.equal(lines().length, n);
+      }
+    } finally {
+      writeFileSync(release, "");
+    }
+    const { code, output } = await p.done;
+    assert.equal(code, 130, output);
+    assert.deepEqual(lines(), Array(15).fill(lines()[0]));
+    assert.doesNotMatch(output, /MaxListenersExceededWarning/);
+  });
+
   it("直接動かしている端末を閉じても、固まらずに、後始末を終えて cancelled を書く", async () => {
     const s = setup();
     const argv = [process.execPath, "--import", "tsx", HANGING, "run", "--request", s.requestPath];

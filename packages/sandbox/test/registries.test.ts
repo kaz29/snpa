@@ -366,9 +366,14 @@ describe("トークンを含む書きかけ（run の始め）", () => {
     await s.run();
     assert.equal(s.changes(), "");
     assert.equal(s.stashes(), "");
-    assert.match(s.events(), /消せませんでした/);
+    const warned = () => s.events().split("消せませんでした").length - 1;
+    assert.equal(warned(), 1);
+    await s.run();
+    assert.equal(warned(), 2, "消えるまで、次の起動でも知らせる");
     sh("git", ["gc", "-q", "--prune=now"], s.workdir);
     assertNoTokenCommit(s.workdir); // 案内した方法で消える
+    await s.run();
+    assert.equal(warned(), 2, "消えたら知らせない");
   });
 
   /** 書きかけの扱いを終えて、コンテナの用意まで進んだ。Docker が無い場所では、prepareImage の前の docker の呼び出しで止まる */

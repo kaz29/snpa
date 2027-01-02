@@ -34,8 +34,22 @@ const DEFAULT_TAIL_LINES = 20;
 /** これより長い行は途中で切る。改行の無い大量の出力でメモリを使い切らないため */
 export const MAX_LINE = 8_192;
 
+/** 端末の Ctrl-C、端末を閉じたとき、停止の依頼で届くシグナル */
+const TERMINAL_SIGNALS: readonly (NodeJS.Signals | null)[] = ["SIGHUP", "SIGINT", "SIGTERM"];
+
+/** シグナルが届き続けても、いつかは諦める。端末を閉じたときに続けて落ちる回数より、十分に多くする */
+const MAX_ATTEMPTS = 100;
+
 /** docker を実行する。0 以外で終わっても例外にしない。 */
-export function docker(args: string[], opts: DockerOptions = {}): Promise<DockerResult> {
+export async function docker(args: string[], opts: DockerOptions = {}): Promise<DockerResult> {
+  for (let i = 1; ; i++) {
+    const { result, killedBy } = await dockerOnce(args, opts);
+    // signal を渡さないものは止めてはいけない。別のグループに分かれる前に届いた端末のシグナルで落ちたら、まだ何もしていないので、やり直す
+    if (opts.signal || result.timedOut || i >= MAX_ATTEMPTS || !TERMINAL_SIGNALS.includes(killedBy)) return result;
+  }
+}
+
+function dockerOnce(args: string[], opts: DockerOptions): Promise<{ result: DockerResult; killedBy: NodeJS.Signals | null }> {
   opts.signal?.throwIfAborted();
   return new Promise((resolve, reject) => {
     // 端末のシグナルはグループ全体に届くので、止めてはいけないものは別のグループで動かす
@@ -69,10 +83,10 @@ export function docker(args: string[], opts: DockerOptions = {}): Promise<Docker
       if (opts.signal?.aborted) reject(e);
       else reject(new RunFailure("DOCKER_UNAVAILABLE", `docker を起動できません: ${e.message}`, true));
     });
-    child.on("close", (code) => {
+    child.on("close", (code, killedBy) => {
       clearTimeout(timer);
       for (const o of outs) o.end();
-      resolve({ code: code ?? 1, timedOut, stdout: stdout.trim(), tail: tail.join("\n") });
+      resolve({ result: { code: code ?? 1, timedOut, stdout: stdout.trim(), tail: tail.join("\n") }, killedBy });
     });
   });
 }

@@ -1,5 +1,5 @@
-import { execFile, spawn } from "node:child_process";
-import { lstatSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { TOKEN_IN_COMMIT, type RunRequest } from "@snpa/common";
 import { RunFailure } from "./flow.js";
@@ -15,18 +15,24 @@ export interface Ident {
 }
 
 class GitError extends Error {
-  constructor(message: string, readonly stdout: string) {
+  constructor(message: string, readonly stdout: string, /** シグナルで落ちたか、起動できなければ null */ readonly exitCode: number | null = null) {
     super(message);
   }
 }
+
+/** 動いている git。中断の猶予を過ぎて CLI が終わった後に、clone を変え続けないよう、終わるときに止める。SIGTERM なら、git はロックを消して終わる */
+const running = new Set<ChildProcess>();
+process.on("exit", () => running.forEach((child) => child.kill("SIGTERM")));
 
 const run = (cwd: string, args: string[], opts: { env?: NodeJS.ProcessEnv; input?: string; signal?: AbortSignal; timeout?: number } = {}) =>
   new Promise<string>((done, reject) => {
     const { env, signal, timeout } = opts;
     const child = execFile("git", args, { cwd, env, signal, timeout, maxBuffer: 256 * 1024 * 1024 }, (e, stdout, stderr) => {
-      if (e) reject(new GitError(`git ${args.find((a) => /^[a-z][a-z-]*$/.test(a))} に失敗しました: ${stderr.trim() || e.message}`, stdout));
+      running.delete(child);
+      if (e) reject(new GitError(`git ${args.find((a) => /^[a-z][a-z-]*$/.test(a))} に失敗しました: ${stderr.trim() || e.message}`, stdout, typeof e.code === "number" ? e.code : null));
       else done(stdout);
     });
+    running.add(child);
     child.stdin!.on("error", () => {}); // 読まずに終わった場合。理由は終了コードで分かる
     child.stdin!.end(opts.input ?? "");
   });
@@ -101,6 +107,9 @@ const DIFF_ARGS = ["--no-ext-diff", "--no-textconv", "--no-color", "--no-renames
 
 export const NOT_ERASED = "git の中に残った認証情報を消せませんでした。この clone で git gc --prune=now を実行してください";
 
+/** 消し終わっていない中身の SHA の一覧。`.git` の中に置く。コンテナからは書き換えられない */
+const UNERASED_FILE = "snpa-unerased";
+
 /** コミットと stash に入れてはいけない値 */
 export interface Secret {
   tokenEnv: string;
@@ -142,6 +151,12 @@ export class WorkTree {
     }
     await this.git(["stash", "push", "--quiet", "-m", message]);
     return true;
+  }
+
+  /** 前の起動で消し終わらなかった秘密情報を、git の中から消す。無ければ null、消せなければ false。残った変更を退避した後に呼ぶ。 */
+  async finishErase(): Promise<boolean | null> {
+    const blobs = readUnerased(await this.unerasedPath());
+    return blobs.length > 0 ? this.erase(blobs) : null;
   }
 
   /** 指示書はコミット済みであること。未コミットだと、退避に巻き込まれ、AI による変更を戻すこともできない。 */
@@ -381,16 +396,38 @@ export class WorkTree {
    * 検査のために git に入れた中身も消す。消せなければ false を返し、捨てる処理は失敗させない
    */
   private async discardAll(leaks: Leak[]): Promise<boolean> {
+    // 変更を捨てた後に止まると、次の起動では作業ツリーがきれいで、消し残しに気付けない。捨てる前に記録する
+    const path = await this.unerasedPath();
+    const blobs = [...new Set([...readUnerased(path), ...leaks.flatMap(({ blob }) => blob ?? [])])];
+    if (blobs.length > 0) {
+      writeFileSync(`${path}.tmp`, blobs.join("\n"));
+      renameSync(`${path}.tmp`, path);
+    }
     // .gitignore への変更を戻すと、無視されていたファイルが現れることがあるので、2 回まで行う
     for (let i = 0; i < 2; i++) {
       await this.git(["add", "--all"]);
       await this.git(["reset", "--quiet", "--hard", "HEAD"]);
       if (!(await this.git(["status", "--porcelain", "--untracked-files=normal"]))) break;
     }
+    return this.erase(blobs);
+  }
+
+  /** どこからも参照されない中身を消す。blobs がすべて消えたことを確かめたら、記録も消して true */
+  private async erase(blobs: string[]): Promise<boolean> {
     await this.git(["prune", "--expire=now"]).catch(() => {});
     // prune は、消せないファイルがあっても成功で終わることがある
-    for (const { blob } of leaks) if (blob && (await this.git(["cat-file", "-e", blob]).then(() => true, () => false))) return false;
+    for (const blob of blobs) if (!(await this.isMissing(blob))) return false;
+    rmSync(await this.unerasedPath(), { force: true });
     return true;
+  }
+
+  /** 無いと git が答えたときだけ true。確かめる git がシグナルなどで落ちたら、残っているものとして扱う */
+  private isMissing(blob: string): Promise<boolean> {
+    return this.git(["cat-file", "-e", blob]).then(() => false, (e) => e instanceof GitError && e.exitCode === 1);
+  }
+
+  private async unerasedPath(): Promise<string> {
+    return resolve(this.workdir, (await this.git(["rev-parse", "--git-path", UNERASED_FILE])).trimEnd());
   }
 
   private async nameStatus([command, ...args]: string[]): Promise<PhaseCommit["files"]> {
@@ -430,6 +467,8 @@ export class WorkTree {
     }
   }
 }
+
+const readUnerased = (path: string) => (existsSync(path) ? readFileSync(path, "utf8").split("\n").filter(Boolean) : []);
 
 interface Leak {
   /** ファイル名か「コミットメッセージ」 */

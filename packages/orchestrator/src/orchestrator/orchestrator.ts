@@ -29,6 +29,7 @@ import {
   type Status,
   type Stop,
   type StopKind,
+  t,
 } from "@snpa/common";
 import { authEntries, hookEnv } from "./auth.js";
 import { Completions, newCompletion } from "./completion.js";
@@ -38,7 +39,7 @@ import type { SlotQueue } from "./slots.js";
 import { OrchestratorEvents } from "./events.js";
 import { GitTimeoutError, STOP_PUSH_TIMEOUT_MS, type GitOps } from "./git.js";
 import { ReviewHooks, newReviewHook } from "./hooks.js";
-import { TrackerPermissionError, type Issue, type Logger, type Proposer, type Tracker } from "./ports.js";
+import { logSentence, TrackerPermissionError, type Issue, type Logger, type Proposer, type Tracker } from "./ports.js";
 import { mergeIssueSpec, renderSpecAddendum } from "./proposal.js";
 import { judgeReplies, type AcceptableReply, type RejectedReply } from "./replies.js";
 import { retireStatus, type RunExit, type RunHandle, type SandboxRunner } from "./runner.js";
@@ -125,7 +126,7 @@ function repoPath(root: string, file: string): string {
   return existsSync(file) ? relative(realpathSync(root), realpathSync(file)) : relative(root, file);
 }
 
-const SPEC_OUTSIDE = "`spec:` のパスがリポジトリの外（またはシンボリックリンク経由で外）を指しているため、仕様を読み書きできません。";
+const SPEC_OUTSIDE = t("`spec:` のパスがリポジトリの外（またはシンボリックリンク経由で外）を指しているため、仕様を読み書きできません。", "The `spec:` path points outside the repository (directly or through a symbolic link), so the spec cannot be read or written. ");
 
 /** 本文中の `blocked by #N` を列挙する */
 export function parseDependencies(body: string): number[] {
@@ -254,7 +255,7 @@ export class Orchestrator {
       labelPending: (runId) => this.pendingLabels.has(runId),
       denied: () => this.denied,
       acted: () => this.actions++,
-      onRelabeled: (runId) => this.hooks.cancel(runId, undefined, `${this.cfg.labels.ready} が付け直されたので`),
+      onRelabeled: (runId) => this.hooks.cancel(runId, undefined, t(`${this.cfg.labels.ready} が付け直されたので`, `because ${this.cfg.labels.ready} was added again`)),
     });
     this.hooks = new ReviewHooks({
       config: this.cfg,
@@ -515,7 +516,7 @@ export class Orchestrator {
     const now = this.now().getTime();
     // 開いている issue は、今閉じても保持期間の分は残る。それまで API を使わない
     const closedAt = issue.state === "open" ? now : Date.parse(issue.closedAt ?? "");
-    if (Number.isNaN(closedAt)) throw new Error("issue が閉じた時刻を取得できません");
+    if (Number.isNaN(closedAt)) throw new Error(t("issue が閉じた時刻を取得できません", "Cannot get the time the issue was closed"));
     if (issue.state === "open" || now < closedAt + retentionMs) {
       this.keepUntil.set(runId, closedAt + retentionMs);
       return;
@@ -557,7 +558,7 @@ export class Orchestrator {
     this.d.slots?.withdraw();
     const handles = [...this.running.values()].map((r) => r.handle);
     for (const h of handles) h.cancel();
-    this.draftAbort.abort(new Error("終了するので、回答案の作成を中断しました"));
+    this.draftAbort.abort(new Error(t("終了するので、回答案の作成を中断しました", "Exiting, so drafting answers was interrupted")));
     let timer: NodeJS.Timeout | undefined;
     const draftStopped = Promise.race([this.drafting, new Promise((r) => (timer = setTimeout(r, DRAFT_STOP_WAIT_MS)))]).finally(() => clearTimeout(timer));
     await Promise.all([draftStopped, this.hooks.shutdown(), ...handles.map((h) => h.done)]);
@@ -607,28 +608,28 @@ export class Orchestrator {
         this.htmlRetries.delete(runId);
       }
       if (unseen) {
-        await cannotStart(`着手できません。${unseenReason(unseen)}それでも使えなければ、本文を確かめて消すか、指示書をファイルにして \`spec: <指示書のパス>\` で指定し（本文からは消してください）、\`${L.ready}\` を付け直してください。`);
+        await cannotStart(t(`着手できません。${unseenReason(unseen)}それでも使えなければ、本文を確かめて消すか、指示書をファイルにして \`spec: <指示書のパス>\` で指定し（本文からは消してください）、\`${L.ready}\` を付け直してください。`, `Cannot start. ${unseenReason(unseen)} If it still cannot be used, check the body and delete it, or put the spec in a file and point to it with \`spec: <spec path>\` (remove it from the body), then add \`${L.ready}\` again.`));
         continue;
       }
       const specLine = parseSpecLine(issue.body);
       const stack = issue.labels.find((l) => l.startsWith("stack:"))?.slice(6) ?? this.cfg.defaultStack;
       if (!stack) {
-        await cannotStart("着手できません。`stack:<名前>` ラベル（または既定スタックの設定）が必要です。");
+        await cannotStart(t("着手できません。`stack:<名前>` ラベル（または既定スタックの設定）が必要です。", "Cannot start. A `stack:<name>` label (or a default stack in the config) is required."));
         continue;
       }
       if (specLine === "invalid") {
-        await cannotStart("着手できません。本文の `spec:` の行からパスを読めません。`spec: <指示書のパス>` と、1 行に空白の無いパスだけを書いてください。本文を指示書にするなら、行を消してください（yaml などの例は、コードブロックに入れてください）。");
+        await cannotStart(t("着手できません。本文の `spec:` の行からパスを読めません。`spec: <指示書のパス>` と、1 行に空白の無いパスだけを書いてください。本文を指示書にするなら、行を消してください（yaml などの例は、コードブロックに入れてください）。", "Cannot start. Cannot read a path from the `spec:` line in the body. Write only `spec: <spec path>` with a single path without spaces on the line. To use the body as the spec, remove the line (put examples such as yaml in a code block)."));
         continue;
       }
       // spec: の行が無ければ、本文を指示書にする（docs/issue-spec.md）
       const issueSpec = specLine ? undefined : issueSpecText(issue.body);
       if (issueSpec === "") {
-        await cannotStart("着手できません。本文が空です。本文に指示を書くか、`spec: <指示書のパス>` の行を書いてください。");
+        await cannotStart(t("着手できません。本文が空です。本文に指示を書くか、`spec: <指示書のパス>` の行を書いてください。", "Cannot start. The body is empty. Write instructions in the body, or write a `spec: <spec path>` line."));
         continue;
       }
       const specPath = specLine ? specLine.path : issueSpecPath(issue.number);
       if (!isSafeSpecPath(specPath)) {
-        await cannotStart(`着手できません。\`spec:\` にはリポジトリ内の相対パスを指定してください（絶対パス、\`..\` でリポジトリの外を指すもの、\`.git\` 配下は使えません）。`);
+        await cannotStart(t(`着手できません。\`spec:\` にはリポジトリ内の相対パスを指定してください（絶対パス、\`..\` でリポジトリの外を指すもの、\`.git\` 配下は使えません）。`, `Cannot start. Specify a relative path inside the repository for \`spec:\` (absolute paths, paths that leave the repository with \`..\`, and paths under \`.git\` cannot be used).`));
         continue;
       }
       // 依存を取得できなければ、閉じたとは言えないので待つ。例外を tick まで出すと、後ろの issue と片付けまで止まる
@@ -648,7 +649,7 @@ export class Orchestrator {
         const checked = await this.checkBody(issue);
         if (checked === "retry") continue;
         if (checked === "edited") {
-          await cannotStart(`着手できません。\`${L.ready}\` を付けた後に本文が編集されたか、付けた時刻を確かめられません。本文を確かめてから、\`${L.ready}\` を付け直してください。`);
+          await cannotStart(t(`着手できません。\`${L.ready}\` を付けた後に本文が編集されたか、付けた時刻を確かめられません。本文を確かめてから、\`${L.ready}\` を付け直してください。`, `Cannot start. The body was edited after \`${L.ready}\` was added, or the time it was added cannot be confirmed. Check the body, then add \`${L.ready}\` again.`));
           continue;
         }
       }
@@ -690,7 +691,7 @@ export class Orchestrator {
         } catch (e) {
           const error = (e as Error).message;
           if (e instanceof CannotStartError) {
-            await cannotStart(`着手できません。${error}`);
+            await cannotStart(t(`着手できません。${error}`, `Cannot start. ${error}`));
             continue;
           }
           const failures = (this.prepareRetries.get(runId)?.failures ?? 0) + 1;
@@ -701,7 +702,7 @@ export class Orchestrator {
             this.log("error", "failed to prepare workspace; will try again", { runId, failures, wait, error });
             continue;
           }
-          await cannotStart(`ワークスペースの準備に失敗しました${failures > 1 ? `（${failures} 回試しました）` : ""}: ${error}`);
+          await cannotStart(t(`ワークスペースの準備に失敗しました${failures > 1 ? `（${failures} 回試しました）` : ""}: ${error}`, `Failed to prepare the workspace${failures > 1 ? ` (tried ${failures} times)` : ""}: ${error}`));
           continue;
         }
         this.prepareRetries.delete(runId);
@@ -741,15 +742,15 @@ export class Orchestrator {
     const path = issueSpecPath(issueNumber);
     const parts = path.split("/");
     const link = parts.map((_, i) => parts.slice(0, i + 1).join("/")).find((p) => lstatSync(join(wd, p), { throwIfNoEntry: false })?.isSymbolicLink());
-    if (link) throw new CannotStartError(`本文を書く場所（\`${path}\`）の \`${link}\` がシンボリックリンクです。`);
+    if (link) throw new CannotStartError(t(`本文を書く場所（\`${path}\`）の \`${link}\` がシンボリックリンクです。`, `\`${link}\` in the place where the body is written (\`${path}\`) is a symbolic link.`));
     const file = await git.readFile(wd, path);
     const text = mergeIssueSpec({ file, previous, next, issueNumber });
     if (text === null) {
       throw new CannotStartError(
-        `ブランチ \`${branch}\` の \`${path}\` には、issue の本文から作ったものではない変更があります。上書きすると失われるので、どちらを使うかを決めてください。\n` +
-          `- ファイルを使う: 本文に \`spec: ${path}\` の行を書く\n` +
-          `- 本文を使う: 要る内容を本文に写し、ブランチ \`${branch}\` からファイルを消す\n` +
-          `その後、\`${this.cfg.labels.ready}\` を付け直してください。`,
+        t(`ブランチ \`${branch}\` の \`${path}\` には、issue の本文から作ったものではない変更があります。上書きすると失われるので、どちらを使うかを決めてください。\n`, `\`${path}\` on branch \`${branch}\` has changes that were not made from the issue body. Overwriting would lose them, so decide which one to use.\n`) +
+          t(`- ファイルを使う: 本文に \`spec: ${path}\` の行を書く\n`, `- Use the file: write a \`spec: ${path}\` line in the body\n`) +
+          t(`- 本文を使う: 要る内容を本文に写し、ブランチ \`${branch}\` からファイルを消す\n`, `- Use the body: copy what you need into the body, and delete the file from branch \`${branch}\`\n`) +
+          t(`その後、\`${this.cfg.labels.ready}\` を付け直してください。`, `Then add \`${this.cfg.labels.ready}\` again.`),
       );
     }
     if (text === file) return;
@@ -919,12 +920,12 @@ export class Orchestrator {
       return;
     }
     const L = this.cfg.labels;
-    const why = signal === "needsHuman" ? `\`${L.needsHuman}\` が付けられた` : `\`${L.running}\` が外された`;
+    const why = signal === "needsHuman" ? t(`\`${L.needsHuman}\` が付けられた`, `\`${L.needsHuman}\` was added`) : t(`\`${L.running}\` が外された`, `\`${L.running}\` was removed`);
     const unpushed = await this.pushWork(state, seen.error);
     await this.recordStop(issue, runId, {
       kind: "needs_human",
       resumable: true,
-      message: `${why}ため、実行を止めました。\`resume\` で回答すると続けられます。${unpushed}`,
+      message: t(`${why}ため、実行を止めました。\`resume\` で回答すると続けられます。${unpushed}`, `Stopped the run because ${why}. Reply with \`resume\` to continue.${unpushed}`),
       ...seen,
     });
   }
@@ -938,15 +939,15 @@ export class Orchestrator {
   private async pushWork({ runId, branch }: RunStateFile, cause?: Error | { code: string } | null): Promise<string> {
     let why: string;
     if (cause instanceof GitTimeoutError) {
-      why = "直前の git が時間切れになったので、作業ブランチを push していません。";
+      why = t("直前の git が時間切れになったので、作業ブランチを push していません。", "The work branch was not pushed, because the preceding git command timed out.");
     } else if (cause && "code" in cause && cause.code === TOKEN_IN_COMMIT) {
-      why = "認証情報が見つかったので、作業ブランチを push していません。";
+      why = t("認証情報が見つかったので、作業ブランチを push していません。", "The work branch was not pushed, because credentials were found.");
     } else {
       try {
         await this.d.git.push(workDir(this.cfg.runsRoot, runId), branch, STOP_PUSH_TIMEOUT_MS);
         return "";
       } catch (e) {
-        why = `作業ブランチを push できませんでした: ${(e as Error).message}`;
+        why = t(`作業ブランチを push できませんでした: ${(e as Error).message}`, `Could not push the work branch: ${(e as Error).message}`);
       }
     }
     return this.unpushedNote(runId, why);
@@ -954,7 +955,7 @@ export class Orchestrator {
 
   /** push していないときに、停止の文に足す案内 */
   private unpushedNote(runId: string, why: string): string {
-    return `\n${why}\n\`${runId}/work\` に、push していないコミットが残っていることがあります。\`${this.cfg.labels.ready}\` を付け直すとリモートの作業ブランチの内容から始めるので、そのコミットは作業ブランチから外れ、書きかけの変更は捨てます。`;
+    return t(`\n${why}\n\`${runId}/work\` に、push していないコミットが残っていることがあります。\`${this.cfg.labels.ready}\` を付け直すとリモートの作業ブランチの内容から始めるので、そのコミットは作業ブランチから外れ、書きかけの変更は捨てます。`, `\n${why}\nCommits that were not pushed may remain in \`${runId}/work\`. Adding \`${this.cfg.labels.ready}\` again starts from the contents of the remote work branch, so those commits are left out of the work branch and unfinished changes are discarded.`);
   }
 
   private async handleExit(issue: Issue, exit: RunExit, stop?: StopSignal): Promise<void> {
@@ -967,12 +968,12 @@ export class Orchestrator {
       : status && status.state !== "running"
         ? status.state
         : stateFromExitCode(code);
-    const result = `実行は終了しています（結果: ${kind}${status?.pr ? `、PR: ${status.pr.url}` : ""}）。`;
+    const result = t(`実行は終了しています（結果: ${kind}${status?.pr ? `、PR: ${status.pr.url}` : ""}）。`, `The run has finished (result: ${kind}${status?.pr ? `, PR: ${status.pr.url}` : ""}). `);
     const loaded = await this.loadStateOrStop(issue, runId, result);
     if (!loaded) return;
     const { state } = loaded;
     if (!state) {
-      await this.recordStop(issue, runId, { kind: "needs_human", resumable: false, message: `実行中に \`state.json\` が無くなりました。${result}` });
+      await this.recordStop(issue, runId, { kind: "needs_human", resumable: false, message: t(`実行中に \`state.json\` が無くなりました。${result}`, `\`state.json\` disappeared during the run. ${result}`) });
       return;
     }
     // 止めた sandbox が status.json を書いていても、実行の結果ではない
@@ -988,7 +989,7 @@ export class Orchestrator {
         this.log("error", "status is unreadable", { runId, error: unreadable.message });
         await this.stopByHuman(issue, state, stop);
       } else {
-        await this.stopUnreadableStatus(issue, runId, unreadable, exit.stalled ? "無応答のため実行を打ち切りました。" : "");
+        await this.stopUnreadableStatus(issue, runId, unreadable, exit.stalled ? t("無応答のため実行を打ち切りました。", "The run was terminated because it stopped responding. ") : "");
       }
       return;
     }
@@ -1006,8 +1007,8 @@ export class Orchestrator {
           state,
           this.cfg.labels.review,
           status?.pr
-            ? `実装が完了し、PRを作成しました。レビューをお願いします: ${status.pr.url}`
-            : `実装が完了しました（PR URLが取得できていません。ブランチ \`${state.branch}\` を確認してください）。`,
+            ? t(`実装が完了し、PRを作成しました。レビューをお願いします: ${status.pr.url}`, `The implementation is complete and a PR was created. Please review it: ${status.pr.url}`)
+            : t(`実装が完了しました（PR URLが取得できていません。ブランチ \`${state.branch}\` を確認してください）。`, `The implementation is complete (could not get the PR URL; check branch \`${state.branch}\`).`),
           status?.pr ?? null,
         );
         this.log("info", "run succeeded", { runId, pr: status?.pr?.url ?? null });
@@ -1021,9 +1022,9 @@ export class Orchestrator {
           kind: "loop_exceeded",
           resumable: true,
           message: [
-            `レビューループの上限（${this.cfg.maxLoops}回）に達しました。人の判断が必要です。`,
-            rv ? `- 最後のレビュー: ${rv.verdict} / 未解消の指摘 ${rv.openFindings}件\n- 要約: ${rv.summary}` : "",
-            `- ブランチ: \`${state.branch}\``,
+            t(`レビューループの上限（${this.cfg.maxLoops}回）に達しました。人の判断が必要です。`, `Reached the review loop limit (${this.cfg.maxLoops}). A human decision is needed.`),
+            rv ? t(`- 最後のレビュー: ${rv.verdict} / 未解消の指摘 ${rv.openFindings}件\n- 要約: ${rv.summary}`, `- Last review: ${rv.verdict} / unresolved findings: ${rv.openFindings}\n- Summary: ${rv.summary}`) : "",
+            t(`- ブランチ: \`${state.branch}\``, `- Branch: \`${state.branch}\``),
             status?.pr ? `- PR: ${status.pr.url}` : "",
           ]
             .filter(Boolean)
@@ -1038,19 +1039,19 @@ export class Orchestrator {
       }
       case "cancelled": {
         const unpushed = await this.pushWork(state, seen.error);
-        await this.recordStop(issue, runId, { kind: "needs_human", resumable: true, message: `実行が中断されました。${unpushed}`, ...seen });
+        await this.recordStop(issue, runId, { kind: "needs_human", resumable: true, message: t(`実行が中断されました。${unpushed}`, `The run was interrupted.${unpushed}`), ...seen });
         break;
       }
       default: {
         // failed
         const retryable = exit.stalled || isRetryable(code, status);
         if (retryable && this.scheduleRetry(state, "run failed")) break;
-        const why = exit.stalled ? "無応答のため停止しました" : (status?.error?.message ?? `終了コード ${code}`);
+        const why = exit.stalled ? t("無応答のため停止しました", "Stopped because it stopped responding") : (status?.error?.message ?? t(`終了コード ${code}`, `exit code ${code}`));
         const unpushed = await this.pushWork(state, seen.error);
         await this.recordStop(issue, runId, {
           kind: "failed",
           resumable: true,
-          message: `実行に失敗しました（再試行 ${state.retries}回後）: ${why}\nログ: \`${join(outDir(this.cfg.runsRoot, runId), "cli.log")}\`${unpushed}`,
+          message: t(`実行に失敗しました（再試行 ${state.retries}回後）: ${why}\nログ: \`${join(outDir(this.cfg.runsRoot, runId), "cli.log")}\`${unpushed}`, `The run failed (after ${state.retries} retries): ${why}\nLog: \`${join(outDir(this.cfg.runsRoot, runId), "cli.log")}\`${unpushed}`),
           ...seen,
         });
       }
@@ -1069,15 +1070,15 @@ export class Orchestrator {
   /** status.json を読めない run を止める。質問や PR は status.json に残るので、push も再試行もせずに人に渡す */
   private async stopUnreadableStatus(issue: Pick<Issue, "id">, runId: string, error: StatusUnreadableError, note = ""): Promise<void> {
     this.log("error", "status is unreadable", { runId, error: error.message });
-    const unpushed = this.unpushedNote(runId, "実行の結果を確かめられないので、作業ブランチを push していません。");
+    const unpushed = this.unpushedNote(runId, t("実行の結果を確かめられないので、作業ブランチを push していません。", "The work branch was not pushed, because the result of the run cannot be determined."));
     await this.recordStop(issue, runId, {
       kind: "needs_human",
       resumable: true,
       message: [
-        `${note}\`status.json\` を読めないため、処理を止めました。質問や PR があれば、このファイルで確かめてください（\`resume\` すると \`status.prev.json\` に移ります）。`,
-        `- ファイル: \`${error.path}\``,
-        `- 理由: ${error.reason}`,
-        `${CHECK_SNPA_VERSIONS}版をそろえてから、\`resume\` で回答すると続けられます。${unpushed}`,
+        t(`${note}\`status.json\` を読めないため、処理を止めました。質問や PR があれば、このファイルで確かめてください（\`resume\` すると \`status.prev.json\` に移ります）。`, `${note}Stopped because \`status.json\` cannot be read. If there are questions or a PR, check this file (\`resume\` moves it to \`status.prev.json\`).`),
+        t(`- ファイル: \`${error.path}\``, `- File: \`${error.path}\``),
+        t(`- 理由: ${error.reason}`, `- Reason: ${error.reason}`),
+        t(`${CHECK_SNPA_VERSIONS}版をそろえてから、\`resume\` で回答すると続けられます。${unpushed}`, `${CHECK_SNPA_VERSIONS} After matching the versions, reply with \`resume\` to continue.${unpushed}`),
       ].join("\n"),
     });
   }
@@ -1216,7 +1217,7 @@ export class Orchestrator {
       this.retryQueue.delete(runId);
       return;
     }
-    await this.recordStop(issue, runId, { kind: "needs_human", resumable: false, message: "再開を待つ間に `state.json` が無くなりました。" });
+    await this.recordStop(issue, runId, { kind: "needs_human", resumable: false, message: t("再開を待つ間に `state.json` が無くなりました。", "`state.json` disappeared while waiting to resume.") });
   }
 
   /** 起動の失敗も 1 回の再試行として数える。上限に達していれば停止にする。 */
@@ -1228,7 +1229,7 @@ export class Orchestrator {
     await this.recordStop(issue, runId, {
       kind: "needs_human",
       resumable: true,
-      message: `sandbox を起動できませんでした（再試行 ${state.retries}回後）: ${e.message}${unpushed}`,
+      message: t(`sandbox を起動できませんでした（再試行 ${state.retries}回後）: ${e.message}${unpushed}`, `Could not start the sandbox (after ${state.retries} retries): ${e.message}${unpushed}`),
     });
   }
 
@@ -1290,7 +1291,7 @@ export class Orchestrator {
 
     await this.applyLabel(runId);
     if (created) {
-      const body = `処理が止まり、人の対応を待っています（種類: \`${s.kind}\`）。\n内容: \`${runId}/stops/${stop!.stopId}.json\`（オーケストレーターの \`runsRoot\` からの相対パス）`;
+      const body = t(`処理が止まり、人の対応を待っています（種類: \`${s.kind}\`）。\n内容: \`${runId}/stops/${stop!.stopId}.json\`（オーケストレーターの \`runsRoot\` からの相対パス）`, `Processing stopped and is waiting for a human (kind: \`${s.kind}\`).\nDetails: \`${runId}/stops/${stop!.stopId}.json\` (relative to the orchestrator's \`runsRoot\`)`);
       // 権限が無ければコメントもできないので、起動し直した後に投稿する
       if (this.denied) {
         this.updateState(runId, (state) => {
@@ -1340,7 +1341,7 @@ export class Orchestrator {
       await this.recordStop(issue, runId, {
         kind: "needs_human",
         resumable: true,
-        message: "sandbox が blocked を返しましたが、ブロッカーの内容がありません。",
+        message: t("sandbox が blocked を返しましたが、ブロッカーの内容がありません。", "The sandbox returned blocked, but there are no questions."),
         ...seen,
       });
       return;
@@ -1352,8 +1353,8 @@ export class Orchestrator {
       kind: "blocked",
       resumable: true,
       message: limited
-        ? `不明点があり、進められません。回答案の作成が上限（${this.cfg.maxProposalRounds}回）に達したため、回答案はありません。`
-        : "不明点があり、進められません。",
+        ? t(`不明点があり、進められません。回答案の作成が上限（${this.cfg.maxProposalRounds}回）に達したため、回答案はありません。`, `There are unclear points, so work cannot continue. The limit for drafting answers (${this.cfg.maxProposalRounds}) was reached, so there is no draft answer.`)
+        : t("不明点があり、進められません。", "There are unclear points, so work cannot continue."),
       blockers,
       ...seen,
       patch: { round },
@@ -1462,7 +1463,7 @@ export class Orchestrator {
       await this.recordStop(issue, runId, {
         kind: "needs_human",
         resumable: state !== null,
-        message: `停止の記録 ${last.stopId} を読めないため、停止を作り直しました。元のファイルは残しています。\n理由: ${last.stop.error}`,
+        message: t(`停止の記録 ${last.stopId} を読めないため、停止を作り直しました。元のファイルは残しています。\n理由: ${last.stop.error}`, `The stop record ${last.stopId} cannot be read, so the stop was recreated. The original file is kept.\nReason: ${last.stop.error}`),
       });
       return; // 届いている回答は、次の tick で解決済みの停止への回答として却下する
     }
@@ -1481,7 +1482,7 @@ export class Orchestrator {
     } else if (unreadable) {
       await this.stopUnreadable(issue, runId, unreadable);
     } else if (!state) {
-      await this.recordStop(issue, runId, { kind: "needs_human", resumable: false, message: "`state.json` が無いため、再開できません。" });
+      await this.recordStop(issue, runId, { kind: "needs_human", resumable: false, message: t("`state.json` が無いため、再開できません。", "Cannot resume because there is no `state.json`.") });
     } else {
       await this.applyResume(apply, state, displaced);
     }
@@ -1641,9 +1642,9 @@ export class Orchestrator {
       this.log("error", "failed to clean up workspace of rejected reply", { runId, replyId: accepted.replyId, error: (e as Error).message });
     }
     return [
-      `回答を反映できませんでした（${failures}回失敗）。原因を直してから、回答を書き直してください。`,
-      diverged ? `リモートのブランチ \`${branch}\` と \`${wd}\` のコミットが分岐しているため、取り込めません。どちらかに揃えてください。` : "",
-      `最後のエラー: ${error}`,
+      t(`回答を反映できませんでした（${failures}回失敗）。原因を直してから、回答を書き直してください。`, `Could not reflect the reply (failed ${failures} times). Fix the cause, then write the reply again.`),
+      diverged ? t(`リモートのブランチ \`${branch}\` と \`${wd}\` のコミットが分岐しているため、取り込めません。どちらかに揃えてください。`, `The remote branch \`${branch}\` and the commits in \`${wd}\` have diverged, so they cannot be merged. Make them match.`) : "",
+      t(`最後のエラー: ${error}`, `Last error: ${error}`),
     ]
       .filter(Boolean)
       .join("\n");
@@ -1671,7 +1672,7 @@ export class Orchestrator {
     if (done) return done;
 
     const specFile = resolveSpecFile(wd, state.specPath);
-    if (!specFile) throw new UnusableReplyError(`${SPEC_OUTSIDE}作業ブランチを直してから、回答を書き直してください`);
+    if (!specFile) throw new UnusableReplyError(t(`${SPEC_OUTSIDE}作業ブランチを直してから、回答を書き直してください`, `${SPEC_OUTSIDE}Fix the work branch, then write the reply again`));
     const answers = new Map(reply.answers.map((a) => [a.blockerId, a.answer.trim()]));
     const items = stop.blockers.map((blocker) => ({ blocker, answer: answers.get(blocker.id)! }));
     mkdirSync(dirname(specFile), { recursive: true });
@@ -1760,10 +1761,10 @@ export class Orchestrator {
     this.stopping = true; // ラベルを付けられないまま sandbox を起動しない
     const { owner, name } = this.cfg.repo;
     // 枠を渡されるのは `--all` のときだけ。止まるのは、このプロジェクトだけ
-    const [action, command] = this.d.slots ? ["このプロジェクトを止めます", "snpa start --all"] : ["終了します", "snpa start"];
-    this.log(
+    const [action, command] = this.d.slots ? [t("このプロジェクトを止めます", "stopping this project"), "snpa start --all"] : [t("終了します", "exiting"), "snpa start"];
+    logSentence(this.log,
       "error",
-      `状態ラベルを変える権限がないため、${action}。トークンに Issues: Read and write の権限があるか、トークンの対象にリポジトリ ${owner}/${name} が入っているかを確かめ、直した後に ${command} を起動し直してください。`,
+      t(`状態ラベルを変える権限がないため、${action}。トークンに Issues: Read and write の権限があるか、トークンの対象にリポジトリ ${owner}/${name} が入っているかを確かめ、直した後に ${command} を起動し直してください。`, `No permission to change the state labels, so ${action}. Check that the token has Issues: Read and write permission and that the repository ${owner}/${name} is included in the token's targets, then restart ${command} after fixing it.`),
       { issueId, error: e.message },
     );
     this.d.onPermissionDenied?.();
@@ -1795,12 +1796,12 @@ export class Orchestrator {
         // 実行中と回答待ちは、残っている ready で仕切り直さない（dispatchReady の対象外）
         if (issue.labels.includes(L.ready) && p.label !== L.running && p.label !== L.blocked) {
           const at = await this.d.tracker.labeledAt(p.issueId, L.ready);
-          if (!at) throw new Error(`${L.ready} が付いた時刻を取得できません`);
+          if (!at) throw new Error(t(`${L.ready} が付いた時刻を取得できません`, `Cannot get the time ${L.ready} was added`));
           // ラベルを決めた後に付いた ready は、人の仕切り直し。それ以前のものは実行中などに付いたものなので、一緒に外す
           if (Date.parse(at) > Date.parse(p.since)) {
             await this.moveTo(p.issueId, L.ready); // 他の状態ラベルだけを外し、dispatchReady に任せる
             this.completions.cancelReady(runId);
-            this.hooks.cancel(runId, undefined, `${L.ready} が付け直されたので`);
+            this.hooks.cancel(runId, undefined, t(`${L.ready} が付け直されたので`, `because ${L.ready} was added again`));
             this.clearPendingLabel(runId);
             continue;
           }
@@ -1878,10 +1879,10 @@ export class Orchestrator {
       kind: "needs_human",
       resumable: false,
       message: [
-        `run の状態ファイルを読めないため、処理を止めました。${note}`,
-        `- ファイル: \`${error.path}\``,
-        `- 理由: ${error.reason}`,
-        `ファイルを修復して \`${this.cfg.labels.ready}\` を付け直すと続きから再開します。修復できなければ別の場所に移すと新規として始まります（承認済みの回答は引き継がれません）。`,
+        t(`run の状態ファイルを読めないため、処理を止めました。${note}`, `Stopped because the state file of the run cannot be read. ${note}`),
+        t(`- ファイル: \`${error.path}\``, `- File: \`${error.path}\``),
+        t(`- 理由: ${error.reason}`, `- Reason: ${error.reason}`),
+        t(`ファイルを修復して \`${this.cfg.labels.ready}\` を付け直すと続きから再開します。修復できなければ別の場所に移すと新規として始まります（承認済みの回答は引き継がれません）。`, `Repair the file and add \`${this.cfg.labels.ready}\` again to resume where it left off. If it cannot be repaired, move it elsewhere to start as new (approved answers are not carried over).`),
       ].join("\n"),
     });
   }

@@ -2,6 +2,7 @@
  * プロジェクトごとの認証情報（設定の auth。docs/orchestrator.md「認証情報」）。
  * 子プロセスと GitHub の要求には、ここで作る環境変数を使う。process.env は書き換えない。
  */
+import { t } from "@snpa/common";
 import type { Config } from "./config.js";
 
 type Auth = Config["auth"];
@@ -69,7 +70,7 @@ export const authEntries = (auth: Auth): AuthEntry[] =>
 export const missingAuth = (auth: Auth, base: NodeJS.ProcessEnv): AuthEntry[] => authEntries(auth).filter((e) => !base[e.variable]);
 
 export const missingAuthMessage = ({ field, variable }: AuthEntry): string =>
-  `auth.${field} に指定した環境変数 ${variable} が、未設定か空です。起動する環境に設定してください（共通の認証情報は使いません）`;
+  t(`auth.${field} に指定した環境変数 ${variable} が、未設定か空です。起動する環境に設定してください（共通の認証情報は使いません）`, `The environment variable ${variable} specified in auth.${field} is unset or empty. Set it in the environment you start from (the shared credentials are not used)`);
 
 /** GitHub のトークンが入っている環境変数の名前。利用者に見せる文に使う */
 export const githubTokenName = (auth: Auth): string => auth?.githubTokenEnv ?? FIELDS.githubTokenEnv;
@@ -92,8 +93,8 @@ export const droppedAliases = (auth: Auth, authNames: string[], base: NodeJS.Pro
 /** hook は、hooks.review があるときに、そのコマンドに渡す環境変数（hookEnv）。名前だけで除くので、別名が渡ることがある */
 export function droppedAliasMessage(names: string[], hook: NodeJS.ProcessEnv = {}): string {
   const passed = names.filter((n) => hook[n] !== undefined);
-  const note = passed.length ? `。ただし、hooks.review のコマンドには、${passed.join("、")} を渡します。渡したくなければ、起動する環境から外してください` : "";
-  return `環境変数 ${names.join("、")} は、このプロジェクトでは使わない認証情報と同じ値なので、子プロセスに渡しません。git の credential helper からも見えません。clone や push の認証に使っているなら、helper が別の認証情報を読むように設定してください。スタックの registries や composerAuth で使うなら、読み取りだけができる別の認証情報を設定してください${note}`;
+  const note = passed.length ? t(`。ただし、hooks.review のコマンドには、${passed.join("、")} を渡します。渡したくなければ、起動する環境から外してください`, `. However, ${passed.join(", ")} is passed to the hooks.review command. If you do not want that, remove it from the environment you start from`) : "";
+  return t(`環境変数 ${names.join("、")} は、このプロジェクトでは使わない認証情報と同じ値なので、子プロセスに渡しません。git の credential helper からも見えません。clone や push の認証に使っているなら、helper が別の認証情報を読むように設定してください。スタックの registries や composerAuth で使うなら、読み取りだけができる別の認証情報を設定してください${note}`, `The environment variables ${names.join(", ")} have the same value as credentials this project does not use, so they are not passed to child processes. The git credential helper cannot see them either. If you use them to authenticate clone or push, configure the helper to read other credentials. If you use them in the stack's registries or composerAuth, set other credentials that can only read${note}`);
 }
 
 /** env に残った変数のうち、base にあって env では取り除いた認証情報と、同じ値のもの */

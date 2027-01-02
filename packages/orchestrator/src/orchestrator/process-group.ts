@@ -1,6 +1,7 @@
 /*
  * コマンドを別のプロセスグループで動かし、打ち切るときは、そのコマンドが起動したプロセスごと止める。
  */
+import { t } from "@snpa/common";
 import { spawn } from "node:child_process";
 
 /** 打ち切るとき、コマンドが後始末（作りかけの clone の削除など）をするのを待つ時間。過ぎたら SIGKILL */
@@ -92,7 +93,7 @@ export function runGroup(command: string, args: string[], o: GroupOptions): Prom
     o.signal?.addEventListener("abort", onAbort, { once: true });
 
     const collect = (add: (s: string) => number) => (s: string) => {
-      if (add(s) > (o.maxOutput ?? Infinity)) abort(o.tooLarge?.() ?? new Error("出力が大きすぎます"));
+      if (add(s) > (o.maxOutput ?? Infinity)) abort(o.tooLarge?.() ?? new Error(t("出力が大きすぎます", "The output is too large")));
     };
     child.stdout?.setEncoding("utf8").on("data", collect((s) => (stdout += s).length));
     child.stderr?.setEncoding("utf8").on("data", collect((s) => (stderr += s).length));

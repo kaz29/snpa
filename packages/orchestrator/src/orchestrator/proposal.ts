@@ -1,6 +1,6 @@
-import { plainText, type Blocker } from "@snpa/common";
+import { plainText, t, type Blocker } from "@snpa/common";
 
-/** 「確定事項」節の見出しの書き出し。追記は ja。引き継ぐときは、どちらの言語も認識する */
+/** 「確定事項」節の見出しの書き出し。追記は、そのときの言語。引き継ぐときは、どちらの言語も認識する */
 export const addendumHeads = (issueNumber: number) => ({
   // i18n-ignore: 残した指示書を、どちらの言語でも探すための値
   ja: `\n\n## 確定事項（Issue #${issueNumber} / 承認: `,
@@ -13,7 +13,8 @@ export function renderSpecAddendum(input: {
   approvedBy: string;
   items: { blocker: Blocker; answer: string }[];
 }): string {
-  const head = `${addendumHeads(input.issueNumber).ja}${input.approvedBy}）\n`;
+  const heads = addendumHeads(input.issueNumber);
+  const head = `${t(heads.ja, heads.en)}${input.approvedBy}${t("）", ")")}\n`;
   const body = input.items
     .map(({ blocker, answer }) => `\n### ${blocker.id}: ${plainText(blocker.question).split("\n")[0]}\n\n${answer}\n`)
     .join("");

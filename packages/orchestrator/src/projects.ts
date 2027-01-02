@@ -6,7 +6,7 @@ import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { z } from "zod";
-import { canonical, shellQuote } from "@snpa/common";
+import { canonical, shellQuote, t } from "@snpa/common";
 import { printable } from "./default-config.js";
 import { missingAuth, missingAuthMessage } from "./orchestrator/auth.js";
 import { Config } from "./orchestrator/config.js";
@@ -38,7 +38,7 @@ export function isProjectsDir(dir: string): boolean {
 
 /** 置き場を渡されたときの、直し方 */
 export const projectsDirMessage = (command: "watch" | "reply", dir: string): string =>
-  `runsRoot ではなく、プロジェクトの置き場です: ${dir}\n全プロジェクトをまとめて扱うには、snpa ${command} --all --projects-dir ${shellQuote(dir)} を使ってください`;
+  t(`runsRoot ではなく、プロジェクトの置き場です: ${dir}\n全プロジェクトをまとめて扱うには、snpa ${command} --all --projects-dir ${shellQuote(dir)} を使ってください`, `This is not a runsRoot but a projects directory: ${dir}\nTo handle all projects together, use snpa ${command} --all --projects-dir ${shellQuote(dir)}`);
 
 export interface Project {
   /** 置き場のディレクトリ名 */
@@ -72,20 +72,20 @@ function loadProject(dir: string, { transform = (raw) => raw, requireProposer, a
   try {
     raw = readYaml(path);
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return { errors: [`config.yaml がありません: ${path}`] };
-    return { errors: [`設定を読めません: ${path}: ${(e as Error).message.trim()}`] };
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return { errors: [t(`config.yaml がありません: ${path}`, `There is no config.yaml: ${path}`)] };
+    return { errors: [t(`設定を読めません: ${path}: ${(e as Error).message.trim()}`, `Cannot read the config: ${path}: ${(e as Error).message.trim()}`)] };
   }
   let relativeRuns: string | undefined;
   if (isMap(raw)) {
     if (raw.runsRoot === undefined) raw = { ...raw, runsRoot: join(dir, "runs") };
     else if (typeof raw.runsRoot === "string" && !isAbsolute(raw.runsRoot)) {
-      relativeRuns = `runsRoot が相対パスです: ${raw.runsRoot}\n起動した場所によって変わるので、絶対パスで書くか、行を消してください（<プロジェクト>/runs になります）: ${path}`;
+      relativeRuns = t(`runsRoot が相対パスです: ${raw.runsRoot}\n起動した場所によって変わるので、絶対パスで書くか、行を消してください（<プロジェクト>/runs になります）: ${path}`, `runsRoot is a relative path: ${raw.runsRoot}\nIt changes depending on where you start, so write an absolute path or delete the line (it becomes <project>/runs): ${path}`);
     }
   }
   const parsed = Config.safeParse(transform(raw));
   const errors = relativeRuns ? [relativeRuns] : [];
-  if (!parsed.success) errors.push(`設定が不正です: ${path}\n${z.prettifyError(parsed.error)}`);
-  else if (requireProposer && !parsed.data.proposer) errors.push(`proposer が未設定です（ブロッカー解消案を作るコマンド）: ${path}`);
+  if (!parsed.success) errors.push(t(`設定が不正です: ${path}\n${z.prettifyError(parsed.error)}`, `Invalid config: ${path}\n${z.prettifyError(parsed.error)}`));
+  else if (requireProposer && !parsed.data.proposer) errors.push(t(`proposer が未設定です（ブロッカー解消案を作るコマンド）: ${path}`, `proposer is not set (the command that drafts answers to questions): ${path}`));
   else if (requireProposer && usesRemovedCopilot(parsed.data.proposer!.command)) errors.push(`${REMOVED_COPILOT}: ${path}`);
   if (parsed.success && authEnv) {
     errors.push(...missingAuth(parsed.data.auth, authEnv).map((e) => `${missingAuthMessage(e)}: ${path}`));
@@ -99,7 +99,7 @@ function groupBy(projects: Project[], key: (p: Project) => string): Project[][] 
   return [...groups.values()];
 }
 
-const namesOf = (projects: Project[]) => projects.map((p) => p.name).join("、");
+const namesOf = (projects: Project[]) => projects.map((p) => p.name).join(t("、", ", "));
 
 /** 同じキーを持つプロジェクトがあれば、名前を並べて誤りにする */
 function duplicates(projects: Project[], key: (p: Project) => string, message: (p: Project) => string): string[] {
@@ -115,8 +115,8 @@ function mixedApiBases(projects: Project[]): string[] {
     return `  ${protocol}//${host}${pathname.replace(/\/+$/, "")}: ${namesOf(g)}`;
   });
   return [
-    `repo.apiBase が違うプロジェクトは、まとめて動かせません（共通の GITHUB_TOKEN を、別のホストにも送ってしまうため）\n${lines.join("\n")}\n` +
-      "apiBase ごとに置き場を分け、それぞれの GITHUB_TOKEN で snpa start --all --projects-dir <dir> を起動してください",
+    t(`repo.apiBase が違うプロジェクトは、まとめて動かせません（共通の GITHUB_TOKEN を、別のホストにも送ってしまうため）\n${lines.join("\n")}\n`, `Projects with different repo.apiBase cannot run together (the shared GITHUB_TOKEN would also be sent to another host)\n${lines.join("\n")}\n`) +
+      t("apiBase ごとに置き場を分け、それぞれの GITHUB_TOKEN で snpa start --all --projects-dir <dir> を起動してください", "Split the projects directory by apiBase, and start snpa start --all --projects-dir <dir> with the GITHUB_TOKEN for each"),
   ];
 }
 
@@ -134,14 +134,14 @@ export function readProjects(projectsDir: string, opts: LoadOptions): { entries:
       .map((e) => ({ name: e.name, link: e.isSymbolicLink() }))
       .sort((a, b) => a.name.localeCompare(b.name));
   } catch (e) {
-    return fail(`プロジェクトの置き場を読めません: ${dir}: ${(e as Error).message}`);
+    return fail(t(`プロジェクトの置き場を読めません: ${dir}: ${(e as Error).message}`, `Cannot read the projects directory: ${dir}: ${(e as Error).message}`));
   }
-  if (!names.length) return fail(`プロジェクトがありません。${join(dir, "<名前>", "config.yaml")} を作ってください`);
+  if (!names.length) return fail(t(`プロジェクトがありません。${join(dir, "<名前>", "config.yaml")} を作ってください`, `There are no projects. Create ${join(dir, "<name>", "config.yaml")}`));
   return {
     entries: names.map(({ name, link }) => ({
       name,
       ...(link
-        ? { errors: [`プロジェクトがシンボリックリンクです。実体のディレクトリを置いてください: ${join(dir, name)}`] }
+        ? { errors: [t(`プロジェクトがシンボリックリンクです。実体のディレクトリを置いてください: ${join(dir, name)}`, `The project is a symbolic link. Put a real directory there: ${join(dir, name)}`)] }
         : loadProject(join(dir, name), opts)),
     })),
   };
@@ -166,8 +166,8 @@ export function loadProjects(projectsDir: string, opts: LoadOptions): { projects
   const repoOf = ({ config: { repo } }: Project) => `${normalizeBase(repo.apiBase)}/${repo.owner}/${repo.name}`.toLowerCase();
   errors.push(
     ...mixedApiBases(projects),
-    ...duplicates(projects, repoOf, (p) => `同じリポジトリ ${p.config.repo.owner}/${p.config.repo.name} です。1 つのリポジトリは 1 つのプロジェクトにしてください`),
-    ...duplicates(withRuns, (p) => canonical(p.config.runsRoot), (p) => `runsRoot が重なっています: ${p.config.runsRoot}\nプロジェクトごとに分けてください`),
+    ...duplicates(projects, repoOf, (p) => t(`同じリポジトリ ${p.config.repo.owner}/${p.config.repo.name} です。1 つのリポジトリは 1 つのプロジェクトにしてください`, `Same repository ${p.config.repo.owner}/${p.config.repo.name}. Use one project per repository`)),
+    ...duplicates(withRuns, (p) => canonical(p.config.runsRoot), (p) => t(`runsRoot が重なっています: ${p.config.runsRoot}\nプロジェクトごとに分けてください`, `runsRoot overlaps: ${p.config.runsRoot}\nUse a separate one for each project`)),
   );
   return { projects, errors: errors.map(printable) };
 }

@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, readdirSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
-import { plainText } from "@snpa/common";
+import { plainText, t } from "@snpa/common";
 
 /*
  * 指定なしで読む設定（リポジトリの直下の .snpa/config.yaml）の場所と、読んでよいかの確認。
@@ -55,7 +55,7 @@ function namesOf(dir: string, path: string): string[] {
           return s?.ino === stat.ino && s.dev === stat.dev;
         });
       }
-      if (name === undefined) throw new Error(`ディスク上の名前を確かめられません: ${join(parent, part)}`);
+      if (name === undefined) throw new Error(t(`ディスク上の名前を確かめられません: ${join(parent, part)}`, `Cannot determine the name on disk: ${join(parent, part)}`));
     }
     actual = actual ? `${actual}/${name}` : name;
   }

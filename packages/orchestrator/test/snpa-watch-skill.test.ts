@@ -148,7 +148,7 @@ describe("snpa-watch のスキル: 渡す全文と確認", () => {
 describe("snpa-watch のスキル: snpa のコマンドで動かす", () => {
   // 配布物を作るときに「node packages/cli/bin/snpa.mjs」を「snpa」に置き換えるので、原本はこの形で書く
   it("見張りは snpa watch で動かし、snpa を入れていないリポジトリの中でも使える", () => {
-    assert.match(skill(), /^node packages\/cli\/bin\/snpa\.mjs watch '<runsRoot>' 2>&1$/m);
+    assert.match(skill(), /^SNPA_LANG=ja node packages\/cli\/bin\/snpa\.mjs watch '<runsRoot>' 2>&1$/m);
     assert.match(skill(), /--since <時刻>/);
     assert.doesNotMatch(skill(), /watch\.mjs/);
     assert.ok(!existsSync(join(ROOT, ".claude/skills/snpa-watch/watch.mjs")), "watch.mjs が残っています");
@@ -228,10 +228,10 @@ describe("snpa-watch のスキル: 回答案が作られないとき（docs/spec
 describe("snpa-watch のスキル: --all（docs/specs/issue-236.md）", () => {
   it("引数で --all と --projects-dir を受け付け、watch --all と reply --all を使う。<runsRoot> の使い方も残す", () => {
     assertLine(skill(), /^argument-hint:/, /<runsRoot>/, /--all/, /--projects-dir/);
-    assert.match(skill(), /^node packages\/cli\/bin\/snpa\.mjs watch --all\b.*2>&1$/m);
-    assert.match(skill(), /^node packages\/cli\/bin\/snpa\.mjs reply --all\b/m);
-    assert.match(skill(), /^node packages\/cli\/bin\/snpa\.mjs watch '<runsRoot>' 2>&1$/m);
-    assert.match(skill(), /^node packages\/cli\/bin\/snpa\.mjs reply '<runsRoot>'$/m);
+    assert.match(skill(), /^SNPA_LANG=ja node packages\/cli\/bin\/snpa\.mjs watch --all\b.*2>&1$/m);
+    assert.match(skill(), /^SNPA_LANG=ja node packages\/cli\/bin\/snpa\.mjs reply --all\b/m);
+    assert.match(skill(), /^SNPA_LANG=ja node packages\/cli\/bin\/snpa\.mjs watch '<runsRoot>' 2>&1$/m);
+    assert.match(skill(), /^SNPA_LANG=ja node packages\/cli\/bin\/snpa\.mjs reply '<runsRoot>'$/m);
   });
 
   it("引数にプロジェクトの置き場を渡されたら、--all --projects-dir として扱う", () => {

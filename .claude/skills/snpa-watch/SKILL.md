@@ -32,13 +32,13 @@ disable-model-invocation: true
 Monitor で、`timeout_ms` を 1800000 にして動かす。
 
 ```bash
-node packages/cli/bin/snpa.mjs watch '<runsRoot>' 2>&1
+SNPA_LANG=ja node packages/cli/bin/snpa.mjs watch '<runsRoot>' 2>&1
 ```
 
 `--all` なら、代わりに次を動かす。`--projects-dir` は、指定されたときだけ付ける。
 
 ```bash
-node packages/cli/bin/snpa.mjs watch --all --projects-dir '<dir>' 2>&1
+SNPA_LANG=ja node packages/cli/bin/snpa.mjs watch --all --projects-dir '<dir>' 2>&1
 ```
 
 `--all` の run は `<プロジェクト>/issue-<N>` で出る。番号はプロジェクトの間で重なるので、報告、質問ダイアログ、確認、通知のすべてで、run を `<プロジェクト>/issue-<N>` と書く（以下の `issue-<N>` も読み替える）。プロジェクトの追加と削除は、見張りを動かし直すと反映する。
@@ -72,13 +72,13 @@ node packages/cli/bin/snpa.mjs watch --all --projects-dir '<dir>' 2>&1
 
 ### 3. 質問を伝える
 ```bash
-node packages/cli/bin/snpa.mjs reply '<runsRoot>'
+SNPA_LANG=ja node packages/cli/bin/snpa.mjs reply '<runsRoot>'
 ```
 
 `--all` なら、代わりに次を動かす。
 
 ```bash
-node packages/cli/bin/snpa.mjs reply --all --projects-dir '<dir>'
+SNPA_LANG=ja node packages/cli/bin/snpa.mjs reply --all --projects-dir '<dir>'
 ```
 
 質問、選択肢、影響、回答案、使える回答（「答えるには」に出るコマンド）は、この表示から取る（制御文字が除いてある）。`runs/` の JSON を直接読まない。
@@ -140,9 +140,9 @@ node packages/cli/bin/snpa.mjs reply --all --projects-dir '<dir>'
 `--all` のときは、`reply --all` の「答えるには」に出た、その run の `runsRoot` と `issue-<N>` を、下の形に入れて渡す。`reply --all` では回答を書けない。
 
 ```bash
-node packages/cli/bin/snpa.mjs reply '<runsRoot>' issue-12 resume --answer 'b1=最大 50 件' --instructions '変更は小さく'
-node packages/cli/bin/snpa.mjs reply '<runsRoot>' issue-12 resume --use-draft
-node packages/cli/bin/snpa.mjs reply '<runsRoot>' issue-12 abort
+SNPA_LANG=ja node packages/cli/bin/snpa.mjs reply '<runsRoot>' issue-12 resume --answer 'b1=最大 50 件' --instructions '変更は小さく'
+SNPA_LANG=ja node packages/cli/bin/snpa.mjs reply '<runsRoot>' issue-12 resume --use-draft
+SNPA_LANG=ja node packages/cli/bin/snpa.mjs reply '<runsRoot>' issue-12 abort
 ```
 
 - 文は必ず単一引用符で囲む。中の `'` は `'\''` にする。二重引用符だと、`$` や `` ` `` がシェルに解釈される

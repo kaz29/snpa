@@ -1,3 +1,4 @@
+import { t } from "@snpa/common";
 import { execFileSync, spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -115,10 +116,10 @@ export class ProcessRunner implements SandboxRunner {
       cwd: outputDir,
       env: this.opts.env,
       timeoutMs: CLEAN_TIMEOUT_MS,
-      timeoutError: () => new Error(`clean が ${CLEAN_TIMEOUT_MS / 1000} 秒以内に終わりませんでした`),
+      timeoutError: () => new Error(t(`clean が ${CLEAN_TIMEOUT_MS / 1000} 秒以内に終わりませんでした`, `clean did not finish within ${CLEAN_TIMEOUT_MS / 1000} seconds`)),
       maxOutput: 1024 * 1024,
     });
-    if (code !== 0) throw new Error(`Command failed: ${[cmd, ...args].join(" ")}（${signal ?? `終了コード ${code}`}）\n${stderr}`);
+    if (code !== 0) throw new Error(t(`Command failed: ${[cmd, ...args].join(" ")}（${signal ?? `終了コード ${code}`}）\n${stderr}`, `Command failed: ${[cmd, ...args].join(" ")} (${signal ?? `exit code ${code}`})\n${stderr}`));
   }
 
   start(req: RunRequest): RunHandle {
@@ -141,7 +142,7 @@ export class ProcessRunner implements SandboxRunner {
     try {
       if (child.pid) writeFileSync(pidPathOf(req.outputDir), String(child.pid)); // 強制終了された後の再起動で使う
     } catch (e) {
-      startError = new Error(`sandbox.pid を書けませんでした。書き込めるようにしてください: ${(e as Error).message}`);
+      startError = new Error(t(`sandbox.pid を書けませんでした。書き込めるようにしてください: ${(e as Error).message}`, `Could not write sandbox.pid. Make it writable: ${(e as Error).message}`));
     }
 
     const startedAt = Date.now();

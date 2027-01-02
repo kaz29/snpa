@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { IsoDateTime } from "@snpa/common";
+import { IsoDateTime, t } from "@snpa/common";
 import type { Config } from "./config.js";
-import { TrackerPermissionError, type Logger, type Tracker } from "./ports.js";
+import { logSentence, TrackerPermissionError, type Logger, type Tracker } from "./ports.js";
 import { relabeledSince } from "./relabel.js";
 import type { RunStateFile } from "./state.js";
 
@@ -113,7 +113,7 @@ export class Completions {
     if (p?.ready === undefined || this.d.denied() || this.d.labelPending(runId)) return;
     try {
       if (await this.relabeled(p)) {
-        this.d.log("info", `${this.d.config.labels.ready} が付け直されたので、PR #${p.ready} の Draft の解除を取りやめました。次に完了したときに外します`, { runId, pr: p.ready });
+        logSentence(this.d.log, "info", t(`${this.d.config.labels.ready} が付け直されたので、PR #${p.ready} の Draft の解除を取りやめました。次に完了したときに外します`, `Cancelled taking PR #${p.ready} out of draft because ${this.d.config.labels.ready} was added again. It is taken out of draft at the next completion`), { runId, pr: p.ready });
         this.cancelReady(runId);
         this.d.onRelabeled(runId);
         return;
@@ -131,9 +131,9 @@ export class Completions {
         return;
       }
       const { owner, name } = this.d.config.repo;
-      this.d.log(
+      logSentence(this.d.log,
         "error",
-        `権限がないため、PR ${owner}/${name}#${p.ready} の Draft を外せません。手で「Ready for review」を押してください。自動で外すには、トークンの Pull requests と Contents の両方に Read and write の権限が必要です。`,
+        t(`権限がないため、PR ${owner}/${name}#${p.ready} の Draft を外せません。手で「Ready for review」を押してください。自動で外すには、トークンの Pull requests と Contents の両方に Read and write の権限が必要です。`, `No permission to take PR ${owner}/${name}#${p.ready} out of draft. Press "Ready for review" by hand. To do this automatically, the token needs Read and write permission for both Pull requests and Contents.`),
         { runId, error },
       );
     }

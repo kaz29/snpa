@@ -1,3 +1,4 @@
+import { t } from "@snpa/common";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -51,7 +52,7 @@ async function proposeWithClaude(input: ProposerInput, o: ProposeOptions): Promi
   }
 }
 
-const schemaError = () => new InvalidOutputError(`claude がスキーマに合う出力を作れませんでした (${SCHEMA_ERROR})`);
+const schemaError = () => new InvalidOutputError(t(`claude がスキーマに合う出力を作れませんでした (${SCHEMA_ERROR})`, `claude could not produce output matching the schema (${SCHEMA_ERROR})`));
 
 function isSchemaError(stdout: string): boolean {
   try {
@@ -64,8 +65,8 @@ function isSchemaError(stdout: string): boolean {
 function structuredOutput(stdout: string): unknown {
   if (isSchemaError(stdout)) throw schemaError();
   const res = ClaudeResult.safeParse(parseJson("claude", stdout));
-  if (!res.success) throw new InvalidOutputError(`claude の出力が想定した形式ではありません: ${res.error.message}`);
-  if (res.data.is_error) throw new Error(`claude がエラーを返しました: ${(res.data.result ?? res.data.subtype ?? "不明").slice(0, 400)}`);
+  if (!res.success) throw new InvalidOutputError(t(`claude の出力が想定した形式ではありません: ${res.error.message}`, `The output of claude is not in the expected format: ${res.error.message}`));
+  if (res.data.is_error) throw new Error(t(`claude がエラーを返しました: ${(res.data.result ?? res.data.subtype ?? "不明").slice(0, 400)}`, `claude returned an error: ${(res.data.result ?? res.data.subtype ?? "unknown").slice(0, 400)}`));
   return res.data.structured_output;
 }
 

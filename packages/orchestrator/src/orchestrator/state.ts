@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFile
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
-import { IsoDateTime, Resolution, SeqId, StopClosed } from "@snpa/common";
+import { IsoDateTime, Resolution, SeqId, StopClosed, t } from "@snpa/common";
 import { Completion } from "./completion.js";
 import { ReviewHook } from "./hooks.js";
 
@@ -73,7 +73,7 @@ export class StateUnreadableError extends Error {
     readonly reason: string,
     cause: unknown,
   ) {
-    super(`${path} を読めません: ${reason}`, { cause });
+    super(t(`${path} を読めません: ${reason}`, `Cannot read ${path}: ${reason}`), { cause });
     this.name = "StateUnreadableError";
   }
 }
@@ -87,18 +87,18 @@ export function loadState(runsRoot: string, runId: string): RunStateFile | null 
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code;
     if (code === "ENOENT") return null;
-    throw new StateUnreadableError(p, `ファイルの読み取りに失敗しました（${code}）`, e);
+    throw new StateUnreadableError(p, t(`ファイルの読み取りに失敗しました（${code}）`, `failed to read the file (${code})`), e);
   }
   let json: unknown;
   try {
     json = JSON.parse(text);
   } catch (e) {
-    throw new StateUnreadableError(p, "JSON として壊れています", e);
+    throw new StateUnreadableError(p, t("JSON として壊れています", "broken as JSON"), e);
   }
   const r = StoredState.safeParse(json);
   if (r.success) return fromStored(r.data);
-  const fields = [...new Set(r.error.issues.map((i) => i.path.join(".") || "全体"))].join(", ");
-  throw new StateUnreadableError(p, `形式が合いません（${fields}）`, r.error);
+  const fields = [...new Set(r.error.issues.map((i) => i.path.join(".") || t("全体", "(whole)")))].join(", ");
+  throw new StateUnreadableError(p, t(`形式が合いません（${fields}）`, `the format does not match (${fields})`), r.error);
 }
 
 /** 原子的に保存（tmp に書いて rename） */

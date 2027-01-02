@@ -560,7 +560,7 @@ GitHub の rate limit に達したら、応答が示す時刻（`retry-after` �
 - **ブロッカーと回答案**（`stopBlocked`）: 停止を記録してから、回答案を作る列に積む（「回答案の作成」）。作れなくても、`spec:` が外を指していても `blocked` のまま残し、人が回答できるようにする。`round + 1 > maxProposalRounds` なら `proposal_round_limit` を記録し、回答案を作らない
 - **検証**（`replies.ts` の `judgeReplies`）: 停止・回答・処理結果から「適用する 1 件」と「却下するものと理由」を返す。古い `resume` があれば、反映コミットがリモートにあるかを `findRemoteReplyCommit` で確かめてから判定する。副作用は無い。`snpa reply`（`src/reply.ts`）も書き込む前に同じ `checkReply` を使う
 - **適用**（`processReplies`）:
-  1. `blocked` の `resume` なら、前回の途中で残ったものを捨て（`discardReplyLeftovers`）、`syncBranch` の後、`Reply-Key: <停止の uid>/<replyId>` のコミットを探す。無ければ仕様に `renderSpecAddendum`（`## 確定事項（Issue #N / 承認: X）`）を追記し、`Approved-by:` / `AI-Proposed: true` / `Reply-Key:` を付けてコミット・push する。それ以外の `resume` は `syncBranch` だけ
+  1. `blocked` の `resume` なら、前回の途中で残ったものを捨て（`discardReplyLeftovers`）、`syncBranch` の後、`Reply-Key: <停止の uid>/<replyId>` のコミットを探す。無ければ仕様に `renderSpecAddendum`（`## 確定事項（Issue #N / 承認: X）`。英語の環境では `## Decisions (Issue #N / Approved by: X)`）を追記し、`Approved-by:` / `AI-Proposed: true` / `Reply-Key:` を付けてコミット・push する。それ以外の `resume` は `syncBranch` だけ
   2. `state.json` を 1 回で更新する（確定点）
   3. `receipts/` と `closed.json` を書き、ラベルを更新して起動する
 - **反映の失敗**: 間隔を空けて `maxRetries` 回までやり直し、上限に達したら後始末をして却下する（`giveUpReply`）

@@ -1,4 +1,4 @@
-import { plainText } from "@snpa/common";
+import { plainText, t } from "@snpa/common";
 import { TrackerPermissionError, type Comment, type Issue, type IssueBody, type Tracker } from "../orchestrator/ports.js";
 
 interface GhIssue {
@@ -78,7 +78,7 @@ export class GitHubTracker implements Tracker {
 
   private async send(method: string, url: string, body?: unknown, accept = "application/vnd.github+json"): Promise<Reply> {
     if (this.now() < this.limit.limitedUntil) {
-      throw new Error(`GitHub の rate limit に達したため、${new Date(this.limit.limitedUntil).toISOString()} まで要求を送りません（${method} ${url}）`);
+      throw new Error(t(`GitHub の rate limit に達したため、${new Date(this.limit.limitedUntil).toISOString()} まで要求を送りません（${method} ${url}）`, `Reached the GitHub rate limit, so no requests are sent until ${new Date(this.limit.limitedUntil).toISOString()} (${method} ${url})`));
     }
     const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
     let res: Reply;
@@ -97,7 +97,7 @@ export class GitHubTracker implements Tracker {
       res = { ok: raw.ok, status: raw.status, headers: raw.headers, text: await raw.text() };
     } catch (e) {
       if (!signal.aborted) throw e;
-      throw new Error(`GitHub への要求が ${REQUEST_TIMEOUT_MS / 1000} 秒で終わりませんでした（${method} ${url}）`, { cause: e });
+      throw new Error(t(`GitHub への要求が ${REQUEST_TIMEOUT_MS / 1000} 秒で終わりませんでした（${method} ${url}）`, `The request to GitHub did not finish within ${REQUEST_TIMEOUT_MS / 1000} seconds (${method} ${url})`), { cause: e });
     }
     if (res.status === 403 || res.status === 429) {
       const wait = rateLimitWait(res.headers, res.status, res.text, this.now());
@@ -127,14 +127,14 @@ export class GitHubTracker implements Tracker {
     const out: T[] = [];
     let url: string | null = `${this.base}${path}`;
     for (let page = 0; url; page++) {
-      if (page >= maxPages) throw new Error(`GitHub GET ${path} -> ${maxPages} ページを超えました`);
+      if (page >= maxPages) throw new Error(t(`GitHub GET ${path} -> ${maxPages} ページを超えました`, `GitHub GET ${path} -> exceeded ${maxPages} pages`));
       const res = await this.send("GET", url);
       if (!res.ok) throw this.failure(res, `GET ${url}`);
       onResponse?.(res);
       out.push(...(JSON.parse(res.text) as T[]));
       url = nextLink(res.headers.get("link"));
       // トークンを付けて送るため、API と同じオリジン以外には辿らない
-      if (url && new URL(url).origin !== new URL(this.base).origin) throw new Error(`GitHub GET ${path} -> 想定外のページURL: ${url}`);
+      if (url && new URL(url).origin !== new URL(this.base).origin) throw new Error(t(`GitHub GET ${path} -> 想定外のページURL: ${url}`, `GitHub GET ${path} -> unexpected page URL: ${url}`));
     }
     return out;
   }
@@ -148,7 +148,7 @@ export class GitHubTracker implements Tracker {
       const denied = json.errors.some((e) => e.type === "FORBIDDEN" || e.type === "INSUFFICIENT_SCOPES");
       throw new (denied ? TrackerPermissionError : Error)(`GitHub GraphQL -> ${json.errors.map((e) => e.message).join("; ")}`);
     }
-    if (!json.data) throw new Error("GitHub GraphQL -> 応答に data がありません");
+    if (!json.data) throw new Error(t("GitHub GraphQL -> 応答に data がありません", "GitHub GraphQL -> the response has no data"));
     return json.data;
   }
 
@@ -157,7 +157,7 @@ export class GitHubTracker implements Tracker {
     const { owner, repo } = this.o;
     const query = `query($owner:String!,$repo:String!${params}){repository(owner:$owner,name:$repo){${selection}}}`;
     const data = await this.graphqlData<{ repository?: T | null }>(query, { owner, repo, ...variables });
-    if (!data.repository) throw new Error("GitHub GraphQL -> リポジトリを読めません");
+    if (!data.repository) throw new Error(t("GitHub GraphQL -> リポジトリを読めません", "GitHub GraphQL -> cannot read the repository"));
     return data.repository;
   }
 
@@ -174,7 +174,7 @@ export class GitHubTracker implements Tracker {
       { number: Number(id) },
       ",$number:Int!",
     );
-    if (!issue) throw new Error(`GitHub GraphQL -> issue #${id} を読めません`);
+    if (!issue) throw new Error(t(`GitHub GraphQL -> issue #${id} を読めません`, `GitHub GraphQL -> cannot read issue #${id}`));
     const labeled = issue.timelineItems.nodes.filter((e) => e.label?.name === label).at(-1);
     return { body: issue.body, editedAt: issue.lastEditedAt, labeledAt: labeled?.createdAt ?? null };
   }
@@ -238,7 +238,7 @@ export class GitHubTracker implements Tracker {
       { number: prNumber },
       ",$number:Int!",
     );
-    if (!pr) throw new Error(`GitHub GraphQL -> PR #${prNumber} を読めません`);
+    if (!pr) throw new Error(t(`GitHub GraphQL -> PR #${prNumber} を読めません`, `GitHub GraphQL -> cannot read PR #${prNumber}`));
     if (!pr.isDraft || pr.state !== "OPEN") return;
     await this.graphqlData("mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id}){pullRequest{isDraft}}}", { id: pr.id });
   }

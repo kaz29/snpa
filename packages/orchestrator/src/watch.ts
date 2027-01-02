@@ -6,16 +6,21 @@ import { accessSync, constants, existsSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { isAlive, plainText, readOrchestratorEvents, readReceipts, readReplies, readStatus, readStops } from "@snpa/common";
+import { isAlive, plainText, readOrchestratorEvents, readReceipts, readReplies, readStatus, readStops, t } from "@snpa/common";
 import { isProjectsDir, projectsDirMessage, type ProjectRoots } from "./projects.js";
 import { listRunIds, runDir } from "./orchestrator/state.js";
 
-const USAGE = `usage: snpa watch <runsRoot> [--since <ISO 時刻>]
+const USAGE = t(`usage: snpa watch <runsRoot> [--since <ISO 時刻>]
        snpa watch --all [--projects-dir <dir>] [--since <ISO 時刻>]
   run の記録を見張り、停止や完了などの変化を 1 行ずつ出す。読むだけで、何も書かない。Ctrl+C で終わる
   --since <ISO 時刻>  起動時に、この時刻より後に済んだ出来事も知らせる（既定: 起動した時刻）
   --all               snpa start --all の全プロジェクトを見張り、run を <プロジェクト>/issue-<N> で示す
-  --projects-dir <dir>  --all のプロジェクトの置き場（既定: ~/.snpa/projects）`;
+  --projects-dir <dir>  --all のプロジェクトの置き場（既定: ~/.snpa/projects）`, `usage: snpa watch <runsRoot> [--since <ISO time>]
+       snpa watch --all [--projects-dir <dir>] [--since <ISO time>]
+  Watch the run records and print changes such as stops and completions, one line each. Read only; writes nothing. Quit with Ctrl+C
+  --since <ISO time>  Also report events completed after this time at startup (default: the startup time)
+  --all               Watch all projects of snpa start --all, and show runs as <project>/issue-<N>
+  --projects-dir <dir>  Projects directory for --all (default: ~/.snpa/projects)`);
 
 const INTERVAL_MS = 2_000;
 const REPLY_WAIT_MS = 2 * 60_000;
@@ -37,7 +42,7 @@ function draftProgress(dir: string, stopId: string): "failed" | "skipped" | "pen
   return since.some((e) => e.type === "proposal_round_limit") ? "skipped" : "pending";
 }
 
-const DRAFT_TEXT = { failed: "回答案は作れなかった", skipped: "回答案なし", pending: "回答案はまだ無い" };
+const DRAFT_TEXT = { failed: t("回答案は作れなかった", "could not create draft answers"), skipped: t("回答案なし", "no draft answer"), pending: t("回答案はまだ無い", "no draft answer yet") };
 
 /**
  * 今の記録から分かることを [区別するための名前, 文, 起きた時刻] で返す。
@@ -53,45 +58,45 @@ function* facts(dir: string, seen: Set<string>): Generator<Fact> {
   for (const { stopId, closed } of stops) {
     // 回答による解決は、回答の適用として知らせる
     if (closed?.ok && !["resumed", "aborted"].includes(closed.value.reason)) {
-      yield [`closed ${stopId} ${closed.value.closedAt}`, `停止 ${stopId} は解決済み（${closed.value.reason}）`, closed.value.closedAt];
+      yield [`closed ${stopId} ${closed.value.closedAt}`, t(`停止 ${stopId} は解決済み（${closed.value.reason}）`, `stop ${stopId} is resolved (${closed.value.reason})`), closed.value.closedAt];
     }
   }
   for (const { replyId, receipt } of receipts) {
     if (!receipt.ok) {
-      yield [`receipt ${replyId}`, `回答 ${replyId} の処理結果を読めない`];
+      yield [`receipt ${replyId}`, t(`回答 ${replyId} の処理結果を読めない`, `cannot read the processing result of reply ${replyId}`)];
       continue;
     }
     const { result, processedAt } = receipt.value;
     const reply = replies.find((r) => r.replyId === replyId)?.reply;
-    const text = result === "rejected" ? `回答 ${replyId} は却下` : `回答 ${replyId} を適用${reply?.ok ? `（${reply.value.action}）` : ""}`;
+    const text = result === "rejected" ? t(`回答 ${replyId} は却下`, `reply ${replyId} was rejected`) : t(`回答 ${replyId} を適用${reply?.ok ? `（${reply.value.action}）` : ""}`, `reply ${replyId} was applied${reply?.ok ? ` (${reply.value.action})` : ""}`);
     yield [`receipt ${replyId} ${processedAt}`, text, processedAt];
   }
 
-  if (open && !open.stop.ok) yield [`stop ${open.stopId}`, `停止 ${open.stopId} の記録を読めない`];
+  if (open && !open.stop.ok) yield [`stop ${open.stopId}`, t(`停止 ${open.stopId} の記録を読めない`, `cannot read the record of stop ${open.stopId}`)];
   if (open?.stop.ok) {
     const { uid, kind, blockers } = open.stop.value;
     const progress = kind === "blocked" && !open.draft ? draftProgress(dir, open.stopId) : null;
-    const detail = kind === "blocked" ? `、質問 ${blockers.length} 件、${progress ? DRAFT_TEXT[progress] : "回答案あり"}` : "";
+    const detail = kind === "blocked" ? t(`、質問 ${blockers.length} 件、${progress ? DRAFT_TEXT[progress] : "回答案あり"}`, `, questions: ${blockers.length}, ${progress ? DRAFT_TEXT[progress] : "draft answers ready"}`) : "";
     const isNew = !seen.has(`${dir} stop ${uid}`);
-    yield [`stop ${uid}`, `停止 ${open.stopId}（${kind}${detail}）`];
+    yield [`stop ${uid}`, t(`停止 ${open.stopId}（${kind}${detail}）`, `stop ${open.stopId} (${kind}${detail})`)];
     // 停止と同時に見つけた失敗は、上の行で伝わる
-    if (progress === "failed") yield [`draft failed ${uid}`, isNew ? null : `停止 ${open.stopId} の回答案を作れなかった`];
+    if (progress === "failed") yield [`draft failed ${uid}`, isNew ? null : t(`停止 ${open.stopId} の回答案を作れなかった`, `could not create draft answers for stop ${open.stopId}`)];
     // 停止と同時に見つけた回答案は、上の行で伝わる
-    if (open.draft) yield [`draft ${uid}`, isNew ? null : `停止 ${open.stopId} の回答案ができた`];
+    if (open.draft) yield [`draft ${uid}`, isNew ? null : t(`停止 ${open.stopId} の回答案ができた`, `draft answers for stop ${open.stopId} are ready`)];
   }
   const latest = replies.filter((r) => open && (r.stopId === open.stopId || r.stopId === null)).at(-1);
   if (latest?.reply.ok && !receipts.some((r) => r.replyId === latest.replyId) && Date.now() - Date.parse(latest.reply.value.createdAt) > REPLY_WAIT_MS) {
-    yield [`waiting ${latest.replyId}`, `回答 ${latest.replyId} が 2 分以上処理されていない（snpa start が動いていないか、同時実行数に空きが無い）`];
+    yield [`waiting ${latest.replyId}`, t(`回答 ${latest.replyId} が 2 分以上処理されていない（snpa start が動いていないか、同時実行数に空きが無い）`, `reply ${latest.replyId} has not been processed for 2 minutes or more (snpa start is not running, or there is no free slot for concurrent runs)`)];
   }
 
   const status = readStatus(join(dir, "out"));
   if (!status) {
-    if (existsSync(join(dir, "out", "status.json"))) yield ["status", "status.json を読めない"];
+    if (existsSync(join(dir, "out", "status.json"))) yield ["status", t("status.json を読めない", "cannot read status.json")];
   } else if (status.state === "succeeded") {
     const at = status.finishedAt ?? status.updatedAt;
-    yield [`done ${at}`, `完了 ${status.pr?.url ?? "（PR なし）"}`, at];
+    yield [`done ${at}`, t(`完了 ${status.pr?.url ?? "（PR なし）"}`, `completed ${status.pr?.url ?? "(no PR)"}`), at];
   } else if (status.state === "running" && !open && !isAlive(status)) {
-    yield [`stale ${status.heartbeatAt}`, `応答なし（最後の応答 ${status.heartbeatAt}。強制終了か、マシンのスリープ）`];
+    yield [`stale ${status.heartbeatAt}`, t(`応答なし（最後の応答 ${status.heartbeatAt}。強制終了か、マシンのスリープ）`, `no response (last response ${status.heartbeatAt}; killed, or the machine is asleep)`)];
   }
 }
 
@@ -108,7 +113,7 @@ interface Target {
 
 type Lost = "gone" | "unreadable";
 
-const LOST = { gone: "runsRoot が無くなりました", unreadable: "runsRoot を読めません" };
+const LOST = { gone: t("runsRoot が無くなりました", "runsRoot is gone"), unreadable: t("runsRoot を読めません", "cannot read runsRoot") };
 
 /** runsRoot の run の一覧。読めなければ、その理由 */
 function scan(runsRoot: string): string[] | Lost {
@@ -128,11 +133,11 @@ function follow(target: Target, name: string): string[] | null {
   if (found === "gone" && !target.existed) return null;
   target.existed = true;
   if (typeof found === "string") {
-    if (target.lost !== found) say(`${LOST[found]}（残りの見張りは続けます）`);
+    if (target.lost !== found) say(t(`${LOST[found]}（残りの見張りは続けます）`, `${LOST[found]} (still watching the rest)`));
     target.lost = found;
     return null;
   }
-  if (target.lost) say("runsRoot の見張りを再開しました");
+  if (target.lost) say(t("runsRoot の見張りを再開しました", "resumed watching runsRoot"));
   target.lost = null;
   return found;
 }
@@ -158,16 +163,16 @@ export async function watch(argv: string[], { projectRoots }: { projectRoots?: P
     console.log(USAGE);
     return 0;
   }
-  if (values.all && runsRoot !== undefined) return fail(`--all は <runsRoot> と一緒に使えません\n\n${USAGE}`);
-  if (!values.all && values["projects-dir"] !== undefined) return fail(`--projects-dir は、--all と一緒に指定してください\n\n${USAGE}`);
+  if (values.all && runsRoot !== undefined) return fail(t(`--all は <runsRoot> と一緒に使えません\n\n${USAGE}`, `--all cannot be used with <runsRoot>\n\n${USAGE}`));
+  if (!values.all && values["projects-dir"] !== undefined) return fail(t(`--projects-dir は、--all と一緒に指定してください\n\n${USAGE}`, `--projects-dir must be used with --all\n\n${USAGE}`));
   if (!values.all) {
     if (!runsRoot || extra.length) return fail(USAGE);
-    if (!existsSync(runsRoot)) return fail(`runsRoot がありません: ${runsRoot}`);
+    if (!existsSync(runsRoot)) return fail(t(`runsRoot がありません: ${runsRoot}`, `There is no runsRoot: ${runsRoot}`));
     if (isProjectsDir(runsRoot)) return fail(projectsDirMessage("watch", runsRoot));
   }
   const startedAt = new Date().toISOString();
   const since = Date.parse(values.since ?? startedAt);
-  if (Number.isNaN(since)) return fail(`--since は ISO 形式の時刻で指定してください: ${values.since}`);
+  if (Number.isNaN(since)) return fail(t(`--since は ISO 形式の時刻で指定してください: ${values.since}`, `Specify --since as an ISO format time: ${values.since}`));
 
   let roots: { name?: string; dir: string }[] = [{ dir: runsRoot! }];
   let notes: string[] = [];
@@ -177,19 +182,19 @@ export async function watch(argv: string[], { projectRoots }: { projectRoots?: P
     if ("error" in read) return fail(read.error);
     ({ roots, notes } = read);
     // 設定は読み直さないので、動かし続けても何も知らせられない
-    if (!roots.length) return fail(`${notes.join("\n")}\n見張れるプロジェクトがありません。設定を直してから、動かし直してください`);
+    if (!roots.length) return fail(t(`${notes.join("\n")}\n見張れるプロジェクトがありません。設定を直してから、動かし直してください`, `${notes.join("\n")}\nThere are no projects that can be watched. Fix the config, then start again`));
   }
   const targets: Target[] = roots.map((root) => ({ ...root, scanned: false, existed: false, lost: null }));
 
   const seen = new Set<string>();
-  console.log(`監視開始 ${startedAt}`);
+  console.log(t(`監視開始 ${startedAt}`, `Started watching ${startedAt}`));
   for (const note of notes) console.log(plainText(note));
   for (;;) {
     for (const target of targets) {
       const { name, dir: root } = target;
       let runIds: string[] | null;
       if (name === undefined) {
-        if (!existsSync(root)) return fail(`runsRoot が無くなりました: ${root}`);
+        if (!existsSync(root)) return fail(t(`runsRoot が無くなりました: ${root}`, `runsRoot is gone: ${root}`));
         runIds = listRunIds(root);
       } else {
         runIds = follow(target, name);
@@ -213,7 +218,7 @@ export async function watch(argv: string[], { projectRoots }: { projectRoots?: P
             break;
           }
           const { code, name: error } = e as NodeJS.ErrnoException;
-          tell(`error ${code}`, `記録を読めない（${code ?? error}）`);
+          tell(`error ${code}`, t(`記録を読めない（${code ?? error}）`, `cannot read the records (${code ?? error})`));
         }
       }
       if (completed) target.scanned = true;

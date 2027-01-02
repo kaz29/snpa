@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { isTty, launchedByShim, shimNote, useColor } from "@snpa/common";
+import { isTty, launchedByShim, shimNote, useColor, t } from "@snpa/common";
 import { z } from "zod";
 import { CommandProposer } from "./adapters/command-proposer.js";
 import { GitHubTracker, type RateLimit } from "./adapters/github.js";
@@ -24,7 +24,7 @@ import { readYaml } from "./yaml.js";
 /** `--all` の、同時に動かす run の合計の上限の既定 */
 const DEFAULT_MAX_RUNS = 3;
 
-const USAGE = `usage: snpa start [--check] [--json] [-f <path> | <config>]   (環境変数 GITHUB_TOKEN か、設定の auth.githubTokenEnv に指定した変数が必要)
+const USAGE = t(`usage: snpa start [--check] [--json] [-f <path> | <config>]   (環境変数 GITHUB_TOKEN か、設定の auth.githubTokenEnv に指定した変数が必要)
        snpa start --all [--check] [--json] [--projects-dir <dir>] [--max-runs <n>]
   指定が無ければ、リポジトリの直下の ${DEFAULT_CONFIG} を読む（snpa init で作る）
   -f, --file <path>     読む設定
@@ -32,7 +32,15 @@ const USAGE = `usage: snpa start [--check] [--json] [-f <path> | <config>]   (�
   --json                端末でも、ログを 1 行の JSON で出す（端末でなければ、指定しなくても JSON）
   --all                 プロジェクトの置き場の <名前>/config.yaml を、まとめて動かす
   --projects-dir <dir>  プロジェクトの置き場（既定は ~/.snpa/projects）
-  --max-runs <n>        --all で、同時に動かす run の合計の上限（既定は ${DEFAULT_MAX_RUNS}）`;
+  --max-runs <n>        --all で、同時に動かす run の合計の上限（既定は ${DEFAULT_MAX_RUNS}）`, `usage: snpa start [--check] [--json] [-f <path> | <config>]   (requires the environment variable GITHUB_TOKEN, or the variable specified in auth.githubTokenEnv of the config)
+       snpa start --all [--check] [--json] [--projects-dir <dir>] [--max-runs <n>]
+  If not specified, reads ${DEFAULT_CONFIG} at the repository root (create it with snpa init)
+  -f, --file <path>     Config to read
+  --check               Check the config and prerequisites such as GitHub without starting. Exits with 1 if there is any NG
+  --json                Print logs as one-line JSON even on a terminal (JSON without this option when not a terminal)
+  --all                 Run <name>/config.yaml in the projects directory together
+  --projects-dir <dir>  Projects directory (default: ~/.snpa/projects)
+  --max-runs <n>        With --all, limit on the total number of runs at the same time (default: ${DEFAULT_MAX_RUNS})`);
 
 function readArgs(args: string[]) {
   try {
@@ -50,13 +58,13 @@ function readArgs(args: string[]) {
     });
     const paths = [...(values.file === undefined ? [] : [values.file]), ...positionals];
     const { check, json, all, "projects-dir": projectsDir, "max-runs": maxRuns } = values;
-    if (json && check) console.error("--json と --check は、一緒に使えません");
+    if (json && check) console.error(t("--json と --check は、一緒に使えません", "--json cannot be used with --check"));
     else if (all) {
-      if (paths.length) console.error("--all は、-f や設定の指定と一緒に使えません");
-      else if (maxRuns !== undefined && !/^[1-9]\d*$/.test(maxRuns)) console.error("--max-runs には、1 以上の整数を指定してください");
+      if (paths.length) console.error(t("--all は、-f や設定の指定と一緒に使えません", "--all cannot be used with -f or a config argument"));
+      else if (maxRuns !== undefined && !/^[1-9]\d*$/.test(maxRuns)) console.error(t("--max-runs には、1 以上の整数を指定してください", "Specify an integer of 1 or more for --max-runs"));
       else return { check, json, all, projectsDir: projectsDir ?? defaultProjectsDir(), maxRuns: Number(maxRuns ?? DEFAULT_MAX_RUNS) };
     } else if (projectsDir !== undefined || maxRuns !== undefined) {
-      console.error("--projects-dir と --max-runs は、--all と一緒に指定してください");
+      console.error(t("--projects-dir と --max-runs は、--all と一緒に指定してください", "--projects-dir and --max-runs must be used with --all"));
     } else if (paths.length <= 1) return { check, json, all, configPath: paths[0] };
   } catch (e) {
     console.error((e as Error).message);
@@ -76,19 +84,19 @@ function defaultConfigPath(): string {
   try {
     root = repositoryRoot(process.cwd());
   } catch (e) {
-    stopReading(`既定の設定（${DEFAULT_CONFIG}）を探せません。対象リポジトリの中で snpa init を実行して作るか、-f で設定を指定してください: ${(e as Error).message}`);
+    stopReading(t(`既定の設定（${DEFAULT_CONFIG}）を探せません。対象リポジトリの中で snpa init を実行して作るか、-f で設定を指定してください: ${(e as Error).message}`, `Cannot look for the default config (${DEFAULT_CONFIG}). Create it by running snpa init inside the target repository, or specify a config with -f: ${(e as Error).message}`));
   }
   const path = join(root, DEFAULT_CONFIG);
-  if (!existsSync(path)) stopReading(`設定がありません: ${path}\nsnpa init で作るか、-f で設定を指定してください`);
+  if (!existsSync(path)) stopReading(t(`設定がありません: ${path}\nsnpa init で作るか、-f で設定を指定してください`, `There is no config: ${path}\nCreate it with snpa init, or specify a config with -f`));
   let tracked: boolean;
   try {
     tracked = isDefaultConfigTracked(root);
   } catch (e) {
-    stopReading(`設定が Git に追跡されているかを確かめられないので、読みません: ${path}: ${(e as Error).message}`);
+    stopReading(t(`設定が Git に追跡されているかを確かめられないので、読みません: ${path}: ${(e as Error).message}`, `Not reading the config, because it cannot be confirmed whether it is tracked by Git: ${path}: ${(e as Error).message}`));
   }
   if (tracked) {
     stopReading(
-      `設定が Git に追跡されているので、読みません: ${path}\n設定のコマンドは、このマシンで実行されます。中身を確かめたうえで、git rm --cached で追跡から外すか、-f で場所を指定してください`,
+      t(`設定が Git に追跡されているので、読みません: ${path}\n設定のコマンドは、このマシンで実行されます。中身を確かめたうえで、git rm --cached で追跡から外すか、-f で場所を指定してください`, `Not reading the config, because it is tracked by Git: ${path}\nThe commands in the config are executed on this machine. After checking its contents, remove it from tracking with git rm --cached, or specify the location with -f`),
     );
   }
   return path;
@@ -99,7 +107,7 @@ function readConfig(path: string): unknown {
   try {
     return readYaml(path);
   } catch (e) {
-    stopReading(`設定を読めません: ${path}: ${printable((e as Error).message.trim())}`);
+    stopReading(t(`設定を読めません: ${path}: ${printable((e as Error).message.trim())}`, `Cannot read the config: ${path}: ${printable((e as Error).message.trim())}`));
   }
 }
 
@@ -130,13 +138,13 @@ export async function start(argv: string[], { self }: { self?: string[] } = {}):
   const transform = (raw: unknown) => (self ? withSelf(raw, self) : raw);
   // 代わりのコマンドを示せるのは、snpa コマンドから呼ばれたときだけ
   const note = self && launchedByShim() ? shimNote(self[1]!) : undefined;
-  const shim: Check[] = note ? [{ level: "warn", name: "起動のしかた", detail: note }] : [];
+  const shim: Check[] = note ? [{ level: "warn", name: t("起動のしかた", "How it was started"), detail: note }] : [];
 
   if (args.all) {
     const { projects, errors } = loadProjects(args.projectsDir, { transform, requireProposer: !args.check, authEnv: args.check ? undefined : process.env });
     // 共通のトークンは、専用のトークンを指定していないプロジェクトがあるときだけ要る
     if (!args.check && !process.env.GITHUB_TOKEN && projects.some((p) => p.config.auth?.githubTokenEnv === undefined)) {
-      errors.push("GITHUB_TOKEN が未設定です");
+      errors.push(t("GITHUB_TOKEN が未設定です", "GITHUB_TOKEN is not set"));
     }
     if (errors.length) {
       console.error(errors.join("\n\n"));
@@ -150,7 +158,7 @@ export async function start(argv: string[], { self }: { self?: string[] } = {}):
   const configPath = args.configPath ?? defaultConfigPath();
   const parsed = Config.safeParse(transform(readConfig(configPath)));
   if (!parsed.success) {
-    console.error(`設定が不正です: ${configPath}\n${z.prettifyError(parsed.error)}`);
+    console.error(t(`設定が不正です: ${configPath}\n${z.prettifyError(parsed.error)}`, `Invalid config: ${configPath}\n${z.prettifyError(parsed.error)}`));
     return 2;
   }
   const config = parsed.data;
@@ -166,11 +174,11 @@ export async function start(argv: string[], { self }: { self?: string[] } = {}):
     return 2;
   }
   if (!target!.env.GITHUB_TOKEN) {
-    console.error("GITHUB_TOKEN が未設定です");
+    console.error(t("GITHUB_TOKEN が未設定です", "GITHUB_TOKEN is not set"));
     return 2;
   }
   if (!config.proposer) {
-    console.error("config.proposer が未設定です（ブロッカー解消案を作るコマンド）");
+    console.error(t("config.proposer が未設定です（ブロッカー解消案を作るコマンド）", "config.proposer is not set (the command that drafts answers to questions)"));
     return 2;
   }
   if (usesRemovedCopilot(config.proposer.command)) {
@@ -196,7 +204,7 @@ async function checkAll(projects: (Project & Target)[], shim: Check[]): Promise<
   for (const project of projects) {
     const { name, config } = project;
     const checks = await check(project);
-    console.log(`== ${printable(name)}（${printable(`${config.repo.owner}/${config.repo.name}`)}）\n${formatChecks(checks)}\n`);
+    console.log(t(`== ${printable(name)}（${printable(`${config.repo.owner}/${config.repo.name}`)}）\n${formatChecks(checks)}\n`, `== ${printable(name)} (${printable(`${config.repo.owner}/${config.repo.name}`)})\n${formatChecks(checks)}\n`));
     if (checks.some((c) => c.level === "ng")) code = 1;
   }
   return code;

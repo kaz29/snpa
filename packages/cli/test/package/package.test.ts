@@ -63,9 +63,9 @@ describe("配布物", () => {
     const r = snpa("skill", "install");
     assert.equal(r.code, 0, r.out + r.err);
     const text = readFileSync(join(home, ".claude/skills/snpa-watch/SKILL.md"), "utf8");
-    assert.match(text, /^snpa watch '<runsRoot>' 2>&1$/m);
-    assert.match(text, /^snpa reply '<runsRoot>'$/m);
-    assert.match(text, /^snpa reply '<runsRoot>' issue-12 abort$/m);
+    assert.match(text, /^SNPA_LANG=ja snpa watch '<runsRoot>' 2>&1$/m);
+    assert.match(text, /^SNPA_LANG=ja snpa reply '<runsRoot>'$/m);
+    assert.match(text, /^SNPA_LANG=ja snpa reply '<runsRoot>' issue-12 abort$/m);
     assert.doesNotMatch(text, /packages\/|watch\.mjs|このリポジトリの直下で動かす。/);
   });
 

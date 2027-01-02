@@ -138,7 +138,7 @@ describe("e2e: 失敗と再起動からの復旧", () => {
     assert.equal(stateOf(s, 91).issueTitle, "[ok] 今の題名");
   });
 
-  it("cancelled で needs-human にした run は再起動しても再開しない（K3）", T, async () => {
+  it("cancelled で needs-human にした run は再起動しても再開しない（#5）", T, async () => {
     const s = setup();
     s.tracker.add({ number: 30, title: "[cancelled]", body, labels: ["ai:ready"] });
     await settle(s.orch);
@@ -146,7 +146,7 @@ describe("e2e: 失敗と再起動からの復旧", () => {
     await assertParkedUntilReady(s, 30);
   });
 
-  it("ブロッカーの内容が空で needs-human にした run は再起動しても再開しない（K3）", T, async () => {
+  it("ブロッカーの内容が空で needs-human にした run は再起動しても再開しない（#5）", T, async () => {
     const s = setup();
     s.tracker.add({ number: 31, title: "[blocked_empty]", body, labels: ["ai:ready"] });
     await settle(s.orch);
@@ -154,7 +154,7 @@ describe("e2e: 失敗と再起動からの復旧", () => {
     await assertParkedUntilReady(s, 31);
   });
 
-  it("needs-human のラベル変更に失敗しても state は waiting_human になり、再起動後に反映する（K3）", T, async () => {
+  it("needs-human のラベル変更に失敗しても state は waiting_human になり、再起動後に反映する（#5）", T, async () => {
     const s = setup();
     s.tracker.add({ number: 34, title: "[cancelled]", body, labels: ["ai:ready"] });
     await s.orch.tick();
@@ -237,7 +237,7 @@ describe("e2e: 失敗と再起動からの復旧", () => {
     assert.equal(attemptsOf(s, 73), 1);
   });
 
-  it("停止が未解決なら、state が running のまま残っていても再開せず、waiting_human に直す（K3）", T, async () => {
+  it("停止が未解決なら、state が running のまま残っていても再開せず、waiting_human に直す（#5）", T, async () => {
     const s = setup();
     s.tracker.add({ number: 35, title: "[cancelled]", body, labels: ["ai:ready"] });
     await settle(s.orch);
@@ -477,7 +477,7 @@ describe("e2e: 失敗と再起動からの復旧", () => {
     await assertParkedUntilReady(s, 44);
   });
 
-  it("事前点検の needs-human は、state が無くても壊れていても動く（K3）", T, async () => {
+  it("事前点検の needs-human は、state が無くても壊れていても動く（#5）", T, async () => {
     const s = setup();
     mkdirSync(join(s.config.runsRoot, "issue-37"), { recursive: true });
     writeFileSync(join(s.config.runsRoot, "issue-37", "state.json"), "{ broken");

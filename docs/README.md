@@ -24,9 +24,8 @@ snpa（GitHub Issues を起点に、Docker サンドボックス内の Claude �
 | [copilot-cli.md](copilot-cli.md) | 実装のループを Copilot CLI でも動かす設計 | 案（未承認、未実装、実機では未確認） |
 | [release.md](release.md) | npm への公開の手順。初回の公開と、Trusted Publishing の設定 | 手順 |
 | [decisions/](decisions/)、[decisions.md](decisions.md) | 決定済みの方針とその理由。新しいものは `decisions/` に 1 件 1 ファイルで書き、D1〜D55 は `decisions.md` の表にある | — |
-| [roadmap.md](roadmap.md) | 未決事項・既知の課題・残作業 | 作業の起点 |
 
-読む順: architecture → contract → orchestrator → human-loop → cli-spec → container。作業を始めるときは roadmap から。
+読む順: architecture → contract → orchestrator → human-loop → cli-spec → container。残作業は [issue の一覧](https://github.com/kaz29/snpa/issues) にある。
 
 ## 開発の前提
 開発の決まりと、変更したら流すテストは [AGENTS.md](../AGENTS.md) にまとめた。

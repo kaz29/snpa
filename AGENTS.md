@@ -13,7 +13,7 @@ snpa は、GitHub Issues を起点に、Docker サンドボックスの中の Cl
 | `packages/orchestrator` | issue をポーリングして sandbox を起動し、停止と回答、再試行を扱う |
 | `packages/cli` | 上の 2 つを 1 つの `snpa` コマンドに束ね、npm に `@snpa/cli` として配る |
 | `stacks/` | 同梱のスタック（言語ごとの実行環境の定義） |
-| `docs/` | 設計書。決定と理由は [docs/decisions/](docs/decisions/) と [docs/decisions.md](docs/decisions.md)（D1〜D55）、残作業は [docs/roadmap.md](docs/roadmap.md)。`docs/specs/` は、snpa に実装させるときの指示書 |
+| `docs/` | 設計書。決定と理由は [docs/decisions/](docs/decisions/) と [docs/decisions.md](docs/decisions.md)（D1〜D55）、残作業は [issue の一覧](https://github.com/kaz29/snpa/issues)。`docs/specs/` は、snpa に実装させるときの指示書 |
 
 - **orchestrator と sandbox は、互いのコードを import しない**。つながりは `request.json`、`status.json`、`events.jsonl`、終了コードだけ（[docs/contract.md](docs/contract.md)）。共有するものは `packages/common` に置く
 - Node.js 22 以上、TypeScript、pnpm。Python は使わない
@@ -84,6 +84,7 @@ CI で落ちたら、落ちたテストだけを手元で流して原因を調�
 - 設計上の決定をしたら、`docs/decisions/D<issue 番号>-<英語の名前>.md` に理由を書く。`docs/decisions.md` の表には行を足さない（D195）
 - 確かめたことと、確かめていないことを分けて書く。「未確認」を消すのは、実際に確かめてから
 - 版ごとの変更や公開の状況は、文書に書かない。GitHub の Release に任せる
+- 残作業は文書に書かず、issue に書く。順番は GitHub の Project で管理する（[D253](docs/decisions/D253-remove-roadmap.md)）
 
 ## 進め方
 - issue を作るときは、open の issue と見比べて、`blocked by #N` が要るかを確かめる。先の issue が作るものを使う、または同じ箇所を大きく変えるなら、本文に書く（N が閉じるまで snpa は着手しない）。同じファイルを少し触るだけなら付けない。付けた理由、または付けなかった理由を、起票の報告に書く

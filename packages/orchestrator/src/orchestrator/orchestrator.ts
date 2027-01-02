@@ -939,15 +939,15 @@ export class Orchestrator {
   private async pushWork({ runId, branch }: RunStateFile, cause?: Error | { code: string } | null): Promise<string> {
     let why: string;
     if (cause instanceof GitTimeoutError) {
-      why = t("直前の git が時間切れになったので、作業ブランチを push していません。", "The work branch was not pushed, because the preceding git command timed out.");
+      why = t("直前の git が時間切れになったので、作業ブランチを push していません。", "The working branch was not pushed, because the preceding git command timed out.");
     } else if (cause && "code" in cause && cause.code === TOKEN_IN_COMMIT) {
-      why = t("認証情報が見つかったので、作業ブランチを push していません。", "The work branch was not pushed, because credentials were found.");
+      why = t("認証情報が見つかったので、作業ブランチを push していません。", "The working branch was not pushed, because credentials were found.");
     } else {
       try {
         await this.d.git.push(workDir(this.cfg.runsRoot, runId), branch, STOP_PUSH_TIMEOUT_MS);
         return "";
       } catch (e) {
-        why = t(`作業ブランチを push できませんでした: ${(e as Error).message}`, `Could not push the work branch: ${(e as Error).message}`);
+        why = t(`作業ブランチを push できませんでした: ${(e as Error).message}`, `Could not push the working branch: ${(e as Error).message}`);
       }
     }
     return this.unpushedNote(runId, why);
@@ -955,7 +955,7 @@ export class Orchestrator {
 
   /** push していないときに、停止の文に足す案内 */
   private unpushedNote(runId: string, why: string): string {
-    return t(`\n${why}\n\`${runId}/work\` に、push していないコミットが残っていることがあります。\`${this.cfg.labels.ready}\` を付け直すとリモートの作業ブランチの内容から始めるので、そのコミットは作業ブランチから外れ、書きかけの変更は捨てます。`, `\n${why}\nCommits that were not pushed may remain in \`${runId}/work\`. Adding \`${this.cfg.labels.ready}\` again starts from the contents of the remote work branch, so those commits are left out of the work branch and unfinished changes are discarded.`);
+    return t(`\n${why}\n\`${runId}/work\` に、push していないコミットが残っていることがあります。\`${this.cfg.labels.ready}\` を付け直すとリモートの作業ブランチの内容から始めるので、そのコミットは作業ブランチから外れ、書きかけの変更は捨てます。`, `\n${why}\nCommits that were not pushed may remain in \`${runId}/work\`. Adding \`${this.cfg.labels.ready}\` again starts from the contents of the remote working branch, so those commits are left out of the working branch and unfinished changes are discarded.`);
   }
 
   private async handleExit(issue: Issue, exit: RunExit, stop?: StopSignal): Promise<void> {
@@ -1070,7 +1070,7 @@ export class Orchestrator {
   /** status.json を読めない run を止める。質問や PR は status.json に残るので、push も再試行もせずに人に渡す */
   private async stopUnreadableStatus(issue: Pick<Issue, "id">, runId: string, error: StatusUnreadableError, note = ""): Promise<void> {
     this.log("error", "status is unreadable", { runId, error: error.message });
-    const unpushed = this.unpushedNote(runId, t("実行の結果を確かめられないので、作業ブランチを push していません。", "The work branch was not pushed, because the result of the run cannot be determined."));
+    const unpushed = this.unpushedNote(runId, t("実行の結果を確かめられないので、作業ブランチを push していません。", "The working branch was not pushed, because the result of the run cannot be determined."));
     await this.recordStop(issue, runId, {
       kind: "needs_human",
       resumable: true,
@@ -1672,7 +1672,7 @@ export class Orchestrator {
     if (done) return done;
 
     const specFile = resolveSpecFile(wd, state.specPath);
-    if (!specFile) throw new UnusableReplyError(t(`${SPEC_OUTSIDE}作業ブランチを直してから、回答を書き直してください`, `${SPEC_OUTSIDE}Fix the work branch, then write the reply again`));
+    if (!specFile) throw new UnusableReplyError(t(`${SPEC_OUTSIDE}作業ブランチを直してから、回答を書き直してください`, `${SPEC_OUTSIDE}Fix the working branch, then write the reply again`));
     const answers = new Map(reply.answers.map((a) => [a.blockerId, a.answer.trim()]));
     const items = stop.blockers.map((blocker) => ({ blocker, answer: answers.get(blocker.id)! }));
     mkdirSync(dirname(specFile), { recursive: true });

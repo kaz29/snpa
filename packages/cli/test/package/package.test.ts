@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync } from "n
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { describe, it } from "node:test";
+import { assertEnglish } from "../../../common/test/english-check.js";
 
 /* 入れた配布物そのものの確認。scripts/with-package.ts から動かす（pnpm test:package） */
 
@@ -63,10 +64,12 @@ describe("配布物", () => {
     const r = snpa("skill", "install");
     assert.equal(r.code, 0, r.out + r.err);
     const text = readFileSync(join(home, ".claude/skills/snpa-watch/SKILL.md"), "utf8");
-    assert.match(text, /^SNPA_LANG=ja snpa watch '<runsRoot>' 2>&1$/m);
-    assert.match(text, /^SNPA_LANG=ja snpa reply '<runsRoot>'$/m);
-    assert.match(text, /^SNPA_LANG=ja snpa reply '<runsRoot>' issue-12 abort$/m);
-    assert.doesNotMatch(text, /packages\/|watch\.mjs|このリポジトリの直下で動かす。/);
+    assert.match(text, /^SNPA_LANG=en snpa watch '<runsRoot>' 2>&1$/m);
+    assert.match(text, /^SNPA_LANG=en snpa reply '<runsRoot>'$/m);
+    assert.match(text, /^SNPA_LANG=en snpa reply '<runsRoot>' issue-12 abort$/m);
+    assert.doesNotMatch(text, /packages\/|watch\.mjs/);
+    assert.doesNotMatch(text, /(root|top) of (this|the) repository|in this repository/i);
+    assertEnglish(text, "SKILL.md");
   });
 
   it("消した report は、配布物に残らない", () => {

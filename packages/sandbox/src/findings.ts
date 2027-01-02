@@ -1,7 +1,7 @@
 import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import type { Status } from "@snpa/common";
+import { t, type Status } from "@snpa/common";
 
 /** コンテナから見えない outputDir に置き、AI に書き換えさせない */
 const FINDINGS_FILE = "findings.json";
@@ -63,6 +63,6 @@ export function toReview(summary: string, findings: Finding[]): NonNullable<Stat
   return {
     verdict: must.length > 0 ? "changes_requested" : "approve",
     openFindings: must.length,
-    summary: [summary.trim(), list.length > 0 && `必ず直す指摘:\n${list.join("\n")}`].filter(Boolean).join("\n\n"),
+    summary: [summary.trim(), list.length > 0 && t(`必ず直す指摘:\n${list.join("\n")}`, `Must-fix findings:\n${list.join("\n")}`)].filter(Boolean).join("\n\n"),
   };
 }

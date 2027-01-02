@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { t } from "@snpa/common";
 import { RunFailure } from "./flow.js";
 import { createRedactor, fragmentLength } from "./redact.js";
 
@@ -81,7 +82,7 @@ function dockerOnce(args: string[], opts: DockerOptions): Promise<{ result: Dock
     child.on("error", (e) => {
       clearTimeout(timer);
       if (opts.signal?.aborted) reject(e);
-      else reject(new RunFailure("DOCKER_UNAVAILABLE", `docker を起動できません: ${e.message}`, true));
+      else reject(new RunFailure("DOCKER_UNAVAILABLE", t(`docker を起動できません: ${e.message}`, `Cannot start docker: ${e.message}`), true));
     });
     child.on("close", (code, killedBy) => {
       clearTimeout(timer);
@@ -97,8 +98,8 @@ export const seconds = (ms: number) => String(Math.round(ms / 100) / 10);
 /** docker を実行し、失敗したら RunFailure にする。標準出力を返す。 */
 export async function dockerOk(what: string, args: string[], opts: DockerOptions = {}): Promise<string> {
   const r = await docker(args, opts);
-  if (r.timedOut) throw new RunFailure("DOCKER_FAILED", `${what}が ${seconds(opts.timeoutMs!)} 秒以内に終わりませんでした:\n${r.tail}`, true);
-  if (r.code !== 0) throw new RunFailure("DOCKER_FAILED", `${what}に失敗しました（docker の終了コード ${r.code}）:\n${r.tail}`, true);
+  if (r.timedOut) throw new RunFailure("DOCKER_FAILED", t(`${what}が ${seconds(opts.timeoutMs!)} 秒以内に終わりませんでした:\n${r.tail}`, `${what} did not finish within ${seconds(opts.timeoutMs!)} seconds:\n${r.tail}`), true);
+  if (r.code !== 0) throw new RunFailure("DOCKER_FAILED", t(`${what}に失敗しました（docker の終了コード ${r.code}）:\n${r.tail}`, `${what} failed (docker exit code ${r.code}):\n${r.tail}`), true);
   return r.stdout;
 }
 

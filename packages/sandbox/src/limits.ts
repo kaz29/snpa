@@ -1,3 +1,4 @@
+import { t } from "@snpa/common";
 import { docker } from "./docker.js";
 
 /* コンテナが使えるメモリとプロセス数の上限（docs/container.md「コンテナの上限」） */
@@ -20,12 +21,21 @@ export const limitArgs = ({ memory, pids }: Limits) => ["--memory", memory, "--m
 
 /** 上限に達したことの説明。what は「作業用コンテナ」など、key は stack.yaml の項目 */
 export const memoryMessage = (what: string, { memory }: Limits, key: string) =>
-  `${what}がメモリの上限（${memory}）に達し、プロセスが止められました（必要なら、stack.yaml の ${key}.memory で上げてください）`;
+  t(
+    `${what}がメモリの上限（${memory}）に達し、プロセスが止められました（必要なら、stack.yaml の ${key}.memory で上げてください）`,
+    `${what} hit the memory limit (${memory}) and a process was killed (if needed, raise it with ${key}.memory in stack.yaml)`,
+  );
 /** 強制終了（137）されたが、メモリ不足だったとは確かめられないときの説明 */
 export const maybeMemoryMessage = (what: string, { memory }: Limits, key: string) =>
-  `${what}は強制終了されました。メモリの上限（${memory}）に達した可能性があります（必要なら、stack.yaml の ${key}.memory で上げてください）`;
+  t(
+    `${what}は強制終了されました。メモリの上限（${memory}）に達した可能性があります（必要なら、stack.yaml の ${key}.memory で上げてください）`,
+    `${what} was killed. It may have hit the memory limit (${memory}) (if needed, raise it with ${key}.memory in stack.yaml)`,
+  );
 const pidsMessage = (what: string, { pids }: Limits, key: string) =>
-  `${what}がプロセス数の上限（${pids}）に達し、新しいプロセスを作れませんでした（必要なら、stack.yaml の ${key}.pids で上げてください）`;
+  t(
+    `${what}がプロセス数の上限（${pids}）に達し、新しいプロセスを作れませんでした（必要なら、stack.yaml の ${key}.pids で上げてください）`,
+    `${what} hit the process limit (${pids}) and could not create new processes (if needed, raise it with ${key}.pids in stack.yaml)`,
+  );
 
 /** コンテナを起動してから、上限に達した回数 */
 export interface LimitHits {

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { t } from "@snpa/common";
 import type { AuthEnv } from "./auth.js";
 import { SHELL, type Sandbox } from "./container.js";
 import { RunFailure } from "./flow.js";
@@ -89,19 +90,19 @@ export async function askClaude<T>(sandbox: Sandbox, req: ClaudeRequest<T>): Pro
     });
   } catch (e) {
     if (timeout.aborted && !req.signal.aborted) {
-      throw new RunFailure("CLAUDE_TIMEOUT", `Claude が ${Math.round(req.timeoutMs / 1000)} 秒以内に終わりませんでした`, true);
+      throw new RunFailure("CLAUDE_TIMEOUT", t(`Claude が ${Math.round(req.timeoutMs / 1000)} 秒以内に終わりませんでした`, `Claude did not finish within ${Math.round(req.timeoutMs / 1000)} seconds`), true);
     }
     throw e;
   }
 
   const res = parseResult(r.stdout);
-  if (!res) throw new RunFailure("CLAUDE_FAILED", `Claude の出力を読めません（終了コード ${r.code}）:\n${r.tail.slice(-2_000)}`, true);
-  req.log(
-    `Claude: ${Object.keys(res.modelUsage ?? {}).join(", ") || "モデル不明"}、${res.num_turns ?? "?"} ターン、API 料金換算 $${res.total_cost_usd?.toFixed(4) ?? "?"}`,
-  );
+  if (!res) throw new RunFailure("CLAUDE_FAILED", t(`Claude の出力を読めません（終了コード ${r.code}）:\n${r.tail.slice(-2_000)}`, `Cannot read the output of Claude (exit code ${r.code}):\n${r.tail.slice(-2_000)}`), true);
+  const models = Object.keys(res.modelUsage ?? {}).join(", ") || t("モデル不明", "unknown model");
+  const cost = res.total_cost_usd?.toFixed(4) ?? "?";
+  req.log(t(`Claude: ${models}、${res.num_turns ?? "?"} ターン、API 料金換算 $${cost}`, `Claude: ${models}, turns: ${res.num_turns ?? "?"}, API price equivalent $${cost}`));
   if (res.is_error || r.code !== 0) throw claudeFailure(res, r.code);
   const parsed = req.output.safeParse(res.structured_output);
-  if (!parsed.success) throw new RunFailure("CLAUDE_OUTPUT_INVALID", `Claude の結果の形が不正です:\n${z.prettifyError(parsed.error)}`, true);
+  if (!parsed.success) throw new RunFailure("CLAUDE_OUTPUT_INVALID", t(`Claude の結果の形が不正です:\n${z.prettifyError(parsed.error)}`, `The result of Claude has an invalid shape:\n${z.prettifyError(parsed.error)}`), true);
   return parsed.data;
 }
 
@@ -116,17 +117,17 @@ function parseResult(stdout: string): ClaudeResult | null {
 /** Claude が報告した失敗を、時間をおけば直るものと、人の対応が要るものに分ける。 */
 function claudeFailure(res: ClaudeResult, code: number): RunFailure {
   // 切った後だと、切れ目にかかった秘密情報の断片を伏せられない
-  const detail = createRedactor()(res.result || res.subtype || `終了コード ${code}`).slice(0, 1_000);
+  const detail = createRedactor()(res.result || res.subtype || t(`終了コード ${code}`, `exit code ${code}`)).slice(0, 1_000);
   const status = res.api_error_status ?? 0;
   if (res.api_error === "usage_limit_reached") {
-    return new RunFailure("CLAUDE_USAGE_LIMIT", `Claude の利用枠を使い切りました。回復してから再開してください: ${detail}`, false);
+    return new RunFailure("CLAUDE_USAGE_LIMIT", t(`Claude の利用枠を使い切りました。回復してから再開してください: ${detail}`, `The Claude usage limit is used up. Resume after it recovers: ${detail}`), false);
   }
   if (status === 401 || status === 403) {
-    return new RunFailure("CLAUDE_AUTH_FAILED", `Claude の認証に失敗しました。トークンか API キーを確認してください: ${detail}`, false);
+    return new RunFailure("CLAUDE_AUTH_FAILED", t(`Claude の認証に失敗しました。トークンか API キーを確認してください: ${detail}`, `Claude authentication failed. Check the token or API key: ${detail}`), false);
   }
   // 残高や上限額の不足、使えないモデルなど。408 と 429 は混雑や時間切れ
   if (status >= 400 && status < 500 && status !== 408 && status !== 429) {
-    return new RunFailure("CLAUDE_REQUEST_REJECTED", `Claude の API に拒否されました: ${detail}`, false);
+    return new RunFailure("CLAUDE_REQUEST_REJECTED", t(`Claude の API に拒否されました: ${detail}`, `Rejected by the Claude API: ${detail}`), false);
   }
-  return new RunFailure("CLAUDE_FAILED", `Claude がエラーで終わりました: ${detail}`, true);
+  return new RunFailure("CLAUDE_FAILED", t(`Claude がエラーで終わりました: ${detail}`, `Claude ended with an error: ${detail}`), true);
 }

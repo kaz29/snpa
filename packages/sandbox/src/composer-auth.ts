@@ -1,3 +1,4 @@
+import { t } from "@snpa/common";
 import { hostCredentialProblem } from "./auth.js";
 import { RunFailure } from "./flow.js";
 import { hideSecrets } from "./redact.js";
@@ -36,18 +37,24 @@ const secretEnv = (a: ComposerAuth) => (a.type === "http-basic" ? a.passwordEnv 
 export function composerProblems(env: NodeJS.ProcessEnv, a: ComposerAuth): string[] {
   return composerEnvNames(a).flatMap((name) => {
     const value = env[name];
-    if (!value) return [`環境変数 ${name} がありません（未設定か空）。Composer の認証情報を設定してください`];
-    const forbidden = hostCredentialProblem(env, `環境変数 ${name}`, value);
+    if (!value) return [t(`環境変数 ${name} がありません（未設定か空）。Composer の認証情報を設定してください`, `Environment variable ${name} is missing (unset or empty). Set the Composer credential`)];
+    const forbidden = hostCredentialProblem(env, t(`環境変数 ${name}`, `environment variable ${name}`), value);
     if (forbidden) return [forbidden];
     // ユーザー名は、ありふれた短い値でもよい。passwordEnv と同じ変数なら、password として調べる
     if (name !== secretEnv(a)) return [];
     // password は、空白や非 ASCII の文字を含みうる
     if (a.type !== "http-basic" && !/^[\x21-\x7e]+$/.test(value)) {
-      return [`環境変数 ${name} に空白・改行・全角文字が混ざっています。トークンだけを設定してください（.env の改行が CRLF だと、末尾に混ざることがあります）`];
+      return [t(
+        `環境変数 ${name} に空白・改行・全角文字が混ざっています。トークンだけを設定してください（.env の改行が CRLF だと、末尾に混ざることがあります）`,
+        `Environment variable ${name} contains spaces, line breaks, or full-width characters. Set only the token (a .env file with CRLF line endings can leave one at the end)`,
+      )];
     }
-    if (value.length < MIN_SECRET_LENGTH) return [`環境変数 ${name} の値が短すぎます（${MIN_SECRET_LENGTH} 文字以上が必要）`];
+    if (value.length < MIN_SECRET_LENGTH) return [t(`環境変数 ${name} の値が短すぎます（${MIN_SECRET_LENGTH} 文字以上が必要）`, `The value of environment variable ${name} is too short (at least ${MIN_SECRET_LENGTH} characters are required)`)];
     if (a.type === "github" && !value.startsWith("github_pat_")) {
-      return [`環境変数 ${name} の値が github_pat_ で始まりません。fine-grained PAT（Contents の Read-only だけ）を設定してください。classic PAT は使えません`];
+      return [t(
+        `環境変数 ${name} の値が github_pat_ で始まりません。fine-grained PAT（Contents の Read-only だけ）を設定してください。classic PAT は使えません`,
+        `The value of environment variable ${name} does not start with github_pat_. Set a fine-grained PAT (Contents Read-only only). A classic PAT cannot be used`,
+      )];
     }
     return [];
   });
@@ -101,6 +108,12 @@ export function composerAuthHint(output: string, list: ComposerAuth[]): string |
   const github = /Failedtoclonethegit@github\.com:|Couldnotauthenticateagainstgithub\.com/i;
   const hints = list
     .filter((a) => (a.type === "github" ? github.test(text) || composerHosts([a]).some(refused) : refused(a.host)))
-    .map((a) => `Composer の認証に失敗したか、権限が足りない可能性があります（host: ${a.type === "github" ? "github.com" : a.host}、環境変数: ${composerEnvNames(a).join("、")}）。値が有効か、読み取りの権限があるかを確かめてください`);
+    .map((a) => {
+      const host = a.type === "github" ? "github.com" : a.host;
+      return t(
+        `Composer の認証に失敗したか、権限が足りない可能性があります（host: ${host}、環境変数: ${composerEnvNames(a).join("、")}）。値が有効か、読み取りの権限があるかを確かめてください`,
+        `Composer authentication may have failed, or permission may be missing (host: ${host}, environment variables: ${composerEnvNames(a).join(", ")}). Check that the values are valid and have read permission`,
+      );
+    });
   return hints.length ? hints.join("\n") : null;
 }

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
-import { CHECK_SNPA_VERSIONS, CREDENTIAL_URL, forgetSetup, loadStatus, RunId, RunRequest, SCHEMA_VERSION, StatusUnreadableError, type Status } from "@snpa/common";
+import { CHECK_SNPA_VERSIONS, CREDENTIAL_URL, forgetSetup, loadStatus, RunId, RunRequest, SCHEMA_VERSION, StatusUnreadableError, t, type Status } from "@snpa/common";
 import { AUTH_ENV, selectAuth } from "./auth.js";
 import { composerCredentials } from "./composer-auth.js";
 import { RunFailure } from "./flow.js";
@@ -59,8 +59,8 @@ export async function prepareRun(o: SpecRunOptions): Promise<Prepared> {
   const repoRoot = file?.repoRoot ?? (await currentRepo());
   const { stack } = loadStackForRun(o.stacksDir, o.stack, env);
   const tokens = [...registryTokens(stack, env), ...composerCredentials(stack, env).secrets];
-  if (!selectAuth(env)) throw fatal("AUTH_MISSING", `Claude の認証情報がありません。${AUTH_ENV.join(" か ")} を設定してください`);
-  if (!env.GITHUB_TOKEN) throw fatal("GITHUB_NOT_CONFIGURED", "環境変数 GITHUB_TOKEN がありません。gh を使っているなら、export GITHUB_TOKEN=$(gh auth token) で設定できます");
+  if (!selectAuth(env)) throw fatal("AUTH_MISSING", t(`Claude の認証情報がありません。${AUTH_ENV.join(" か ")} を設定してください`, `Claude credentials are missing. Set ${AUTH_ENV.join(" or ")}`));
+  if (!env.GITHUB_TOKEN) throw fatal("GITHUB_NOT_CONFIGURED", t("環境変数 GITHUB_TOKEN がありません。gh を使っているなら、export GITHUB_TOKEN=$(gh auth token) で設定できます", "Environment variable GITHUB_TOKEN is missing. If you use gh, set it with export GITHUB_TOKEN=$(gh auth token)"));
   const ident = await resolveIdent(repoRoot, env);
   const origin = await originOf(repoRoot);
   const github = selectRepo(origin, o.github, o.githubApi);
@@ -69,7 +69,7 @@ export async function prepareRun(o: SpecRunOptions): Promise<Prepared> {
   const spec = file?.spec ?? (await readIssueSpec({ ...github, token: env.GITHUB_TOKEN }, (o.source as { issue: number }).issue, o.signal));
   const { issue } = spec;
   /** 人が指示を直す場所 */
-  const where = issue.id === undefined ? `手元の ${spec.path} ` : `issue #${issue.id} の本文`;
+  const where = issue.id === undefined ? t(`手元の ${spec.path} `, `your local ${spec.path}`) : t(`issue #${issue.id} の本文`, `the body of issue #${issue.id}`);
 
   const runId = name ?? (issue.id === undefined ? defaultRunId(spec.path) : `run-issue-${issue.id}`);
   const branch = `ai/${runId}`;
@@ -85,7 +85,7 @@ export async function prepareRun(o: SpecRunOptions): Promise<Prepared> {
     base = await createClone({ origin, branch, base: o.base, runDir, ident, signal: o.signal });
   } else {
     previous = last;
-    if (previous && isAlive(previous)) throw fatal("RUN_ACTIVE", `この指示書の run は実行中です: ${runId}（強制終了した直後なら、2 分ほど待ってください）`);
+    if (previous && isAlive(previous)) throw fatal("RUN_ACTIVE", t(`この指示書の run は実行中です: ${runId}（強制終了した直後なら、2 分ほど待ってください）`, `A run of this spec is still running: ${runId} (if you just killed it, wait about 2 minutes)`));
     base = checkSameRun(readRequest(requestPath), { spec, github, base: o.base, runId });
   }
 
@@ -106,17 +106,23 @@ export async function prepareRun(o: SpecRunOptions): Promise<Prepared> {
 
   const tree = await WorkTree.open(workdir, ident, tokens);
   if (!isNew) {
-    if ((await tree.currentBranch()) !== branch) throw fatal("BRANCH_MISMATCH", `専用の clone のブランチが変わっています。${branch} に戻してください: ${workdir}`);
-    const leftovers = await tree.stashLeftovers(`snpa: ${runId} の書きかけ`); // 強制終了で残ったもの
+    if ((await tree.currentBranch()) !== branch) throw fatal("BRANCH_MISMATCH", t(`専用の clone のブランチが変わっています。${branch} に戻してください: ${workdir}`, `The branch of the dedicated clone has changed. Switch back to ${branch}: ${workdir}`));
+    const leftovers = await tree.stashLeftovers(t(`snpa: ${runId} の書きかけ`, `snpa: unfinished work of ${runId}`)); // 強制終了で残ったもの
     if (leftovers) forgetSetup(outputDir);
-    if (leftovers === "discarded" || leftovers === "not-erased") o.warn?.(`前回の書きかけにレジストリのトークンや Composer の認証情報があるので、stash に退避せず、コミットされていない変更をすべて捨てました: ${workdir}`);
+    if (leftovers === "discarded" || leftovers === "not-erased") o.warn?.(t(
+      `前回の書きかけにレジストリのトークンや Composer の認証情報があるので、stash に退避せず、コミットされていない変更をすべて捨てました: ${workdir}`,
+      `The unfinished work from last time contains a registry token or Composer credential, so all uncommitted changes were discarded instead of stashed: ${workdir}`,
+    ));
     if (leftovers === "not-erased") o.warn?.(`${NOT_ERASED}: ${workdir}`);
     const before = await tree.readFile("HEAD", spec.path);
     await tree.pull(branch, o.signal);
     const after = await tree.readFile("HEAD", spec.path);
     if (!sameText(before, after) && !sameText(after, spec.text)) {
       // 取り込んだ後に止めるので、次は手元の内容を使う。毎回止めると、両方を合わせた内容で進められない
-      throw fatal("SPEC_CONFLICT", `作業ブランチ ${branch} の指示書が、${where}とは別に変更されています。必要な変更を${where}に取り込んでから、もう一度実行してください（次は${where}を、そのまま使います）`);
+      throw fatal("SPEC_CONFLICT", t(
+        `作業ブランチ ${branch} の指示書が、${where}とは別に変更されています。必要な変更を${where}に取り込んでから、もう一度実行してください（次は${where}を、そのまま使います）`,
+        `The spec on the working branch ${branch} has been changed separately from ${where}. Bring the changes you need into ${where} and run again (next time ${where} is used as is)`,
+      ));
     }
   }
   const specCommit = sameText(await tree.readFile("HEAD", spec.path), spec.text)
@@ -131,7 +137,7 @@ function lastStatus(outputDir: string): Status | null {
     return loadStatus(outputDir);
   } catch (e) {
     if (!(e instanceof StatusUnreadableError)) throw e;
-    throw fatal("STATUS_UNREADABLE", `前回の run の ${e.message}\n何も変更していません。${CHECK_SNPA_VERSIONS}`);
+    throw fatal("STATUS_UNREADABLE", t(`前回の run の ${e.message}\n何も変更していません。${CHECK_SNPA_VERSIONS}`, `Previous run: ${e.message}\nNothing was changed. ${CHECK_SNPA_VERSIONS}`));
   }
 }
 
@@ -146,31 +152,31 @@ export function loopStartAfter(previous: Pick<Status, "state" | "loop"> | null, 
 /** cwd のあるリポジトリ */
 async function currentRepo(): Promise<string> {
   const root = await hostGit(process.cwd(), ["rev-parse", "--show-toplevel"]).catch(() => {
-    throw fatal("REPO_NOT_FOUND", `git リポジトリの中ではありません: ${process.cwd()}\n--issue は、対象リポジトリの clone の中で実行してください`);
+    throw fatal("REPO_NOT_FOUND", t(`git リポジトリの中ではありません: ${process.cwd()}\n--issue は、対象リポジトリの clone の中で実行してください`, `Not inside a git repository: ${process.cwd()}\nRun --issue inside a clone of the target repository`));
   });
   return root.replace(/\n$/, "");
 }
 
 async function locateSpec(arg: string): Promise<{ repoRoot: string; spec: Spec }> {
-  const bad = (why: string) => fatal("SPEC_INVALID", `指示書を使えません: ${arg}: ${why}`);
+  const bad = (why: string) => fatal("SPEC_INVALID", t(`指示書を使えません: ${arg}: ${why}`, `Cannot use the spec: ${arg}: ${why}`));
   const stat = lstatSync(resolve(arg), { throwIfNoEntry: false });
-  if (!stat) throw bad("ファイルがありません");
-  if (stat.isSymbolicLink()) throw bad("シンボリックリンクです。リンク先を直接指定してください");
-  if (!stat.isFile()) throw bad("ファイルではありません");
+  if (!stat) throw bad(t("ファイルがありません", "the file does not exist"));
+  if (stat.isSymbolicLink()) throw bad(t("シンボリックリンクです。リンク先を直接指定してください", "it is a symbolic link. Specify the link target directly"));
+  if (!stat.isFile()) throw bad(t("ファイルではありません", "not a file"));
   const real = realpathSync.native(resolve(arg)); // macOS で、大文字と小文字の違うパスを別の run にしない
   const text = readFileSync(real, "utf8");
-  if (!text.trim()) throw bad("空です");
+  if (!text.trim()) throw bad(t("空です", "it is empty"));
   let repoRoot: string;
   try {
     repoRoot = realpathSync.native((await hostGit(dirname(real), ["rev-parse", "--show-toplevel"])).replace(/\n$/, ""));
   } catch {
-    throw bad("git リポジトリの中にありません");
+    throw bad(t("git リポジトリの中にありません", "it is not inside a git repository"));
   }
   const rel = relative(repoRoot, real);
-  if (rel.startsWith("..") || isAbsolute(rel)) throw bad("git リポジトリの中にありません");
+  if (rel.startsWith("..") || isAbsolute(rel)) throw bad(t("git リポジトリの中にありません", "it is not inside a git repository"));
   // 終了コードは、対象なら 0、対象でなければ 1
   const ignored = await hostGit(repoRoot, ["check-ignore", "--", rel]).then(() => true, () => false);
-  if (ignored) throw bad(".gitignore などで無視されています。指示書はコミットして push するので、対象から外してください");
+  if (ignored) throw bad(t(".gitignore などで無視されています。指示書はコミットして push するので、対象から外してください", "it is ignored by .gitignore or similar. The spec is committed and pushed, so stop ignoring it"));
   const path = process.platform === "darwin" ? rel.normalize("NFC") : rel;
   return { repoRoot, spec: { path, text, issue: { title: specTitle(path, text) } } };
 }
@@ -187,18 +193,18 @@ function defaultRunId(path: string): string {
 }
 
 async function checkName(name: string): Promise<string> {
-  const bad = (why: string) => fatal("NAME_INVALID", `--name を使えません: ${JSON.stringify(name)}: ${why}`);
-  if (!RunId.safeParse(name).success) throw bad("使えるのは [A-Za-z0-9._-] だけです");
-  if (/^issue-\d+$/i.test(name)) throw bad("オーケストレーターの run と重なります");
-  await hostGit("/", ["check-ref-format", `refs/heads/ai/${name}`]).catch(() => { throw bad("ブランチ名にできません"); });
+  const bad = (why: string) => fatal("NAME_INVALID", t(`--name を使えません: ${JSON.stringify(name)}: ${why}`, `Cannot use --name: ${JSON.stringify(name)}: ${why}`));
+  if (!RunId.safeParse(name).success) throw bad(t("使えるのは [A-Za-z0-9._-] だけです", "only [A-Za-z0-9._-] can be used"));
+  if (/^issue-\d+$/i.test(name)) throw bad(t("オーケストレーターの run と重なります", "it collides with orchestrator runs"));
+  await hostGit("/", ["check-ref-format", `refs/heads/ai/${name}`]).catch(() => { throw bad(t("ブランチ名にできません", "it cannot be a branch name")); });
   return name;
 }
 
 /** 人の clone の origin。専用の clone は別の場所に作るので、相対パスは絶対パスに直す。 */
 async function originOf(repoRoot: string): Promise<string> {
   const url = (await hostGit(repoRoot, ["config", "--get", "remote.origin.url"]).catch(() => "")).trim();
-  if (!url) throw fatal("ORIGIN_MISSING", `リポジトリに origin がありません: ${repoRoot}`);
-  if (CREDENTIAL_URL.test(url)) throw fatal("CREDENTIAL_IN_CLONE", "origin の URL に認証情報があります。clone はコンテナから読めるので、URL から外してください");
+  if (!url) throw fatal("ORIGIN_MISSING", t(`リポジトリに origin がありません: ${repoRoot}`, `The repository has no origin: ${repoRoot}`));
+  if (CREDENTIAL_URL.test(url)) throw fatal("CREDENTIAL_IN_CLONE", t("origin の URL に認証情報があります。clone はコンテナから読めるので、URL から外してください", "The origin URL contains credentials. The clone is readable from the container, so remove them from the URL"));
   const isPath = !url.includes("://") && !/^[^/]*:/.test(url);
   return isPath ? resolve(repoRoot, url) : url;
 }
@@ -207,11 +213,14 @@ const NAME = /^(?!\.{1,2}$)[A-Za-z0-9._-]+$/;
 
 /** PR を作るリポジトリ。URL から確実に読めるのは github.com だけ。 */
 export function selectRepo(origin: string, given?: string, apiBase = "https://api.github.com"): NonNullable<RunRequest["github"]> {
-  if (!URL.canParse(apiBase)) throw fatal("GITHUB_NOT_CONFIGURED", `--github-api が URL ではありません: ${apiBase}`);
+  if (!URL.canParse(apiBase)) throw fatal("GITHUB_NOT_CONFIGURED", t(`--github-api が URL ではありません: ${apiBase}`, `--github-api is not a URL: ${apiBase}`));
   const fromUrl = origin.match(/^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([^/]+\/[^/]+?)(?:\.git)?\/?$/i)?.[1];
   const [owner, repo, ...rest] = (given ?? fromUrl ?? "").split("/");
-  if (given === undefined && !fromUrl) throw fatal("GITHUB_NOT_CONFIGURED", `origin から GitHub のリポジトリが分かりません: ${origin}\n--github <owner/repo> を付けてください（GitHub Enterprise Server なら --github-api も）`);
-  if (rest.length > 0 || !NAME.test(owner ?? "") || !NAME.test(repo ?? "")) throw fatal("GITHUB_NOT_CONFIGURED", `GitHub のリポジトリは owner/repo の形で指定してください: ${given ?? fromUrl}`);
+  if (given === undefined && !fromUrl) throw fatal("GITHUB_NOT_CONFIGURED", t(
+    `origin から GitHub のリポジトリが分かりません: ${origin}\n--github <owner/repo> を付けてください（GitHub Enterprise Server なら --github-api も）`,
+    `Cannot tell the GitHub repository from origin: ${origin}\nAdd --github <owner/repo> (and --github-api for GitHub Enterprise Server)`,
+  ));
+  if (rest.length > 0 || !NAME.test(owner ?? "") || !NAME.test(repo ?? "")) throw fatal("GITHUB_NOT_CONFIGURED", t(`GitHub のリポジトリは owner/repo の形で指定してください: ${given ?? fromUrl}`, `Specify the GitHub repository as owner/repo: ${given ?? fromUrl}`));
   return { owner: owner!, repo: repo!, apiBase };
 }
 
@@ -220,10 +229,13 @@ async function createClone(o: { origin: string; branch: string; base?: string; r
   const remote = (args: string[]) =>
     hostGit("/", args, { signal: o.signal }).catch((e: Error) => {
       o.signal.throwIfAborted();
-      throw new RunFailure("CLONE_FAILED", `リポジトリを取得できません: ${e.message}`, true);
+      throw new RunFailure("CLONE_FAILED", t(`リポジトリを取得できません: ${e.message}`, `Cannot fetch the repository: ${e.message}`), true);
     });
   if (await remote(["ls-remote", "--heads", o.origin, `refs/heads/${o.branch}`])) {
-    throw fatal("BRANCH_EXISTS", `リモートに ${o.branch} がすでにあります。別の人やマシンの run に積まないよう、--name で別の名前を付けてください`);
+    throw fatal("BRANCH_EXISTS", t(
+      `リモートに ${o.branch} がすでにあります。別の人やマシンの run に積まないよう、--name で別の名前を付けてください`,
+      `${o.branch} already exists on the remote. To avoid adding to a run of another person or machine, give another name with --name`,
+    ));
   }
   const tmp = join(o.runDir, "work.tmp");
   rmSync(tmp, { recursive: true, force: true }); // 前回、途中で落ちたもの
@@ -236,15 +248,15 @@ function readRequest(path: string): RunRequest {
   try {
     return RunRequest.parse(JSON.parse(readFileSync(path, "utf8")));
   } catch (e) {
-    throw fatal("REQUEST_INVALID", `前回の request.json を読めません。--name で別の run にしてください: ${path}: ${(e as Error).message}`);
+    throw fatal("REQUEST_INVALID", t(`前回の request.json を読めません。--name で別の run にしてください: ${path}: ${(e as Error).message}`, `Cannot read the previous request.json. Use --name to make another run: ${path}: ${(e as Error).message}`));
   }
 }
 
 /** 別の run に積まないよう、前回と同じ対象か確かめ、git の設定を引き継ぐ。 */
 function checkSameRun(last: RunRequest, now: { spec: Spec; github: NonNullable<RunRequest["github"]>; base?: string; runId: string }): RunRequest["git"] {
-  const differ = (what: string, was: string) => fatal("RUN_MISMATCH", `${now.runId} は、${what}が違う run です（前回: ${was}）。--name で別の名前を付けてください`);
-  if (last.specPath !== now.spec.path) throw differ("指示書", last.specPath);
-  if (last.github?.apiBase !== now.github.apiBase) throw differ("GitHub の API", last.github?.apiBase ?? "無し");
-  if (now.base !== undefined && now.base !== last.git.baseBranch) throw differ("起点のブランチ", last.git.baseBranch);
+  const differ = (what: string, was: string) => fatal("RUN_MISMATCH", t(`${now.runId} は、${what}が違う run です（前回: ${was}）。--name で別の名前を付けてください`, `${now.runId} is a run with a different ${what} (previous: ${was}). Give another name with --name`));
+  if (last.specPath !== now.spec.path) throw differ(t("指示書", "spec"), last.specPath);
+  if (last.github?.apiBase !== now.github.apiBase) throw differ(t("GitHub の API", "GitHub API"), last.github?.apiBase ?? t("無し", "none"));
+  if (now.base !== undefined && now.base !== last.git.baseBranch) throw differ(t("起点のブランチ", "base branch"), last.git.baseBranch);
   return last.git;
 }

@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { t } from "@snpa/common";
 import type { AuthEnv } from "./auth.js";
 import { HELPER_PORT, startHelper, type HelperOptions } from "./helper-container.js";
 
@@ -25,4 +26,4 @@ export const claudeEnv = (auth: AuthEnv): Record<string, string> => ({
 
 /** Claude の API への中継を起動する。本物の認証情報は、標準入力で渡すのでホストからも見えない。 */
 export const startProxy = ({ auth, ...opts }: HelperOptions & { auth: AuthEnv }) =>
-  startHelper({ ...opts, what: "Claude の API への中継用", alias: PROXY_ALIAS, source: PROXY_SOURCE, config: proxyConfig(auth) });
+  startHelper({ ...opts, what: t("Claude の API への中継用", "Claude API relay"), alias: PROXY_ALIAS, source: PROXY_SOURCE, config: proxyConfig(auth) });

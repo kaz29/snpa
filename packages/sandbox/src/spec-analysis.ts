@@ -1,15 +1,16 @@
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { z } from "zod";
-import { Blocker, type Resolution, type RunRequest } from "@snpa/common";
+import { Blocker, t, type Resolution, type RunRequest } from "@snpa/common";
 import { RunFailure } from "./flow.js";
 import { isInHistory } from "./workspace.js";
 
 /** 不明点が無ければ空 */
-export const Blockers = z.array(Blocker).refine((bs) => new Set(bs.map((b) => b.id)).size === bs.length, "id が重複しています");
+export const Blockers = z.array(Blocker).refine((bs) => new Set(bs.map((b) => b.id)).size === bs.length, t("id が重複しています", "ids are duplicated"));
 export const SpecAnalysis = z.object({ blockers: Blockers });
 
 /** blockers の各項目の書き方。どのフェーズでも同じ */
+// i18n-ignore: AI への指示文
 export const BLOCKER_FIELDS = `  - id: 内容の分かる短い英数字（例: max-upload-size）。重複させず、resolutions の blockerId も使わない
   - kind: spec_ambiguity（仕様が曖昧・矛盾している）、missing_dependency（前提となる機能や変更が無い）、missing_info（決めるための情報が足りない）、other
   - question: 人がこれだけを読んで答えられる、具体的な質問
@@ -18,6 +19,7 @@ export const BLOCKER_FIELDS = `  - id: 内容の分かる短い英数字（例: 
   - options: 考えられる選択肢。確認していないことを事実のように書かない`;
 
 /** 役割と守ること。スタックのプロンプトでは変えられない */
+// i18n-ignore: AI への指示文
 const FRAME = `あなたは、指示書をもとに実装を始める前の仕様分析を担当する。指示書と、作業ディレクトリにあるリポジトリのコードを読み、人に確認しないと実装を進められない不明点を見つける。
 
 - 入力は JSON で渡される。specText が指示書、conventions がこのプロジェクトの規約。
@@ -31,6 +33,7 @@ const FRAME = `あなたは、指示書をもとに実装を始める前の仕�
 ${BLOCKER_FIELDS}
 - 指示書と同じ言語で書く。`;
 
+// i18n-ignore: AI への指示文
 const DEFAULT_PROMPT = `## 進め方
 1. 指示書を読み、求められている動作と受け入れ条件を整理する。
 2. 関係するコード、テスト、ドキュメントを読み、指示書の前提が実際のコードと合っているかを確かめる。
@@ -73,32 +76,35 @@ export function renameAnswered(blockers: Blocker[], resolutions: Resolution[]): 
 export function checkResolutions(req: RunRequest, specText: string, warn: (message: string) => void): void {
   const missing = req.resolutions.filter((r) => r.specCommit && !isInHistory(req.workdir, r.specCommit));
   if (missing.length === 0) return;
-  const show = (rs: Resolution[]) => rs.map((r) => `${r.blockerId}（${r.specCommit}）`).join(", ");
+  const show = (rs: Resolution[]) => rs.map((r) => t(`${r.blockerId}（${r.specCommit}）`, `${r.blockerId} (${r.specCommit})`)).join(", ");
   const lost = missing.filter((r) => !specText.includes(r.answer));
   if (lost.length > 0) {
     throw new RunFailure(
       "SPEC_NOT_APPLIED",
-      `承認済みの回答が作業ブランチの仕様にありません: ${show(lost)}\n反映のコミットを取り込むか、回答の文面を ${req.specPath} に書き戻してから再開してください`,
+      t(
+        `承認済みの回答が作業ブランチの仕様にありません: ${show(lost)}\n反映のコミットを取り込むか、回答の文面を ${req.specPath} に書き戻してから再開してください`,
+        `Approved answers are not in the spec on the working branch: ${show(lost)}\nBring in the commit that applied them, or write the answers back into ${req.specPath}, then resume`,
+      ),
       false,
     );
   }
-  warn(`回答を反映したコミットが履歴にありませんが、文面が仕様にあるので続けます: ${show(missing)}`);
+  warn(t(`回答を反映したコミットが履歴にありませんが、文面が仕様にあるので続けます: ${show(missing)}`, `The commit that applied the answers is not in the history, but the text is in the spec, so continuing: ${show(missing)}`));
 }
 
 /** 指示書を読む。ホスト側で読むので、リンクを含めて workdir の外を指すものは使わない。 */
 export function readSpec(req: RunRequest): string {
-  const bad = (why: string) => new RunFailure("SPEC_INVALID", `指示書を使えません: ${req.specPath}: ${why}`, false);
+  const bad = (why: string) => new RunFailure("SPEC_INVALID", t(`指示書を使えません: ${req.specPath}: ${why}`, `Cannot use the spec: ${req.specPath}: ${why}`), false);
   const root = realpathSync(req.workdir);
   let path: string;
   try {
     path = realpathSync(resolve(req.workdir, req.specPath));
   } catch (e) {
-    throw bad((e as NodeJS.ErrnoException).code === "ENOENT" ? "ファイルがありません" : (e as Error).message);
+    throw bad((e as NodeJS.ErrnoException).code === "ENOENT" ? t("ファイルがありません", "the file does not exist") : (e as Error).message);
   }
   const rel = relative(root, path);
-  if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) throw bad("workdir の外を指しています");
-  if (!statSync(path).isFile()) throw bad("ファイルではありません");
+  if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) throw bad(t("workdir の外を指しています", "it points outside workdir"));
+  if (!statSync(path).isFile()) throw bad(t("ファイルではありません", "not a file"));
   const text = readFileSync(path, "utf8");
-  if (!text.trim()) throw bad("空です");
+  if (!text.trim()) throw bad(t("空です", "it is empty"));
   return text;
 }

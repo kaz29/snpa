@@ -24,3 +24,12 @@ AI の質問と回答案には「指示書と同じ言語で書く」と指示�
 ## 対象外
 - snpa 自身の表示の英訳
 - AI への指示文の英訳
+
+
+## 確定事項（Issue #175 / 承認: kaz）
+
+### examples-conventions-lang: 同梱スタックの `conventions.md` を英語にすると、`examples/stacks/` の 3 つのサンプル（nestjs-prisma、nextjs-prisma、php-cakephp-postgres）の `conventions.md` が、同梱の規約を日本語の行のまま写しているため食い違います。サンプルの規約はどうしますか。(A) 3 つの `conventions.md` を全文英語にする、(B) 同梱から写した 3 行だけを英語にする、(C) サンプルは日本語のまま変えず、写しを確かめるテストのほうを変える。
+
+`examples/stacks/` の 3 つのサンプル（nestjs-prisma、nextjs-prisma、php-cakephp-postgres）の `conventions.md` も、意味を変えずに全文を英語にする。同梱の規約から写した行は、英語にした同梱の `conventions.md` の行と一字一句同じにする。サンプルの `stack.yaml` のコメントと、レビューの観点（`reviewPoints`）がある場合はそれも英語にする。コマンド、宛先、環境変数などの設定は変えない。
+
+`packages/sandbox/test/examples.test.ts` の、同梱の規約の行がサンプルに含まれることを確かめるテストは残す。日本語の文言を照合している箇所は、同じ内容を確かめる英語の文言に直す。

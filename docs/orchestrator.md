@@ -525,7 +525,8 @@ url=$(jq -r '.pr.url // empty' <<<"$input")
 
 export GH_TOKEN="$REVIEW_GITHUB_TOKEN"
 # Draft のまま呼ばれることがあるので、PR の状態を確かめる
-[ "$(gh pr view "$url" --json isDraft --jq .isDraft)" = false ] || exit 0
+is_draft=$(gh pr view "$url" --json isDraft --jq .isDraft) # 代入にして、gh の失敗で止める
+[ "$is_draft" = false ] || exit 0
 # 2 回呼ばれても、コメントは 1 件にする
 marker="<!-- snpa-delivery:$delivery -->"
 bodies=$(gh pr view "$url" --json comments --jq '.comments[].body')

@@ -35,7 +35,7 @@ The person is running `snpa start`. You tell the person the questions of stopped
 - Do not write to GitHub
 - Adding `ai:ready`, stopping a run in progress, and merging are for the person to do. Do not start or stop `snpa start`
 - Do not write project information to public places, search terms, or notifications
-- Only the project name of `--all` may be written in a notification, to tell runs apart
+- The one exception: with `--all`, the project name may be written in a notification, to tell runs apart
 
 ## Steps
 Run the commands in the form written. Run the forms that start with `node` at the root of the project you are working in. Use absolute paths for `<runsRoot>` and `<dir>`.

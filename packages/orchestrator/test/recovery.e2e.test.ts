@@ -130,6 +130,7 @@ describe("e2e: 失敗と再起動からの復旧", () => {
     await settle(s.orch);
     const { issueTitle: _, ...old } = stateOf(s, 91);
     saveState(s.config.runsRoot, { ...old, status: "running" });
+    rmSync(join(dirOf(s, 91), "out", "status.json")); // 実行中に落ちたので、前の回の status.json は退避されている
     Object.assign(s.tracker.issues.get("91")!, { title: "[ok] 今の題名", labels: ["ai:running"] });
     const orch2 = s.make();
     orch2.recover();

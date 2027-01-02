@@ -1,4 +1,4 @@
-import type { RunRequest } from "@snpa/common";
+import { t, type RunRequest } from "@snpa/common";
 import type { Finding, Findings } from "./findings.js";
 import { RunFailure } from "./flow.js";
 import { inertMarkdown } from "./markdown.js";
@@ -11,7 +11,7 @@ const REQUEST_TIMEOUT_MS = 30_000;
 const TITLE_CHARS = 200;
 const SECTION_CHARS = 15_000;
 const PLACE_CHARS = 300;
-const OMITTED = "（長いので省略）";
+const OMITTED = t("（長いので省略）", "(omitted because it is too long)");
 
 export interface GitHubAccess {
   owner: string;
@@ -22,8 +22,8 @@ export interface GitHubAccess {
 
 /** Claude を動かした後に、PR を作れないと分かることがないよう、始める前に呼ぶ */
 export function selectGitHub(req: RunRequest, env: NodeJS.ProcessEnv): GitHubAccess {
-  const missing = [!req.github && "request の github", !env.GITHUB_TOKEN && "環境変数 GITHUB_TOKEN"].filter(Boolean);
-  if (missing.length > 0) throw new RunFailure("GITHUB_NOT_CONFIGURED", `PR を作るための設定がありません: ${missing.join("、")}`, false);
+  const missing = [!req.github && t("request の github", "github in the request"), !env.GITHUB_TOKEN && t("環境変数 GITHUB_TOKEN", "environment variable GITHUB_TOKEN")].filter(Boolean);
+  if (missing.length > 0) throw new RunFailure("GITHUB_NOT_CONFIGURED", t(`PR を作るための設定がありません: ${missing.join("、")}`, `Settings needed to create the PR are missing: ${missing.join(", ")}`), false);
   return { ...req.github!, token: env.GITHUB_TOKEN! };
 }
 
@@ -73,7 +73,7 @@ export async function ensurePullRequest(gh: GitHubAccess, input: PullRequestInpu
       if (!filled.ok) {
         const e = failure(filled);
         if (e.retryable) throw e;
-        warn(`PR の本文にレビューの結果を書けません: ${e.message}`); // 実装は PR にあるので、失敗にはしない
+        warn(t(`PR の本文にレビューの結果を書けません: ${e.message}`, `Cannot write the review result into the PR body: ${e.message}`)); // 実装は PR にあるので、失敗にはしない
       }
     }
     return { number: open.number, url: open.html_url, created: false };
@@ -82,7 +82,7 @@ export async function ensurePullRequest(gh: GitHubAccess, input: PullRequestInpu
   const create = (asDraft: boolean) => callGitHub(gh, "POST", path, { title, body, head: branch, base, draft: asDraft }, signal);
   let res = await create(draft);
   if (draft && !draftOnly && res.status === 422 && /draft pull requests are not supported/i.test(res.text)) {
-    warn("リポジトリが Draft に対応していないので、普通の PR を作ります");
+    warn(t("リポジトリが Draft に対応していないので、普通の PR を作ります", "The repository does not support drafts, so a regular PR is created"));
     res = await create(false);
   }
   if (!res.ok) throw failure(res);
@@ -121,7 +121,7 @@ export async function callGitHub(gh: GitHubAccess, method: string, path: string,
   } catch (e) {
     signal.throwIfAborted();
     const { message, cause } = e as Error;
-    throw new RunFailure(errorCode, `${what} に失敗しました: ${message}${cause instanceof Error ? `: ${cause.message}` : ""}`, true);
+    throw new RunFailure(errorCode, t(`${what} に失敗しました: ${message}`, `${what} failed: ${message}`) + (cause instanceof Error ? `: ${cause.message}` : ""), true);
   }
 }
 
@@ -132,26 +132,27 @@ function failure(r: Reply): RunFailure {
   const exists = r.status === 422 && /pull request already exists/i.test(r.text);
   // fine-grained PAT に Contents が無いと、PR の権限があってもこうなる
   const unreadable = r.status === 422 && /not all refs are readable/i.test(r.text);
-  const hint = unreadable ? "\nGITHUB_TOKEN に、このリポジトリの Contents の読み取り権限を足してください" : !r.rateLimited && [401, 403, 404].includes(r.status) ? "\nGITHUB_TOKEN に、このリポジトリの Pull requests への書き込み権限があるか確かめてください" : "";
-  return new RunFailure("PR_FAILED", `PR を用意できません: ${detail}${hint}`, r.status >= 500 || r.rateLimited || exists);
+  const hint = unreadable ? t("\nGITHUB_TOKEN に、このリポジトリの Contents の読み取り権限を足してください", "\nAdd read permission for Contents of this repository to GITHUB_TOKEN")
+    : !r.rateLimited && [401, 403, 404].includes(r.status) ? t("\nGITHUB_TOKEN に、このリポジトリの Pull requests への書き込み権限があるか確かめてください", "\nCheck that GITHUB_TOKEN has write permission for Pull requests of this repository") : "";
+  return new RunFailure("PR_FAILED", t(`PR を用意できません: ${detail}${hint}`, `Cannot prepare the PR: ${detail}${hint}`), r.status >= 500 || r.rateLimited || exists);
 }
 
-export const noChanges = (detail: string) => new RunFailure("NO_CHANGES", `承認されましたが、base との差分がありません: ${detail}`, false);
+export const noChanges = (detail: string) => new RunFailure("NO_CHANGES", t(`承認されましたが、base との差分がありません: ${detail}`, `Approved, but there is no difference from base: ${detail}`), false);
 
 const pullRequestBody = ({ id }: RunRequest["issue"], details: string) => [id !== undefined && `Closes #${id}`, details].filter(Boolean).join("\n\n") + "\n";
 
 /** 承認の前に開く PR の題名と本文 */
 export const earlyPullRequestText = (issue: RunRequest["issue"]): Pick<PullRequestInput, "title" | "body"> => ({
   title: issueTitle(issue, TITLE_CHARS),
-  body: pullRequestBody(issue, PENDING_LINES.ja),
+  body: pullRequestBody(issue, t(PENDING_LINES.ja, PENDING_LINES.en)),
 });
 
 export function pullRequestText(issue: RunRequest["issue"], review: Findings): Pick<PullRequestInput, "title" | "body" | "details"> {
   const should = review.findings.filter((f) => f.severity === "should");
   const summary = fit(review.summary, SECTION_CHARS);
   const details = [
-    `## レビューの要約\n${summary.text || "（なし）"}${summary.cut ? `\n\n${OMITTED}` : ""}`,
-    should.length > 0 && `## 直すかを人が決める指摘（${should.length} 件）\n\n${findingList(should)}`,
+    `## ${t("レビューの要約", "Review summary")}\n${summary.text || t("（なし）", "(none)")}${summary.cut ? `\n\n${OMITTED}` : ""}`,
+    should.length > 0 && `## ${t(`直すかを人が決める指摘（${should.length} 件）`, `Findings for a human to decide on (${should.length})`)}\n\n${findingList(should)}`,
   ].filter(Boolean).join("\n\n");
   return { title: issueTitle(issue, TITLE_CHARS), body: pullRequestBody(issue, details), details };
 }
@@ -171,7 +172,7 @@ function findingList(findings: Finding[]): string {
     const suggestion = fit(f.suggestion, rest - heading.length - problem.text.length);
     cut = problem.cut || suggestion.cut;
     // コードブロックや箇条書きは、行頭から始めないと形が変わる
-    const label = BLOCK_START.test(suggestion.text) ? "**案**:\n\n" : "**案**: ";
+    const label = BLOCK_START.test(suggestion.text) ? t("**案**:\n\n", "**Suggestion**:\n\n") : t("**案**: ", "**Suggestion**: ");
     const block = [[heading, problem.text].filter(Boolean).join("\n"), suggestion.text && label + suggestion.text].filter(Boolean).join("\n\n");
     blocks.push(block);
     rest -= block.length;

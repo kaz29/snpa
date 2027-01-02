@@ -1,3 +1,5 @@
+import { t } from "@snpa/common";
+
 /** コンテナ内の Claude CLI に渡せる認証情報の環境変数。先にあるものを優先する。 */
 export const AUTH_ENV = ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"] as const;
 export type AuthEnv = (typeof AUTH_ENV)[number];
@@ -17,7 +19,7 @@ export const HOST_CREDENTIAL_ENV: readonly string[] = [
   ...AUTH_ENV, "ANTHROPIC_AUTH_TOKEN", "GITHUB_TOKEN", "GH_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "COPILOT_GITHUB_TOKEN",
 ];
 
-const READABLE = "作業用コンテナの中の AI が読めるので、";
+const READABLE = t("作業用コンテナの中の AI が読めるので、", "The AI in the work container can read it, so ");
 
 /**
  * value が、作業用コンテナに渡さない認証情報なら、その説明を返す。値は含めない。末尾の改行などの違いは無視する。
@@ -27,10 +29,18 @@ export function hostCredentialProblem(env: NodeJS.ProcessEnv, what: string, valu
   const trimmed = value?.trim();
   if (!trimmed) return null;
   const same = HOST_CREDENTIAL_ENV.filter((k) => env[k]?.trim() === trimmed);
-  if (same.length) return `${what} の値が、${same.join("、")} と同じです。${READABLE}読み取りだけができる別の認証情報を設定してください`;
+  if (same.length) {
+    return t(
+      `${what} の値が、${same.join("、")} と同じです。${READABLE}読み取りだけができる別の認証情報を設定してください`,
+      `The value of ${what} is the same as ${same.join(", ")}. ${READABLE}set a separate read-only credential`,
+    );
+  }
   // gh の保存先にだけあるトークンは、環境変数と比べても見つからない
   if (trimmed.startsWith("gho_")) {
-    return `${what} の値が gho_ で始まります。gh auth token などの OAuth のトークンは、ふつうリポジトリに書き込めます。${READABLE}読み取りだけができる専用のトークン（GitHub Packages なら、read:packages だけを付けた classic PAT）を設定してください`;
+    return t(
+      `${what} の値が gho_ で始まります。gh auth token などの OAuth のトークンは、ふつうリポジトリに書き込めます。${READABLE}読み取りだけができる専用のトークン（GitHub Packages なら、read:packages だけを付けた classic PAT）を設定してください`,
+      `The value of ${what} starts with gho_. OAuth tokens such as the one from gh auth token can usually write to repositories. ${READABLE}set a dedicated read-only token (for GitHub Packages, a classic PAT with only read:packages)`,
+    );
   }
   return null;
 }

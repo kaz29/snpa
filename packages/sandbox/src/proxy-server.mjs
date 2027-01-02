@@ -1,5 +1,5 @@
 /* 中継用コンテナの中で動く本体（docs/impl-loop.md「認証情報の中継」）。`node -e` で渡すので、1 ファイルで依存なしに保つ。
- * 標準入力の 1 行目で設定 { host, port, upstream, header, value } を受け取り、標準入力が閉じたら終わる。 */
+ * 標準入力の 1 行目で設定 { host, port, lang, upstream, header, value } を受け取り、標準入力が閉じたら終わる。 */
 import http from "node:http";
 import https from "node:https";
 
@@ -22,6 +22,10 @@ const SOURCES = new Set(["base64", "text", "content"]);
 /** API が受け付ける本文の上限は 32 MB */
 const MAX_BODY = 40 * 1024 * 1024;
 
+/** 設定の lang で決まる。@snpa/common は import できない */
+let lang = "ja";
+const t = (ja, en) => (lang === "en" ? en : ja);
+
 class Refused extends Error {}
 const refuse = (what, value) => {
   throw new Refused(value === undefined ? what : `${what}: ${JSON.stringify(value)?.slice(0, 200)}`);
@@ -29,29 +33,29 @@ const refuse = (what, value) => {
 const isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 
 function checkTools(tools) {
-  if (!Array.isArray(tools)) refuse("tools の形が不正です");
-  for (const t of tools) {
-    if (!isObject(t)) refuse("tools の形が不正です");
+  if (!Array.isArray(tools)) refuse(t("tools の形が不正です", "the shape of tools is invalid"));
+  for (const tool of tools) {
+    if (!isObject(tool)) refuse(t("tools の形が不正です", "the shape of tools is invalid"));
     // 種類の無いものと custom は、呼び出し側が動かすツール。それ以外は API の側で動くものがある
-    if (t.type !== undefined && t.type !== "custom") refuse("通さない種類のツールです", t.type);
+    if (tool.type !== undefined && tool.type !== "custom") refuse(t("通さない種類のツールです", "this type of tool is not allowed"), tool.type);
   }
 }
 
 /** 文字列か、ブロックの配列 */
 function checkContent(content) {
   if (content === undefined || typeof content === "string") return;
-  if (!Array.isArray(content)) refuse("本文のブロックの形が不正です");
+  if (!Array.isArray(content)) refuse(t("本文のブロックの形が不正です", "the shape of a content block is invalid"));
   for (const b of content) {
-    if (!isObject(b)) refuse("本文のブロックの形が不正です");
-    if (!BLOCKS.has(b.type)) refuse("通さない種類のブロックです", b.type);
+    if (!isObject(b)) refuse(t("本文のブロックの形が不正です", "the shape of a content block is invalid"));
+    if (!BLOCKS.has(b.type)) refuse(t("通さない種類のブロックです", "this type of block is not allowed"), b.type);
     if (b.type === "image" || b.type === "document") {
-      if (!isObject(b.source) || !SOURCES.has(b.source.type)) refuse("通さない取得元です", b.source?.type);
+      if (!isObject(b.source) || !SOURCES.has(b.source.type)) refuse(t("通さない取得元です", "this source is not allowed"), b.source?.type);
       if (b.source.type === "content") checkContent(b.source.content);
     }
     if (b.type === "tool_result" || b.type === "search_result") checkContent(b.content);
     if (b.type === "tool_addition" || b.type === "tool_removal") {
       if (b.tool?.type === "tool_definition") checkTools([b.tool.definition]);
-      else if (b.tool?.type !== "tool_reference") refuse("通さないツールの指定です", b.tool?.type);
+      else if (b.tool?.type !== "tool_reference") refuse(t("通さないツールの指定です", "this tool specification is not allowed"), b.tool?.type);
     }
   }
 }
@@ -62,15 +66,15 @@ function inspect(text) {
   try {
     body = JSON.parse(text);
   } catch {
-    refuse("本文が JSON ではありません");
+    refuse(t("本文が JSON ではありません", "the body is not JSON"));
   }
-  if (!isObject(body)) refuse("本文がオブジェクトではありません");
-  for (const key of Object.keys(body)) if (!FIELDS.has(key)) refuse("通さない項目です", key);
+  if (!isObject(body)) refuse(t("本文がオブジェクトではありません", "the body is not an object"));
+  for (const key of Object.keys(body)) if (!FIELDS.has(key)) refuse(t("通さない項目です", "this field is not allowed"), key);
   if (body.tools !== undefined) checkTools(body.tools);
   checkContent(body.system);
-  if (!Array.isArray(body.messages)) refuse("messages の形が不正です");
+  if (!Array.isArray(body.messages)) refuse(t("messages の形が不正です", "the shape of messages is invalid"));
   for (const m of body.messages) {
-    if (!isObject(m)) refuse("messages の形が不正です");
+    if (!isObject(m)) refuse(t("messages の形が不正です", "the shape of messages is invalid"));
     checkContent(m.content);
   }
   // 受け取った文字列は送らない。同じ名前の項目が 2 つあるときなど、API と読み方が違うと検査をすり抜ける
@@ -79,12 +83,12 @@ function inspect(text) {
 
 async function readBody(req) {
   // 圧縮されていると中身を調べられない
-  if ((req.headers["content-encoding"] ?? "identity") !== "identity") refuse("圧縮された本文は通しません");
+  if ((req.headers["content-encoding"] ?? "identity") !== "identity") refuse(t("圧縮された本文は通しません", "compressed bodies are not allowed"));
   const chunks = [];
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > MAX_BODY) refuse("本文が大きすぎます");
+    if (size > MAX_BODY) refuse(t("本文が大きすぎます", "the body is too large"));
     chunks.push(chunk);
   }
   return Buffer.concat(chunks).toString("utf8");
@@ -97,7 +101,7 @@ function serve({ host, upstream, header, value, port }) {
     // 完全一致で比べる。`http://other/v1/messages` のような書き方も、ここで断る
     const path = req.url.split("?")[0];
     if (!ALLOWED.has(`${req.method} ${path}`)) {
-      console.log(`中継しない要求を断りました: ${req.method} ${path.slice(0, 200)}`);
+      console.log(t(`中継しない要求を断りました: ${req.method} ${path.slice(0, 200)}`, `Refused a request that is not relayed: ${req.method} ${path.slice(0, 200)}`));
       res.writeHead(403).end();
       return;
     }
@@ -109,7 +113,7 @@ function serve({ host, upstream, header, value, port }) {
         body = inspect(await readBody(req));
       } catch (e) {
         if (!(e instanceof Refused)) return void res.destroy(); // 呼び出し側が途中で切った
-        const message = `snpa の中継が要求を断りました: ${e.message}`;
+        const message = t(`snpa の中継が要求を断りました: ${e.message}`, `The snpa relay refused the request: ${e.message}`);
         console.log(message);
         // API のエラーと同じ形で返す。400 なら Claude CLI はやり直さず、理由を出して終わる
         res.writeHead(400, { "content-type": "application/json", connection: "close" });
@@ -127,7 +131,7 @@ function serve({ host, upstream, header, value, port }) {
     });
     out.on("error", (e) => {
       if (res.destroyed) return; // 呼び出し側が先に切った
-      console.log(`API に接続できません: ${e.code ?? e.message}`);
+      console.log(t(`API に接続できません: ${e.code ?? e.message}`, `Cannot connect to the API: ${e.code ?? e.message}`));
       if (res.headersSent) res.destroy();
       else res.writeHead(502).end();
     });
@@ -151,7 +155,9 @@ process.stdin.on("data", (chunk) => {
   if (end < 0) return;
   started = true;
   console.log("configured");
-  serve(JSON.parse(text.slice(0, end)));
+  const config = JSON.parse(text.slice(0, end));
+  lang = config.lang;
+  serve(config);
   text = "";
 });
 // CLI が強制終了されても、認証情報を持ったまま残らない

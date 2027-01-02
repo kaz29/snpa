@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import type { Blocker } from "@snpa/common";
+import { t, type Blocker } from "@snpa/common";
 import type { AuthEnv } from "./auth.js";
 import { askClaude } from "./claude.js";
 import { COMMAND_TIMEOUT_MS, type ExecResult, type Sandbox } from "./container.js";
@@ -72,16 +72,16 @@ export class ImplLoop {
       try {
         this.previous = loadFindings(outputDir);
       } catch (e) {
-        warn(`前回の指摘を読めないので、渡さずに続けます: ${(e as Error).message}`);
+        warn(t(`前回の指摘を読めないので、渡さずに続けます: ${(e as Error).message}`, `Cannot read the previous findings, so continuing without them: ${(e as Error).message}`));
       }
       return;
     }
     clearFindings(outputDir); // 今のブランチには無いコードへの指摘
-    log("実装を始める前に、今あるテストが通るかを確かめます");
+    log(t("実装を始める前に、今あるテストが通るかを確かめます", "Before implementing, checking that the existing tests pass"));
     await this.stage();
     const [test] = await this.check(0, ["test"], { setup: false });
     if (!test!.ok) {
-      throw new RunFailure("BASELINE_TESTS_FAILED", `実装を始める前から、テストが通りません。直してから再開してください\n${describe(test!)}`, false);
+      throw new RunFailure("BASELINE_TESTS_FAILED", t(`実装を始める前から、テストが通りません。直してから再開してください\n${describe(test!)}`, `The tests fail even before implementation. Fix them and then resume\n${describe(test!)}`), false);
     }
   }
 
@@ -126,7 +126,7 @@ export class ImplLoop {
     let checks = before;
     let blockers: Blocker[] = [];
     for (let attempt = 1; attempt <= PROD_ATTEMPTS; attempt++) {
-      if (attempt > 1) log(`確認が通らなかったので、修正します（${attempt - 1}/${PROD_ATTEMPTS - 1}）`);
+      if (attempt > 1) log(t(`確認が通らなかったので、修正します（${attempt - 1}/${PROD_ATTEMPTS - 1}）`, `The checks did not pass, so fixing (${attempt - 1}/${PROD_ATTEMPTS - 1})`));
       const result = await this.ask("prod_impl", ImplResult, { loop, ...this.commands(), previousFindings: this.previous?.findings, checks });
       summaries.push(result.summary.trim());
       blockers = result.blockers;
@@ -135,7 +135,7 @@ export class ImplLoop {
       checks = [...reverted, ...(await this.check(loop, stack.lint ? ["test", "lint"] : ["test"]))];
       if (checks.every((c) => c.ok)) break;
     }
-    if (blockers.length === 0 && checks.some((c) => !c.ok)) summaries.push("（テストか lint が通らないままのコミット）");
+    if (blockers.length === 0 && checks.some((c) => !c.ok)) summaries.push(t("（テストか lint が通らないままのコミット）", "(committed while tests or lint still fail)"));
     await this.commit(loop, "prod_impl", summaries.join("\n\n"));
     return { blockers, checks };
   }
@@ -178,12 +178,12 @@ export class ImplLoop {
   /** テストか lint が通らないまま、修正の回数を使い切った。レビューはしていないので review_result は出さない。 */
   private recordFailure(loop: number, failed: Check[]): void {
     const { ctx, warn } = this.o;
-    const summary = `テストか lint が通らないため、レビューを省きました（ループ ${loop}）`;
+    const summary = t(`テストか lint が通らないため、レビューを省きました（ループ ${loop}）`, `Skipped the review because tests or lint fail (loop ${loop})`);
     warn(summary);
     const finding: Finding = {
       severity: "must", file: "", line: null,
-      problem: `テストか lint が通らない\n${failed.map(describe).join("\n")}`,
-      suggestion: "失敗の原因を調べて直す",
+      problem: t(`テストか lint が通らない\n${failed.map(describe).join("\n")}`, `Tests or lint fail\n${failed.map(describe).join("\n")}`),
+      suggestion: t("失敗の原因を調べて直す", "Investigate the cause of the failure and fix it"),
     };
     // 前の指摘は、直ったかをまだ確かめていないので残す
     const { findings = [], checksFailed } = this.previous ?? {};
@@ -219,12 +219,15 @@ export class ImplLoop {
   private async stage(): Promise<Check[]> {
     await this.o.sandbox.restart();
     const reverted = await this.o.tree.stage(this.o.protect);
-    if (reverted.length > 0) this.o.warn(`変えられないファイル（指示書か CI の定義）を元に戻しました: ${reverted.join(", ")}`);
+    if (reverted.length > 0) this.o.warn(t(`変えられないファイル（指示書か CI の定義）を元に戻しました: ${reverted.join(", ")}`, `Restored files that must not be changed (the spec or CI definitions): ${reverted.join(", ")}`));
     const filters = await this.o.tree.revertFilters();
     if (filters.length === 0) return [];
-    this.o.warn(`filter を使う .gitattributes を元に戻しました: ${filters.join(", ")}`);
-    const output = `次のファイルへの変更は、元に戻しました: ${filters.join(", ")}\nこのリポジトリでは、Git LFS などの filter を使えません。filter を使わない方法にしてください`;
-    return [{ command: ".gitattributes の確認", ok: false, exitCode: null, note: "filter は使えません", output }];
+    this.o.warn(t(`filter を使う .gitattributes を元に戻しました: ${filters.join(", ")}`, `Restored .gitattributes files that use a filter: ${filters.join(", ")}`));
+    const output = t(
+      `次のファイルへの変更は、元に戻しました: ${filters.join(", ")}\nこのリポジトリでは、Git LFS などの filter を使えません。filter を使わない方法にしてください`,
+      `Changes to these files were reverted: ${filters.join(", ")}\nFilters such as Git LFS cannot be used in this repository. Use a way that does not need a filter`,
+    );
+    return [{ command: t(".gitattributes の確認", ".gitattributes check"), ok: false, exitCode: null, note: t("filter は使えません", "filters cannot be used"), output }];
   }
 
   /** stage した内容でコマンドを実行する。コマンドが作ったものや書き換えは捨てる。 */
@@ -235,7 +238,7 @@ export class ImplLoop {
     // AI が依存を変えていれば入れ直す。ロックファイルどおりに入らなければ、テストの失敗と同じく AI に直させる
     const broken = setup ? await sandbox.setup(limits) : null;
     if (broken) {
-      log(`setup に失敗しました: ${broken.command}`);
+      log(t(`setup に失敗しました: ${broken.command}`, `setup failed: ${broken.command}`));
       results.push(toCheck(broken.command, broken, limits.timeoutMs));
     } else {
       for (const name of commands) {
@@ -249,7 +252,10 @@ export class ImplLoop {
         if (name === "test") {
           const reason = result.ok ? {} : r.timedOut ? { timedOut: true } : { exitCode: r.code };
           ctx.emit({ type: "tests_ran", loop, ok: result.ok, command, ...reason });
-        } else log(`${name}: ${result.ok ? "成功" : `失敗（${result.note ?? `終了コード ${r.code}`}）`}: ${command}`);
+        } else {
+          const why = result.note ?? t(`終了コード ${r.code}`, `exit code ${r.code}`);
+          log(`${name}: ${result.ok ? t("成功", "passed") : t(`失敗（${why}）`, `failed (${why})`)}: ${command}`);
+        }
         if (r.timedOut) await sandbox.restart(); // 残ったプロセスが、次のコマンドの邪魔をしないようにする
       }
     }
@@ -262,7 +268,7 @@ export class ImplLoop {
     const { ctx, tree, log } = this.o;
     const sha = await tree.commitStaged({ issue: ctx.req.issue, loop, phase, summary });
     if (sha) ctx.update({ headSha: sha });
-    else log(`${phase}: 変更が無いので、コミットしません`);
+    else log(t(`${phase}: 変更が無いので、コミットしません`, `${phase}: no changes, so not committing`));
   }
 }
 
@@ -271,10 +277,14 @@ function toCheck(command: string, r: ExecResult, timeoutMs: number): Check {
     command,
     ok: r.code === 0 && !r.timedOut,
     exitCode: r.timedOut ? null : r.code,
-    note: r.timedOut ? `${Math.round(timeoutMs / 1000)} 秒以内に終わらないため打ち切り` : undefined,
+    note: r.timedOut ? t(`${Math.round(timeoutMs / 1000)} 秒以内に終わらないため打ち切り`, `stopped because it did not finish within ${Math.round(timeoutMs / 1000)} seconds`) : undefined,
     // 切った後だと、切れ目にかかった秘密情報の残りが、伏せられなくなる
     output: createRedactor()(r.tail).slice(-OUTPUT_CHARS),
   };
 }
 
-const describe = (c: Check) => `${c.command}（${c.note ?? `終了コード ${c.exitCode}`}）:\n${c.output.slice(-FAILURE_CHARS)}`;
+const describe = (c: Check) => {
+  const why = c.note ?? t(`終了コード ${c.exitCode}`, `exit code ${c.exitCode}`);
+  const output = c.output.slice(-FAILURE_CHARS);
+  return t(`${c.command}（${why}）:\n${output}`, `${c.command} (${why}):\n${output}`);
+};

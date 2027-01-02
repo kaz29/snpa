@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { t } from "@snpa/common";
 import { hostCredentialProblem } from "./auth.js";
 import { composerHosts } from "./composer-auth.js";
 import { RunFailure } from "./flow.js";
@@ -29,10 +30,15 @@ const MIN_TOKEN_LENGTH = 16;
 /** 使えない理由。使えれば null。値は含めない */
 export function tokenProblem(env: NodeJS.ProcessEnv, name: string): string | null {
   const value = env[name];
-  if (!value) return `環境変数 ${name} がありません（未設定か空）。レジストリのトークンを設定してください`;
-  if (!/^[\x21-\x7e]+$/.test(value)) return `環境変数 ${name} に空白・改行・全角文字が混ざっています`;
-  if (value.length < MIN_TOKEN_LENGTH) return `環境変数 ${name} の値が短すぎます（${MIN_TOKEN_LENGTH} 文字以上が必要）。仮の値ではなく、レジストリのトークンを設定してください`;
-  return hostCredentialProblem(env, `環境変数 ${name}`, value);
+  if (!value) return t(`環境変数 ${name} がありません（未設定か空）。レジストリのトークンを設定してください`, `Environment variable ${name} is missing (unset or empty). Set the registry token`);
+  if (!/^[\x21-\x7e]+$/.test(value)) return t(`環境変数 ${name} に空白・改行・全角文字が混ざっています`, `Environment variable ${name} contains spaces, line breaks, or full-width characters`);
+  if (value.length < MIN_TOKEN_LENGTH) {
+    return t(
+      `環境変数 ${name} の値が短すぎます（${MIN_TOKEN_LENGTH} 文字以上が必要）。仮の値ではなく、レジストリのトークンを設定してください`,
+      `The value of environment variable ${name} is too short (at least ${MIN_TOKEN_LENGTH} characters are required). Set the registry token, not a placeholder`,
+    );
+  }
+  return hostCredentialProblem(env, t(`環境変数 ${name}`, `environment variable ${name}`), value);
 }
 
 /** registries のトークンを読む。以後の出力では伏せる。1 つでも使えなければ、再試行しない失敗にする */
@@ -57,6 +63,9 @@ export function registryAuthHint(output: string, registries: Registry[]): string
   });
   if (found.length === 0) return null;
   return found
-    .map(([host, tokenEnv]) => `レジストリの認証に失敗した可能性があります（host: ${host}、tokenEnv: ${tokenEnv}）。トークンが有効か、読み取りの権限があるかを確かめてください`)
+    .map(([host, tokenEnv]) => t(
+      `レジストリの認証に失敗した可能性があります（host: ${host}、tokenEnv: ${tokenEnv}）。トークンが有効か、読み取りの権限があるかを確かめてください`,
+      `Registry authentication may have failed (host: ${host}, tokenEnv: ${tokenEnv}). Check that the token is valid and has read permission`,
+    ))
     .join("\n");
 }

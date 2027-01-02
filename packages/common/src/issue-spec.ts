@@ -1,3 +1,4 @@
+import { t } from "./lang.js";
 import { plainText } from "./terminal.js";
 
 /* issue の本文を指示書として使う（docs/issue-spec.md） */
@@ -134,19 +135,29 @@ export function findUnseen(body: string, html: string | undefined): Unseen | nul
 }
 
 const WHY: Record<Unseen["why"], string> = {
-  "code-tag": "本文に `<pre` か `<code` の文字列があるため、表示結果では確かめられません（コードの中にあっても同じです）。`pre` や `code` のタグは直接書かず、Markdown のコード記法を使ってください。",
-  reference: "HTML の書き方と `<` の文字参照（`&lt;` など）の両方があるため、表示結果では確かめられません。",
-  "no-html": "本文の表示結果を取得できないため、コードとして表示されているかを確かめられません。",
-  unbalanced: "本文の表示結果を読めないため、コードとして表示されているかを確かめられません。",
-  hidden: "コードとして表示されていないものがあります。",
+  "code-tag": t(
+    "本文に `<pre` か `<code` の文字列があるため、表示結果では確かめられません（コードの中にあっても同じです）。`pre` や `code` のタグは直接書かず、Markdown のコード記法を使ってください。",
+    "The body contains the text `<pre` or `<code`, so the rendered result cannot be used to check it (even if it is inside code). Do not write `pre` or `code` tags directly; use Markdown code syntax.",
+  ),
+  reference: t("HTML の書き方と `<` の文字参照（`&lt;` など）の両方があるため、表示結果では確かめられません。", "The body has both HTML syntax and a character reference for `<` (such as `&lt;`), so the rendered result cannot be used to check it."),
+  "no-html": t("本文の表示結果を取得できないため、コードとして表示されているかを確かめられません。", "The rendered body could not be fetched, so it cannot be confirmed that these are shown as code."),
+  unbalanced: t("本文の表示結果を読めないため、コードとして表示されているかを確かめられません。", "The rendered body could not be parsed, so it cannot be confirmed that these are shown as code."),
+  hidden: t("コードとして表示されていないものがあります。", "Some of them are not shown as code."),
 };
 
 /** 本文を使わない理由。隠した文を広めないよう、本文の文は載せない */
 export const unseenReason = ({ lines, html, definition, why }: Unseen): string => {
-  const kinds = [html && "HTML のタグかコメント", definition && "参照定義か脚注（行頭の [名前]: の形）"].filter(Boolean).join("と、");
+  const kinds = [
+    html && t("HTML のタグかコメント", "an HTML tag or comment"),
+    definition && t("参照定義か脚注（行頭の [名前]: の形）", "a reference definition or footnote ([name]: at the start of a line)"),
+  ].filter(Boolean).join(t("と、", " and "));
+  const numbers = lines.join(t("、", ", "));
   return (
-    `本文の ${lines.join("、")} 行目に、${kinds}があります。画面に見えない指示が混ざりうるので、そのままでは使いません。` +
-    "引数などの表記は、コード（バッククォートかコードブロック）に入れてください。行の番号には、コードに入っている行も並びます。" +
-    WHY[why]
+    t(
+      `本文の ${numbers} 行目に、${kinds}があります。画面に見えない指示が混ざりうるので、そのままでは使いません。` +
+        "引数などの表記は、コード（バッククォートかコードブロック）に入れてください。行の番号には、コードに入っている行も並びます。",
+      `The body has ${kinds} on line ${numbers}. Instructions that are invisible on screen could be hidden there, so the body is not used as is. ` +
+        "Put notation such as arguments in code (backticks or a code block). The line numbers also include lines that are inside code. ",
+    ) + WHY[why]
   );
 };

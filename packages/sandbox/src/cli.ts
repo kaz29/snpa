@@ -2,7 +2,7 @@ import { appendFileSync, existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { DOCTOR_WARN, EXIT_CODES, RunRequest, shellQuote, useColor } from "@snpa/common";
+import { DOCTOR_WARN, EXIT_CODES, RunRequest, shellQuote, t, useColor } from "@snpa/common";
 import { cleanRun, RunActiveError } from "./clean.js";
 import { containerFlow } from "./container-flow.js";
 import { diagnose, type Check } from "./doctor.js";
@@ -15,7 +15,7 @@ import { describeStackErrors, formatStack, listStacks, loadStack, originLabel } 
 import { createEventFormatter, formatReport, loadReport, nextSteps } from "./status.js";
 import { checkDirs, listRuns } from "./status-list.js";
 
-export const USAGE = `usage:
+export const USAGE = t(`usage:
   snpa run --spec <path> --stack <name>
                                       指示書を実装し、Draft PR を作る。もう一度実行すると、続きから動く
   snpa run --issue <番号> --stack <name>
@@ -39,7 +39,31 @@ run --spec と run --issue の options:
   --name <name>           run の名前。同じ指示書や issue で、最初からやり直すときに使う
   --github <owner/repo>   PR を作るリポジトリ（既定: origin の URL から読む。github.com だけ）
   --github-api <url>      GitHub Enterprise Server の API の URL
-  --runs-root <dir>       clone と結果の置き場所（既定: ~/.snpa/runs）`;
+  --runs-root <dir>       clone と結果の置き場所（既定: ~/.snpa/runs）`, `usage:
+  snpa run --spec <path> --stack <name>
+                                      implement the spec and create a draft PR. Run it again to resume
+  snpa run --issue <number> --stack <name>
+                                      implement using the issue body as the spec. Run it inside a clone of the target repository
+  snpa run --request <request.json>   execute a request from the orchestrator
+  snpa status <dir>                   show the state of a run (outputDir or its parent)
+  snpa status --follow <dir>          keep printing the events of a run (Ctrl+C to quit; the run is not affected)
+  snpa status [--follow] <dir>...     list the runs under runsRoot. --follow keeps redrawing (terminal only)
+  snpa stacks list                    list the stack definitions
+  snpa stacks validate [name]         validate stack definitions (all if omitted)
+  snpa stacks show <name>             show a stack definition after inheritance, with the origin of each item
+  snpa clean --output-dir <dir>       remove the containers and dedicated volumes of a run (the shared cache is kept)
+  snpa doctor [--stack <name>]        check prerequisites such as Docker and Claude and GitHub credentials
+
+options:
+  --stacks-dir <dir>   where your stack definitions are (default: ~/.snpa/stacks). Bundled stacks are always available; yours win on the same name
+
+options of run --spec and run --issue:
+  --max-loops <N>         upper limit of implementation and review loops (1 to 50; default: 5)
+  --base <branch>         base branch, also the PR target (default: the default branch of origin)
+  --name <name>           run name. Use it to start over with the same spec or issue
+  --github <owner/repo>   repository to create the PR in (default: read from the origin URL; github.com only)
+  --github-api <url>      API URL of GitHub Enterprise Server
+  --runs-root <dir>       where clones and results are kept (default: ~/.snpa/runs)`);
 
 export { createRedactor, listStacks };
 export { findOverlaps, listRuns, type RunsRoot } from "./status-list.js";
@@ -100,9 +124,9 @@ export async function main(argv: string[], opts: Partial<RunOptions> = {}): Prom
       if (values.request && accepts(0, "request", "stacks-dir")) return withSignals((signal) => runRequest(values.request!, stacksDir, { signal, ...opts, redact }, fail));
       if ((values.spec || values.issue) && values.stack && accepts(0, values.issue ? "issue" : "spec", "stack", "stacks-dir", "max-loops", "base", "name", "github", "github-api", "runs-root")) {
         const maxLoops = Number(values["max-loops"] ?? DEFAULT_MAX_LOOPS);
-        if (!Number.isInteger(maxLoops) || maxLoops < 1 || maxLoops > 50) return fail(`--max-loops は 1〜50 の整数にしてください: ${values["max-loops"]}`);
+        if (!Number.isInteger(maxLoops) || maxLoops < 1 || maxLoops > 50) return fail(t(`--max-loops は 1〜50 の整数にしてください: ${values["max-loops"]}`, `--max-loops must be an integer from 1 to 50: ${values["max-loops"]}`));
         const { spec, issue, stack, base, name, github } = values;
-        if (issue && !(/^[1-9]\d*$/.test(issue) && Number.isSafeInteger(Number(issue)))) return fail(`--issue には、issue の番号を指定してください（例: --issue 12）: ${issue}`);
+        if (issue && !(/^[1-9]\d*$/.test(issue) && Number.isSafeInteger(Number(issue)))) return fail(t(`--issue には、issue の番号を指定してください（例: --issue 12）: ${issue}`, `--issue takes an issue number (example: --issue 12): ${issue}`));
         const source = issue ? { issue: Number(issue) } : { spec: spec! };
         const runsRoot = values["runs-root"] ?? join(homedir(), ".snpa", "runs");
         return withSignals((signal) => runSpec({ source, stack: stack!, stacksDir, maxLoops, base, name, github, githubApi: values["github-api"], runsRoot, signal }, { ...opts, redact }, print, fail));
@@ -151,12 +175,12 @@ async function runRequest(requestPath: string, stacksDir: string | undefined, op
   try {
     const parsed = RunRequest.safeParse(JSON.parse(readFileSync(requestPath, "utf8")));
     if (!parsed.success) {
-      const issues = parsed.error.issues.map((i) => `- ${i.path.join(".") || "(全体)"}: ${i.message}`);
-      return fail(`request が不正です: ${requestPath}\n${issues.join("\n")}`);
+      const issues = parsed.error.issues.map((i) => `- ${i.path.join(".") || t("(全体)", "(root)")}: ${i.message}`);
+      return fail(t(`request が不正です: ${requestPath}\n${issues.join("\n")}`, `Invalid request: ${requestPath}\n${issues.join("\n")}`));
     }
     req = parsed.data;
   } catch (e) {
-    return fail(`request を読めません: ${requestPath}: ${(e as Error).message}`);
+    return fail(t(`request を読めません: ${requestPath}: ${(e as Error).message}`, `Cannot read the request: ${requestPath}: ${(e as Error).message}`));
   }
   return execute(req, { flow: containerFlow({ stacksDir, onLine: (line) => console.log(opts.redact(line)) }), ...opts });
 }
@@ -166,7 +190,7 @@ async function execute(req: RunRequest, opts: RunOptions & { redact: Redact }): 
     return await executeRun(req, opts);
   } catch (e) {
     // status.json を書けないなど、契約どおりに報告できない失敗
-    console.error(opts.redact(`実行に失敗しました: ${(e as Error).message}`));
+    console.error(opts.redact(t(`実行に失敗しました: ${(e as Error).message}`, `Execution failed: ${(e as Error).message}`)));
     return EXIT_CODES.failed_retryable;
   }
 }
@@ -175,24 +199,27 @@ async function execute(req: RunRequest, opts: RunOptions & { redact: Redact }): 
 async function runSpec(o: SpecRunOptions, opts: RunOverrides, print: (m: string) => void, fail: (m: string) => number): Promise<number> {
   let prepared: Prepared;
   try {
-    print("前提を確かめ、専用の clone を用意しています");
+    print(t("前提を確かめ、専用の clone を用意しています", "Checking prerequisites and preparing a dedicated clone"));
     prepared = await prepareRun({ ...o, warn: print });
   } catch (e) {
     if (o.signal.aborted) {
-      fail("中断しました");
+      fail(t("中断しました", "Cancelled"));
       return EXIT_CODES.cancelled;
     }
-    fail(e instanceof RunFailure ? `${e.code}: ${e.message}` : `準備に失敗しました: ${(e as Error).message}`);
+    fail(e instanceof RunFailure ? `${e.code}: ${e.message}` : t(`準備に失敗しました: ${(e as Error).message}`, `Preparation failed: ${(e as Error).message}`));
     return e instanceof RunFailure && !e.retryable ? EXIT_CODES.failed_fatal : EXIT_CODES.failed_retryable;
   }
   const { req, ident, specCommit } = prepared;
   const { git, github, specPath, outputDir, loopStart } = req;
+  const start = req.mode === "new"
+    ? t("新しく始めます", "Starting a new run")
+    : loopStart > 0 ? t(`ループ ${loopStart} から続けます`, `Resuming from loop ${loopStart}`) : t("仕様分析から始めます", "Starting from spec analysis");
   print([
-    `${req.runId}  ${req.mode === "new" ? "新しく始めます" : loopStart > 0 ? `ループ ${loopStart} から続けます` : "仕様分析から始めます"}`,
-    `  リポジトリ ${github!.owner}/${github!.repo}`,
-    `  起点       ${git.baseBranch}（${git.baseSha.slice(0, 7)}。push していないコミットは含みません）`,
-    `  ブランチ   ${git.branch}`,
-    `  出力先     ${outputDir}`,
+    `${req.runId}  ${start}`,
+    t(`  リポジトリ ${github!.owner}/${github!.repo}`, `  Repository ${github!.owner}/${github!.repo}`),
+    t(`  起点       ${git.baseBranch}（${git.baseSha.slice(0, 7)}。push していないコミットは含みません）`, `  Base       ${git.baseBranch} (${git.baseSha.slice(0, 7)}; unpushed commits are not included)`),
+    t(`  ブランチ   ${git.branch}`, `  Branch     ${git.branch}`),
+    t(`  出力先     ${outputDir}`, `  Output     ${outputDir}`),
     "",
   ].join("\n"));
   const log = join(outputDir, "cli.log");
@@ -214,17 +241,20 @@ async function runSpec(o: SpecRunOptions, opts: RunOverrides, print: (m: string)
     const report = loadReport(outputDir);
     print(`\n${formatReport(report)}\n\n${nextSteps(report.status, { specPath, outputDir, issueId: req.issue.id })}`);
   } catch (e) {
-    fail(`結果を表示できません: ${(e as Error).message}`);
+    fail(t(`結果を表示できません: ${(e as Error).message}`, `Cannot show the result: ${(e as Error).message}`));
   }
   return code;
 }
 
-const MARK = { ok: "OK  ", warn: DOCTOR_WARN.ja, ng: "NG  " } as const;
+const MARK = { ok: "OK  ", warn: t(DOCTOR_WARN.ja, DOCTOR_WARN.en), ng: "NG  " } as const;
 
 function doctorCommand(checks: Check[], print: (m: string) => void): number {
   for (const c of checks) print(`${MARK[c.level]} ${c.name}: ${c.detail.replaceAll("\n", "\n     ")}`);
   const count = (level: Check["level"]) => checks.filter((c) => c.level === level).length;
-  print(`\n${count("ng") ? `NG が ${count("ng")} 件あります。直すまで run は動きません` : "run を動かす前提はそろっています"}${count("warn") ? `（注意 ${count("warn")} 件）` : ""}`);
+  const result = count("ng")
+    ? t(`NG が ${count("ng")} 件あります。直すまで run は動きません`, `NG items: ${count("ng")}. run will not work until they are fixed`)
+    : t("run を動かす前提はそろっています", "All prerequisites for run are met");
+  print(`\n${result}${count("warn") ? t(`（注意 ${count("warn")} 件）`, ` (warnings: ${count("warn")})`) : ""}`);
   return count("ng") ? EXIT_CODES.failed_fatal : 0;
 }
 
@@ -268,17 +298,21 @@ async function listCommand(dirs: string[], follow: boolean, redact: Redact, fail
 }
 
 async function cleanCommand(outputDir: string, print: (m: string) => void, fail: (m: string) => number): Promise<number> {
-  if (!existsSync(outputDir)) return fail(`outputDir がありません: ${outputDir}`);
+  if (!existsSync(outputDir)) return fail(t(`outputDir がありません: ${outputDir}`, `outputDir does not exist: ${outputDir}`));
   try {
-    print(`volume を ${await cleanRun(outputDir)} 個消しました: ${outputDir}`);
+    const removed = await cleanRun(outputDir);
+    print(t(`volume を ${removed} 個消しました: ${outputDir}`, `Removed volumes: ${removed}: ${outputDir}`));
     const runDir = dirname(resolve(outputDir));
     // 人用の run だけ。オーケストレーターの run（state.json がある）は、オーケストレーターが保持期間の後に消す
     if (basename(resolve(outputDir)) === "out" && existsSync(join(runDir, "work")) && !existsSync(join(runDir, "state.json"))) {
-      print(`run のファイルは残しています。push していないコミットなど、要るものが無ければ消してください: rm -rf ${shellQuote(runDir)}`);
+      print(t(
+        `run のファイルは残しています。push していないコミットなど、要るものが無ければ消してください: rm -rf ${shellQuote(runDir)}`,
+        `The run files are kept. If you need nothing in them, such as unpushed commits, remove them: rm -rf ${shellQuote(runDir)}`,
+      ));
     }
     return 0;
   } catch (e) {
-    fail(e instanceof RunActiveError ? e.message : `片付けに失敗しました: ${(e as Error).message}`);
+    fail(e instanceof RunActiveError ? e.message : t(`片付けに失敗しました: ${(e as Error).message}`, `Clean up failed: ${(e as Error).message}`));
     return EXIT_CODES.failed_retryable;
   }
 }
@@ -305,7 +339,7 @@ function stacksCommand(args: string[], stacksDir: string | undefined, print: (m:
   for (const n of names) {
     const r = loadStack(stacksDir, n);
     const label = r.source ? `\t${originLabel(r.source)}` : "";
-    if (isList) print(`${n}\t${r.ok ? r.stack.image : "（不正。stacks validate で確認）"}${label}`);
+    if (isList) print(`${n}\t${r.ok ? r.stack.image : t("（不正。stacks validate で確認）", "(invalid; check with stacks validate)")}${label}`);
     else if (r.ok) print(`OK ${n}${label}`);
     else code = fail(`NG ${n}\n${describeStackErrors(r)}`);
   }

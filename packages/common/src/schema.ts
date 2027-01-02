@@ -1,4 +1,8 @@
 import { z } from "zod";
+import { EXIT_CODES } from "./exit-codes.js";
+import { t } from "./lang.js";
+
+export { EXIT_CODES };
 
 /**
  * 契約バージョン。破壊的変更時に上げる。ただし phase、state、kind などの値を足すときは上げず、読む側を先に公開する
@@ -29,24 +33,12 @@ export const RunState = z.enum([
 ]);
 export type RunState = z.infer<typeof RunState>;
 
-/**
- * CLI の終了コード。state と 1:1 で対応させる。
- * 食い違った場合は status.json を正とする（終了コードはプロセス監視用の一次判定）。
- */
-export const EXIT_CODES = {
-  succeeded: 0,
-  failed_retryable: 10,
-  loop_exceeded: 20,
-  failed_fatal: 30,
-  blocked: 40,
-  cancelled: 130,
-} as const;
 
 export const IsoDateTime = z.string().datetime({ offset: true });
-export const RunId = z.string().min(1).regex(/^[A-Za-z0-9._-]+$/, "runId は [A-Za-z0-9._-] のみ");
+export const RunId = z.string().min(1).regex(/^[A-Za-z0-9._-]+$/, t("runId は [A-Za-z0-9._-] のみ", "runId may only contain [A-Za-z0-9._-]"));
 /** 認証情報を埋め込んだ URL。clone はコンテナから読めるので、clone 元に使えない */
 export const CREDENTIAL_URL = /\bhttps?:\/\/[^/\s]*@/i;
-const Sha = z.string().regex(/^[0-9a-f]{7,40}$/, "git SHA (7〜40桁の小文字16進)");
+const Sha = z.string().regex(/^[0-9a-f]{7,40}$/, t("git SHA (7〜40桁の小文字16進)", "git SHA (7 to 40 lowercase hex digits)"));
 
 /* ------------------------------------------------------------------ */
 /* ブロッカー（不明点・依存未解決）                                      */
@@ -132,7 +124,7 @@ export const RunRequest = z.object({
   resolutions: z.array(Resolution).default([]),
   /** 人が再開時に付けた進め方の指示。仕様の変更はここではなく仕様ドキュメントに書く。 */
   instructions: z.string().min(1).optional(),
-}).refine((r) => r.loopStart <= r.maxLoops, { path: ["loopStart"], message: "loopStart は maxLoops 以下" });
+}).refine((r) => r.loopStart <= r.maxLoops, { path: ["loopStart"], message: t("loopStart は maxLoops 以下", "loopStart must not exceed maxLoops") });
 export type RunRequest = z.infer<typeof RunRequest>;
 
 /* ------------------------------------------------------------------ */

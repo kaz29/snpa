@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, readdirSync, statSync, type Dirent } from "node:fs";
 import { join, sep } from "node:path";
-import { canonical, isAlive, isTty, parseEventsJsonl, plainText, readOrchestratorEvents, readStatus, readStops, type Status, type StopEntry, type StopKind } from "@snpa/common";
+import { canonical, isAlive, isTty, parseEventsJsonl, plainText, readOrchestratorEvents, readStatus, readStops, t, type Status, type StopEntry, type StopKind } from "@snpa/common";
 import { fitWidth } from "./follow.js";
 import type { Redact } from "./redact.js";
 import { duration, PHASE, START_SYMBOL } from "./status.js";
@@ -32,10 +32,11 @@ const MAX_DEPTH = 3;
 const CATEGORIES = ["waiting", "unreadable", "silent", "running", "preparing", "resume", "done", "ended"] as const;
 type Category = (typeof CATEGORIES)[number];
 const LABEL: Record<Category, string> = {
-  waiting: "回答待ち", unreadable: "記録を読めません", silent: "応答なし", running: "実行中", preparing: "準備中", resume: "再開待ち", done: "完了", ended: "終了",
+  waiting: t("回答待ち", "awaiting reply"), unreadable: t("記録を読めません", "unreadable records"), silent: t("応答なし", "not responding"),
+  running: t("実行中", "running"), preparing: t("準備中", "preparing"), resume: t("再開待ち", "awaiting resume"), done: t("完了", "done"), ended: t("終了", "ended"),
 };
-const KIND: Record<StopKind, string> = { blocked: "質問", loop_exceeded: "ループの上限", failed: "失敗", needs_human: "人の対応が必要" };
-const RETRYABLE = "失敗（再試行できます）";
+const KIND: Record<StopKind, string> = { blocked: t("質問", "questions"), loop_exceeded: t("ループの上限", "loop limit"), failed: t("失敗", "failed"), needs_human: t("人の対応が必要", "needs a human") };
+const RETRYABLE = t("失敗（再試行できます）", "failed (retryable)");
 
 interface Row {
   category: Category;
@@ -98,20 +99,30 @@ export function findOverlaps(roots: RunsRoot[]): [RunsRoot, RunsRoot][] {
 export function checkDirs(dirs: string[]): string | null {
   for (const dir of dirs) {
     try {
-      if (!statSync(dir).isDirectory()) return `ディレクトリではありません: ${dir}`;
+      if (!statSync(dir).isDirectory()) return t(`ディレクトリではありません: ${dir}`, `Not a directory: ${dir}`);
       readdirSync(dir);
     } catch (e) {
-      return (e as NodeJS.ErrnoException).code === "ENOENT" ? `ディレクトリがありません: ${dir}` : `ディレクトリを読めません: ${dir}: ${(e as Error).message}`;
+      return (e as NodeJS.ErrnoException).code === "ENOENT"
+        ? t(`ディレクトリがありません: ${dir}`, `Directory does not exist: ${dir}`)
+        : t(`ディレクトリを読めません: ${dir}: ${(e as Error).message}`, `Cannot read the directory: ${dir}: ${(e as Error).message}`);
     }
   }
   const runs = dirs.filter(isRunDir);
   if (runs.length) {
-    return `run 自体は、一覧の場所に指定できません（out/ や stops/ などの記録があります）: ${runs.join("、")}\n` +
-      "run を並べたディレクトリ（runsRoot）を指定してください。1 件の詳細は、status.json のある run を 1 つだけ指定すると出ます";
+    const list = runs.join(t("、", ", "));
+    return t(
+      `run 自体は、一覧の場所に指定できません（out/ や stops/ などの記録があります）: ${list}\n` +
+        "run を並べたディレクトリ（runsRoot）を指定してください。1 件の詳細は、status.json のある run を 1 つだけ指定すると出ます",
+      `A run itself cannot be used as a list location (it has records such as out/ or stops/): ${list}\n` +
+        "Specify the directory that holds the runs (runsRoot). For the details of one run, specify just that one run that has a status.json",
+    );
   }
   const overlaps = findOverlaps(dirs.map((dir) => ({ name: dir, dir })));
-  if (overlaps.length) return `指定した場所が重なっています。重ならないように指定してください\n${overlaps.map(([a, b]) => `  ${a.dir} と ${b.dir}`).join("\n")}`;
-  if (!dirs.some((dir) => findRuns(dir).length)) return `run がありません: ${dirs.join("、")}`;
+  if (overlaps.length) {
+    const pairs = overlaps.map(([a, b]) => t(`  ${a.dir} と ${b.dir}`, `  ${a.dir} and ${b.dir}`)).join("\n");
+    return t(`指定した場所が重なっています。重ならないように指定してください\n${pairs}`, `The specified locations overlap. Specify locations that do not overlap\n${pairs}`);
+  }
+  if (!dirs.some((dir) => findRuns(dir).length)) return t(`run がありません: ${dirs.join("、")}`, `No runs: ${dirs.join(", ")}`);
   return null;
 }
 
@@ -152,26 +163,29 @@ function phaseStartedAt(outputDir: string, { phase, startedAt }: Status): string
 
 const since = (iso: string, now: number) => duration(now - Date.parse(iso));
 const retryable = (s: Status | null) => s?.state === "failed" && s.error?.retryable === true;
-const stoppedBy = (kind: StopKind, questions: number) => (kind === "blocked" ? `${KIND.blocked} ${questions} 件` : KIND[kind]);
+const stoppedBy = (kind: StopKind, questions: number) => (kind === "blocked" ? t(`${KIND.blocked} ${questions} 件`, `${KIND.blocked}: ${questions}`) : KIND[kind]);
 
 function running(outputDir: string, status: Status, now: number): State {
   const { phase, loop } = status;
-  const name = phase ? PHASE[phase] : "準備";
-  const round = loop.current > 0 ? `ループ ${loop.current}/${loop.max}` : "";
+  const name = phase ? PHASE[phase] : t("準備", "preparation");
+  const round = loop.current > 0 ? t(`ループ ${loop.current}/${loop.max}`, `loop ${loop.current}/${loop.max}`) : "";
   if (!isAlive(status, now)) {
-    return row("silent", "⚠️", `応答なし（${[name, round].filter(Boolean).join("、")}）`, `${since(status.heartbeatAt, now)}前から`);
+    const where = [name, round].filter(Boolean).join(t("、", ", "));
+    const ago = since(status.heartbeatAt, now);
+    return row("silent", "⚠️", t(`応答なし（${where}）`, `not responding (${where})`), t(`${ago}前から`, `since ${ago} ago`));
   }
-  return row("running", phase ? START_SYMBOL[phase] : "⏳", round ? `${name}（${round}）` : name, `${since(phaseStartedAt(outputDir, status), now)}経過`);
+  const elapsed = since(phaseStartedAt(outputDir, status), now);
+  return row("running", phase ? START_SYMBOL[phase] : "⏳", round ? t(`${name}（${round}）`, `${name} (${round})`) : name, t(`${elapsed}経過`, `${elapsed} elapsed`));
 }
 
 /** 未解決の blocked に添える、回答案の状況。分からなければ何も添えない */
 function draftNote(runDir: string, { stopId, draft }: StopEntry, now: number): string {
-  if (draft) return draft.ok ? "、回答案あり" : "";
+  if (draft) return draft.ok ? t("、回答案あり", ", draft answer ready") : "";
   const last = readOrchestratorEvents(runDir)
     .filter((e) => (e.type === "draft_started" || e.type === "draft_written" || e.type === "draft_failed") && e.stopId === stopId)
     .at(-1);
-  if (last?.type === "draft_failed") return "、回答案は作れませんでした";
-  return last?.type === "draft_started" && now < Date.parse(last.expiresAt) ? "、回答案を作成中" : "";
+  if (last?.type === "draft_failed") return t("、回答案は作れませんでした", ", could not make a draft answer");
+  return last?.type === "draft_started" && now < Date.parse(last.expiresAt) ? t("、回答案を作成中", ", making a draft answer") : "";
 }
 
 /** 上から順に当てはめる */
@@ -188,14 +202,16 @@ function classify(runDir: string, now: number): State {
 
   if (stop && !closed) {
     const note = stop.kind === "blocked" ? draftNote(runDir, last!, now) : "";
-    return row("waiting", "🙋", stoppedBy(stop.kind, stop.blockers.length), `${since(stop.createdAt, now)}前に停止${note}`);
+    const ago = since(stop.createdAt, now);
+    return row("waiting", "🙋", stoppedBy(stop.kind, stop.blockers.length), t(`${ago}前に停止${note}`, `stopped ${ago} ago${note}`));
   }
   if (!stop) {
     if (!status) return row("preparing", "⏳", LABEL.preparing);
     const { state } = status;
     if (state !== "running" && state !== "succeeded") {
-      const summary = retryable(status) ? RETRYABLE : state === "cancelled" ? "中断" : stoppedBy(state, status.blockers.length);
-      return row("waiting", "🙋", summary, `${since(status.finishedAt ?? status.updatedAt, now)}前に停止`);
+      const summary = retryable(status) ? RETRYABLE : state === "cancelled" ? t("中断", "cancelled") : stoppedBy(state, status.blockers.length);
+      const ago = since(status.finishedAt ?? status.updatedAt, now);
+      return row("waiting", "🙋", summary, t(`${ago}前に停止`, `stopped ${ago} ago`));
     }
   }
   // 強制終了では running のまま残る。停止が解決した後に動いていなければ、解決の理由で決める
@@ -203,7 +219,7 @@ function classify(runDir: string, now: number): State {
   if (status?.state === "running" && !stale) return running(outputDir, status, now);
   const ended = closed?.reason === "aborted" || closed?.reason === "issue_closed";
   if (status?.state === "succeeded") return row("done", "🍺", LABEL.done, status.pr?.url ?? "", Date.parse(status.finishedAt ?? status.updatedAt));
-  if (ended) return row("ended", "🚫", closed.reason === "aborted" ? "終了（中止）" : "終了（issue が閉じた）", "", Date.parse(closed.closedAt));
+  if (ended) return row("ended", "🚫", closed.reason === "aborted" ? t("終了（中止）", "ended (aborted)") : t("終了（issue が閉じた）", "ended (issue closed)"), "", Date.parse(closed.closedAt));
   return row("resume", "⏳", LABEL.resume, retryable(status) ? RETRYABLE : "");
 }
 
@@ -233,7 +249,7 @@ function collect(roots: RunsRoot[], { redact, noteEmpty, notes = [] }: ListOptio
   const empty: string[] = [];
   const all: Row[] = roots.flatMap(({ name, dir }) => {
     const found = findRuns(dir);
-    if (!found.length) empty.push(clean(`run がありません: ${dir}`));
+    if (!found.length) empty.push(clean(t(`run がありません: ${dir}`, `No runs: ${dir}`)));
     const prefix = name.replace(/\/+$/, "");
     return found.map((f) => {
       const state = readRun(f, now);
@@ -255,7 +271,7 @@ function collect(roots: RunsRoot[], { redact, noteEmpty, notes = [] }: ListOptio
     return n ? [`${LABEL[c]} ${n}`] : [];
   });
   return {
-    summary: counts.join(" ・ ") || (noteEmpty ? "" : "run はまだありません"),
+    summary: counts.join(t(" ・ ", " · ")) || (noteEmpty ? "" : t("run はまだありません", "No runs yet")),
     rows: shown.map((r) => `${r.symbol} ${pad(r.name, nameWidth)}  ${r.detail ? `${pad(r.summary, summaryWidth)}  ${r.detail}` : r.summary}`),
     older: Math.max(0, closed.length - MAX_CLOSED),
     notes: [...(noteEmpty ? empty : []), ...notes.map(clean)],
@@ -265,16 +281,16 @@ function collect(roots: RunsRoot[], { redact, noteEmpty, notes = [] }: ListOptio
 /** 高さに収まらなければ、下の行から件数にまとめる */
 function layout({ summary, rows, older, notes }: Frame, height = Infinity): string[] {
   const head = summary ? [summary, ""] : [];
-  const full = [...head, ...rows, ...(older ? [`ほかに完了・終了が ${older} 件あります`] : []), ...notes];
+  const full = [...head, ...rows, ...(older ? [t(`ほかに完了・終了が ${older} 件あります`, `More done or ended runs: ${older}`)] : []), ...notes];
   if (full.length <= height) return full;
 
   // 注意の行が多くても、run の行を残す
   let kept = notes;
   const room = Math.max(1, Math.floor((height - head.length - 1) / 2));
-  if (notes.length > room) kept = [...notes.slice(0, room - 1), `注意があと ${notes.length - room + 1} 件あります`];
+  if (notes.length > room) kept = [...notes.slice(0, room - 1), t(`注意があと ${notes.length - room + 1} 件あります`, `More warnings: ${notes.length - room + 1}`)];
   const visible = Math.max(0, height - head.length - 1 - kept.length);
   const hidden = older + Math.max(0, rows.length - visible);
-  return [...head, ...rows.slice(0, visible), ...(hidden ? [`ほか ${hidden} 件`] : []), ...kept].slice(0, Math.max(1, height));
+  return [...head, ...rows.slice(0, visible), ...(hidden ? [t(`ほか ${hidden} 件`, `${hidden} more`)] : []), ...kept].slice(0, Math.max(1, height));
 }
 
 /** 別の画面に、Ctrl+C まで書き換えながら表示する */
@@ -321,7 +337,10 @@ export async function listRuns(roots: RunsRoot[], options: ListOptions): Promise
     return 0;
   }
   if (!isTty()) {
-    throw new Error("一覧の --follow は、端末でだけ使えます（出力がパイプやファイルです）。変化を 1 行ずつ受け取るには、snpa watch <runsRoot> を使ってください");
+    throw new Error(t(
+      "一覧の --follow は、端末でだけ使えます（出力がパイプやファイルです）。変化を 1 行ずつ受け取るには、snpa watch <runsRoot> を使ってください",
+      "--follow for a list works only on a terminal (the output is a pipe or a file). To receive changes line by line, use snpa watch <runsRoot>",
+    ));
   }
   return followList(roots, options);
 }

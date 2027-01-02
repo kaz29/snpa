@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { describe, it } from "node:test";
-import { indentRest, plainText } from "../src/index.js";
+import { indentRest, plainText, shellQuote } from "../src/index.js";
 
 describe("plainText", () => {
   it("エスケープシーケンスを取り除く", () => {
@@ -43,4 +44,22 @@ describe("plainText", () => {
 
 it("indentRest: 前後の空白を除き、2 行目以降を字下げする", () => {
   assert.equal(indentRest("\n1\n[b2] 2\n\n3\n", 4), "1\n    [b2] 2\n    \n    3");
+});
+
+describe("shellQuote", () => {
+  it("そのまま貼れる文字だけなら、囲まない", () => {
+    const text = "/home/u_1/a-b.c,d:e@f%g+h=i";
+    assert.equal(shellQuote(text), text);
+  });
+  it("空の文字列と、それ以外の文字があるものは、' で囲む", () => {
+    assert.equal(shellQuote(""), "''");
+    assert.equal(shellQuote("a b"), "'a b'");
+    assert.equal(shellQuote("日本"), "'日本'");
+    assert.equal(shellQuote("it's"), "'it'\\''s'");
+  });
+  it("シェルに貼ると、元の文字列になる", () => {
+    for (const text of ["", "a b", "it's '' \"x\"", "$HOME `id` $(id) ; | & * ~ \\", "1\n2\t3"]) {
+      assert.equal(execFileSync("sh", ["-c", `printf %s ${shellQuote(text)}`], { encoding: "utf8" }), text);
+    }
+  });
 });

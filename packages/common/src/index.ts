@@ -7,3 +7,4 @@ export * from "./terminal.js";
 export * from "./shim.js";
 export * from "./paths.js";
 export * from "./issue-spec.js";
+export * from "./lang.js";

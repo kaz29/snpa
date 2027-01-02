@@ -3,7 +3,7 @@ import { accessSync, constants, existsSync, mkdtempSync, rmSync, statSync } from
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { CREDENTIAL_URL, singleQuote } from "@snpa/common";
+import { CREDENTIAL_URL, DOCTOR_WARN, singleQuote } from "@snpa/common";
 import { GitHubTracker } from "./adapters/github.js";
 import { authEntries, droppedAliasMessage, githubTokenName, missingAuthMessage, type AuthEntry } from "./orchestrator/auth.js";
 import type { Config } from "./orchestrator/config.js";
@@ -210,7 +210,7 @@ async function checkSandbox({ sandbox, defaultStack, git }: Config, cwd: string,
   const ident = { GIT_AUTHOR_NAME: git.userName, GIT_AUTHOR_EMAIL: git.userEmail, GIT_COMMITTER_NAME: git.userName, GIT_COMMITTER_EMAIL: git.userEmail };
   const r = await exec([...sandbox.cli, ...args], { cwd, env: { ...env, ...ident } });
   if (r.ok) {
-    const notes = r.stdout.split("\n").filter((l) => l.startsWith("注意"));
+    const notes = r.stdout.split("\n").filter((l) => Object.values(DOCTOR_WARN).some((mark) => l.startsWith(mark)));
     return notes.length > 0 ? warn(name, `doctor は通りましたが、注意があります\n${notes.join("\n")}`) : ok(name, "doctor が通りました");
   }
   if (r.stdout.trim()) {
@@ -272,7 +272,7 @@ function reason(e: unknown): string {
   return text.length > 1_000 ? `${text.slice(0, 1_000)}…` : text;
 }
 
-const MARK = { ok: "OK  ", warn: "注意", ng: "NG  " } as const;
+const MARK = { ok: "OK  ", warn: DOCTOR_WARN.ja, ng: "NG  " } as const;
 
 export function formatChecks(checks: Check[]): string {
   const count = (level: Check["level"]) => checks.filter((c) => c.level === level).length;

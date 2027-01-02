@@ -28,12 +28,16 @@ export function selectGitHub(req: RunRequest, env: NodeJS.ProcessEnv): GitHubAcc
 }
 
 /** 承認の前に開いた PR の本文に置く行。承認されたら、この行だけをレビューの結果に置き換える。人が Web で編集すると改行が変わるので、1 行にする */
-const PENDING = "実装中です。レビューで承認されると、この行がレビューの結果に変わります。<!-- snpa:pending -->";
+export const PENDING_LINES = {
+  // i18n-ignore: 残した本文を、どちらの言語でも探すための値
+  ja: "実装中です。レビューで承認されると、この行がレビューの結果に変わります。<!-- snpa:pending -->",
+  en: "Implementation in progress. Once the review approves it, this line is replaced with the review result. <!-- snpa:pending -->",
+} as const;
 
 export interface PullRequestInput {
   title: string;
   body: string;
-  /** 開いている PR に PENDING の行があれば、これに置き換える */
+  /** 開いている PR に仮の行（PENDING_LINES）があれば、これに置き換える */
   details?: string;
   branch: string;
   baseBranch: string;
@@ -54,7 +58,7 @@ interface GhPull {
   body: string | null;
 }
 
-/** 作業ブランチの開いている PR があれば、それを返す。変えるのは PENDING の行だけ。無ければ作る。 */
+/** 作業ブランチの開いている PR があれば、それを返す。変えるのは仮の行だけ。無ければ作る。 */
 export async function ensurePullRequest(gh: GitHubAccess, input: PullRequestInput, signal: AbortSignal, warn: (message: string) => void): Promise<PullRequest & { created: boolean }> {
   const { branch, baseBranch: base, title, body, details, draft, draftOnly } = input;
   const path = `/repos/${encodeURIComponent(gh.owner)}/${encodeURIComponent(gh.repo)}/pulls`;
@@ -63,8 +67,9 @@ export async function ensurePullRequest(gh: GitHubAccess, input: PullRequestInpu
   if (!found.ok) throw failure(found);
   const open = (found.json as GhPull[]).find((p) => p.head.ref === branch);
   if (open) {
-    if (details !== undefined && open.body?.includes(PENDING)) {
-      const filled = await callGitHub(gh, "PATCH", `${path}/${open.number}`, { body: open.body.replace(PENDING, () => details) }, signal);
+    const pending = Object.values(PENDING_LINES).find((line) => open.body?.includes(line));
+    if (details !== undefined && pending) {
+      const filled = await callGitHub(gh, "PATCH", `${path}/${open.number}`, { body: open.body!.replace(pending, () => details) }, signal);
       if (!filled.ok) {
         const e = failure(filled);
         if (e.retryable) throw e;
@@ -138,7 +143,7 @@ const pullRequestBody = ({ id }: RunRequest["issue"], details: string) => [id !=
 /** 承認の前に開く PR の題名と本文 */
 export const earlyPullRequestText = (issue: RunRequest["issue"]): Pick<PullRequestInput, "title" | "body"> => ({
   title: issueTitle(issue, TITLE_CHARS),
-  body: pullRequestBody(issue, PENDING),
+  body: pullRequestBody(issue, PENDING_LINES.ja),
 });
 
 export function pullRequestText(issue: RunRequest["issue"], review: Findings): Pick<PullRequestInput, "title" | "body" | "details"> {

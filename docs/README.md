@@ -22,6 +22,7 @@ snpa（GitHub Issues を起点に、Docker サンドボックス内の Claude �
 | [human-cli.md](human-cli.md) | 人用コマンド（`run --spec` / `run --issue` / `status` / `doctor`） | 実装済み（#19、#154） |
 | [cloud.md](cloud.md) | クラウド（Azure）で動かす方針と、複数のリポジトリの扱い | 案（未実装、実機では未確認） |
 | [copilot-cli.md](copilot-cli.md) | 実装のループを Copilot CLI でも動かす設計 | 案（未承認、未実装、実機では未確認） |
+| [i18n.md](i18n.md) | 表示の言語の決め方、文の書き方、用語の対訳表 | 土台は実装済み（#172）。表示の英訳は未実装 |
 | [release.md](release.md) | npm への公開の手順。初回の公開と、Trusted Publishing の設定 | 手順 |
 | [decisions/](decisions/)、[decisions.md](decisions.md) | 決定済みの方針とその理由。新しいものは `decisions/` に 1 件 1 ファイルで書き、D1〜D55 は `decisions.md` の表にある | — |
 

@@ -33,7 +33,7 @@ pnpm gen:jsonschema      # JSON Schema を作り直す
 node packages/cli/bin/snpa.mjs --help   # snpa をビルドせずに動かす
 ```
 
-1 つのテストだけを流すときは、そのパッケージのディレクトリで `node --import tsx --test --test-name-pattern '<題名の一部>' test/<名前>.test.ts`。
+1 つのテストだけを流すときは、そのパッケージのディレクトリで `SNPA_LANG=ja node --import tsx --test --test-name-pattern '<題名の一部>' test/<名前>.test.ts`。
 
 ### 変更したら流すもの
 テストの全件は CI に任せる。PR ごとにすべてを流し、通らないと `main` にマージできない。手元では次だけを流す。
